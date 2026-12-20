@@ -64,7 +64,7 @@ export function SettingsPage() {
 
             <div className="flex shrink-0 items-center gap-1.5">
               <Link
-                to="/admin/websites"
+                to="/admin/settings"
                 className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
               >
                 <LayoutDashboard aria-hidden="true" className="size-3.5" />

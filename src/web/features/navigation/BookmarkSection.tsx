@@ -37,9 +37,11 @@ export type BookmarkActions = {
   onCreate?: (categoryId: number | null) => void;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
+  onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
   onSelectCategory?: (slug: string) => void;
   onReorder?: (categoryId: number | null, orderedIds: number[]) => void;
+  onReorderCommitted?: () => void;
   onNotice?: (message: string) => void;
   onUnauthorized?: () => void;
 };
@@ -125,7 +127,10 @@ export function FeedContent({
     items,
     scopeKey,
     applyOrder: (orderedIds) => actions.onReorder?.(categoryId, orderedIds),
-    onSuccess: () => actions.onNotice?.('排序已保存'),
+    onSuccess: () => {
+      actions.onReorderCommitted?.();
+      actions.onNotice?.('排序已保存');
+    },
     onError: (message) => actions.onNotice?.(message),
     onUnauthorized: actions.onUnauthorized,
     fallbackErrorMessage: '排序保存失败',
@@ -333,6 +338,7 @@ export function FeedContent({
                           variant="icon"
                           onPreloadEditor={actions.onPreloadEditor}
                           onEdit={actions.onEdit}
+                          onToggleVisibility={actions.onToggleVisibility}
                           onDelete={actions.onDelete}
                         />
                       ) : null}
@@ -436,6 +442,7 @@ export function FeedContent({
                             variant="card"
                             onPreloadEditor={actions.onPreloadEditor}
                             onEdit={actions.onEdit}
+                            onToggleVisibility={actions.onToggleVisibility}
                             onDelete={actions.onDelete}
                           />
                         ) : null}

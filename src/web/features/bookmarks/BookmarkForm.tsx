@@ -9,10 +9,12 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { CategoryPicker } from '@/features/categories/CategoryPicker';
+import { CategoryTreeSelect } from '@/features/categories/CategoryTreeSelect';
 import { VisibilityField, useVisibilityDefaults } from '@/features/visibility/VisibilityField';
 
 import { useBookmarkEditor } from './useBookmarkEditor';
+
+const UNCATEGORIZED_ITEM = [{ id: 'uncategorized', label: '未分类', position: 'top' }] as const;
 
 export function BookmarkForm({
   open,
@@ -33,6 +35,7 @@ export function BookmarkForm({
   const {
     form,
     setForm,
+    setVisibility,
     error,
     loading,
     fetching,
@@ -143,12 +146,25 @@ export function BookmarkForm({
               <div className="min-w-0">
                 <Label htmlFor="bookmark-category">分类</Label>
                 <div>
-                  <CategoryPicker
+                  <CategoryTreeSelect
                     id="bookmark-category"
                     disabled={loading}
                     categories={availableCategories}
-                    value={form.categoryId}
-                    onChange={(categoryId) => setForm((current) => ({ ...current, categoryId }))}
+                    selected={
+                      form.categoryId !== null
+                        ? { kind: 'categoryId', id: form.categoryId }
+                        : { kind: 'virtual', id: 'uncategorized' }
+                    }
+                    virtualItems={UNCATEGORIZED_ITEM}
+                    onSelect={(selection) =>
+                      setForm((current) => ({
+                        ...current,
+                        categoryId: selection.kind === 'category' ? selection.category.id : null,
+                      }))
+                    }
+                    label="选择分类"
+                    placeholder="搜索分类或上级名称"
+                    className="mt-2 w-full"
                   />
                 </div>
               </div>
@@ -164,7 +180,7 @@ export function BookmarkForm({
               </div>
               <VisibilityField
                 value={form.visibility ?? defaults.data?.defaultBookmarkVisibility}
-                onChange={(visibility) => setForm((current) => ({ ...current, visibility }))}
+                onChange={setVisibility}
                 inherited={
                   availableCategories.find((item) => item.id === form.categoryId)
                     ?.effectiveVisibility === 'private'

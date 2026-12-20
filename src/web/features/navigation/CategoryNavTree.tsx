@@ -1,12 +1,25 @@
 import type { CategoryNode } from '@/features/categories/tree';
 
-import { ChevronRight, Inbox, LockKeyhole } from 'lucide-react';
+import type { CategoryManageActions } from './CategoryGroups';
+
+import {
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  FolderPlus,
+  GripVertical,
+  Inbox,
+  LockKeyhole,
+} from 'lucide-react';
 import { useEffect, useState } from 'react';
 
 import { TooltipHint } from '@/components/ui/tooltip';
 import { categoryIcon } from '@/features/categories/icons';
+import { useSortableList } from '@/lib/sortable';
 import { cn } from '@/lib/utils';
 
+import { CategoryCardMenu } from './CategoryCardMenu';
 import { FrontButton } from './controls';
 
 /**
@@ -23,6 +36,8 @@ export function CategoryNavTree({
   onSelectCategory,
   collapsed = false,
   label = '分类导航',
+  authed = false,
+  categoryActions,
 }: {
   roots: CategoryNode[];
   totals: Map<number, number>;
@@ -32,11 +47,49 @@ export function CategoryNavTree({
   onSelectCategory: (slug?: string) => void;
   collapsed?: boolean;
   label?: string;
+  authed?: boolean;
+  categoryActions?: CategoryManageActions;
 }) {
   const activeRootNode = roots.find((item) => item.slug === activeRoot);
+  const [sortMode, setSortMode] = useState(false);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() =>
     activeRootNode && activeRootNode.children.length > 0 ? new Set([activeRootNode.id]) : new Set(),
   );
+  const canSortAny =
+    Boolean(authed && categoryActions?.onReorder) &&
+    (roots.length > 1 || roots.some((root) => root.children.length > 1));
+  const sortingActive = Boolean(sortMode && canSortAny);
+  const rootSortingEnabled = sortingActive && roots.length > 1 && !categoryActions?.busy;
+
+  const rootSortable = useSortableList({
+    items: roots,
+    enabled: rootSortingEnabled,
+    layout: 'vertical',
+    getLabel: (item) => item.name,
+    onCommitOrder: (nextIds) => {
+      categoryActions?.onReorder?.(
+        null,
+        nextIds,
+        roots.map((item) => item.id),
+      );
+    },
+  });
+
+  function toggleSortMode() {
+    setSortMode((prev) => {
+      const next = !prev;
+      if (next) {
+        setExpandedIds((curr) => {
+          const updated = new Set(curr);
+          for (const root of roots) {
+            if (root.children.length > 1) updated.add(root.id);
+          }
+          return updated;
+        });
+      }
+      return next;
+    });
+  }
 
   // 切换到带子分类的一级或二级时，自动展开对应父级，便于定位。
   useEffect(() => {
@@ -122,6 +175,19 @@ export function CategoryNavTree({
             <Inbox aria-hidden="true" className="size-4 shrink-0" />
           </FrontButton>
         </TooltipHint>
+
+        {authed && categoryActions ? (
+          <TooltipHint content="新建一级分类">
+            <FrontButton
+              aria-label="新建一级分类"
+              disabled={categoryActions.busy}
+              onClick={() => categoryActions.onCreate(null)}
+              className="mt-1 size-11 rounded-xl p-0 text-primary hover:bg-accent"
+            >
+              <FolderPlus aria-hidden="true" className="size-4 shrink-0" />
+            </FrontButton>
+          </TooltipHint>
+        ) : null}
       </nav>
     );
   }
@@ -131,22 +197,82 @@ export function CategoryNavTree({
       aria-label={label}
       className="scrollbar-safe flex-1 scroll-edge-fade overflow-y-auto overscroll-contain"
     >
-      <div className="mb-2 px-2.5 text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
-        分类工作台
+      <div className="mb-2 flex items-center justify-between gap-1 px-2.5">
+        <span className="text-[0.6875rem] font-semibold tracking-wide text-muted-foreground uppercase">
+          分类工作台
+        </span>
+        {authed && categoryActions ? (
+          <div className="flex items-center gap-0.5">
+            {canSortAny ? (
+              <FrontButton
+                tone={sortingActive ? 'primary' : 'quiet'}
+                aria-label={sortingActive ? '完成分类排序' : '排序分类'}
+                aria-pressed={sortingActive}
+                title={sortingActive ? '完成分类排序' : '排序分类'}
+                disabled={categoryActions.busy}
+                onClick={toggleSortMode}
+                className="size-7 min-h-7 min-w-7 rounded-lg p-0 pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+              >
+                <ArrowUpDown aria-hidden="true" className="size-3.5" />
+              </FrontButton>
+            ) : null}
+            <FrontButton
+              tone="quiet"
+              aria-label="新建一级分类"
+              title="新建一级分类"
+              disabled={categoryActions.busy}
+              onClick={() => categoryActions.onCreate(null)}
+              className="size-7 min-h-7 min-w-7 rounded-lg p-0 text-primary hover:bg-accent pointer-coarse:size-9 pointer-coarse:min-h-9 pointer-coarse:min-w-9"
+            >
+              <FolderPlus aria-hidden="true" className="size-3.5" />
+            </FrontButton>
+          </div>
+        ) : null}
       </div>
-      <div className="flex flex-col gap-1">
-        {roots.map((root) => {
+      {canSortAny ? (
+        <p role="status" className="sr-only">
+          {rootSortable.announcement}
+        </p>
+      ) : null}
+      {sortingActive ? (
+        <p className="mb-2 rounded-lg bg-secondary/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          拖拽手柄或用上下按钮调整同层顺序，完成后点击排序按钮退出。
+        </p>
+      ) : null}
+      <div
+        ref={rootSortingEnabled ? rootSortable.setListRef : undefined}
+        onFocus={rootSortingEnabled ? rootSortable.onListFocus : undefined}
+        className="relative flex flex-col gap-1"
+      >
+        {(rootSortingEnabled ? rootSortable.orderedItems : roots).map((root, rootIndex) => {
           const Icon = categoryIcon(root.icon);
           const isActive = activeRoot === root.slug;
           const count = totals.get(root.id) ?? root.bookmarkCount ?? 0;
           const hasChildren = root.children.length > 0;
           const isExpanded = hasChildren && expandedIds.has(root.id);
           const isPrivate = root.effectiveVisibility === 'private';
+          const rootItemProps = rootSortingEnabled ? rootSortable.getItemProps(root.id) : undefined;
+          const rootHandleProps = rootSortingEnabled
+            ? rootSortable.getHandleProps(root, rootIndex)
+            : undefined;
 
           return (
-            <div key={root.id} className="flex flex-col gap-0.5">
+            <div
+              key={root.id}
+              {...rootItemProps}
+              className={cn('flex flex-col gap-0.5', rootSortingEnabled && 'sortable-item')}
+            >
               <div className="group/cat flex min-w-0 items-center gap-0.5">
-                {hasChildren ? (
+                {rootHandleProps ? (
+                  <FrontButton
+                    {...rootHandleProps}
+                    aria-label={`拖拽排序分类：${root.name}`}
+                    title="拖拽或按空格使用方向键排序"
+                    className="drag-handle size-6 min-h-6 min-w-6 shrink-0 rounded-md p-0 text-muted-foreground"
+                  >
+                    <GripVertical aria-hidden="true" className="size-3.5" />
+                  </FrontButton>
+                ) : hasChildren ? (
                   <button
                     type="button"
                     aria-expanded={isExpanded}
@@ -171,7 +297,7 @@ export function CategoryNavTree({
                     onClick={() => selectRoot(root.slug)}
                     className={cn(
                       'min-h-10 min-w-0 flex-1 justify-start gap-2.5 px-2.5 text-sm whitespace-nowrap',
-                      count > 0 && 'pr-9',
+                      !sortingActive && count > 0 && 'pr-9',
                       isActive
                         ? 'bg-accent font-semibold text-primary hover:bg-accent'
                         : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
@@ -183,7 +309,7 @@ export function CategoryNavTree({
                       <LockKeyhole aria-label="私有分类" className="size-3.5 shrink-0 opacity-75" />
                     ) : null}
                   </FrontButton>
-                  {count > 0 ? (
+                  {!sortingActive && count > 0 ? (
                     <span
                       aria-label={`${count} 项`}
                       className={cn(
@@ -195,57 +321,63 @@ export function CategoryNavTree({
                     </span>
                   ) : null}
                 </div>
+                {rootSortingEnabled ? (
+                  <div className="flex shrink-0 items-center">
+                    <FrontButton
+                      ref={rootSortable.registerMoveButton(root.id, -1)}
+                      tone="quiet"
+                      aria-label={`上移分类：${root.name}`}
+                      title="上移"
+                      disabled={rootIndex === 0 || categoryActions?.busy}
+                      onClick={() => rootSortable.moveBy(root.id, -1)}
+                      className="size-6 min-h-6 min-w-6 rounded-md p-0"
+                    >
+                      <ChevronUp aria-hidden="true" className="size-3.5" />
+                    </FrontButton>
+                    <FrontButton
+                      ref={rootSortable.registerMoveButton(root.id, 1)}
+                      tone="quiet"
+                      aria-label={`下移分类：${root.name}`}
+                      title="下移"
+                      disabled={
+                        rootIndex === rootSortable.orderedItems.length - 1 || categoryActions?.busy
+                      }
+                      onClick={() => rootSortable.moveBy(root.id, 1)}
+                      className="size-6 min-h-6 min-w-6 rounded-md p-0"
+                    >
+                      <ChevronDown aria-hidden="true" className="size-3.5" />
+                    </FrontButton>
+                  </div>
+                ) : authed && categoryActions ? (
+                  <CategoryCardMenu
+                    category={root}
+                    ariaLabel={`分类操作：${root.name}`}
+                    disabled={categoryActions.busy}
+                    onCreateChild={(parentId) => {
+                      setExpandedIds((prev) => {
+                        if (prev.has(parentId)) return prev;
+                        const next = new Set(prev);
+                        next.add(parentId);
+                        return next;
+                      });
+                      categoryActions.onCreate(parentId);
+                    }}
+                    onEdit={categoryActions.onEdit}
+                    onToggleVisibility={categoryActions.onToggleVisibility}
+                    onDelete={categoryActions.onDelete}
+                  />
+                ) : null}
               </div>
 
               {isExpanded ? (
-                <div className="ml-5 flex flex-col gap-0.5 border-l border-border pl-2.5">
-                  {root.children.map((child) => {
-                    const childActive = selectedCategory === child.slug;
-                    const childCount = child.bookmarkCount ?? 0;
-                    const childPrivate = child.effectiveVisibility === 'private';
-                    return (
-                      <div key={child.id} className="relative flex min-w-0 items-center">
-                        <FrontButton
-                          aria-current={childActive ? 'location' : undefined}
-                          onClick={() => onSelectCategory(child.slug)}
-                          className={cn(
-                            'min-h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-xs whitespace-nowrap',
-                            childCount > 0 && 'pr-8',
-                            childActive
-                              ? 'bg-accent font-semibold text-primary hover:bg-accent'
-                              : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={cn(
-                              'size-1.5 shrink-0 rounded-full',
-                              childActive ? 'bg-primary' : 'bg-border-strong',
-                            )}
-                          />
-                          <span className="truncate">{child.name}</span>
-                          {childPrivate ? (
-                            <LockKeyhole
-                              aria-label="私有分类"
-                              className="size-3 shrink-0 opacity-75"
-                            />
-                          ) : null}
-                        </FrontButton>
-                        {childCount > 0 ? (
-                          <span
-                            aria-label={`${childCount} 项`}
-                            className={cn(
-                              'pointer-events-none absolute right-2.5 text-[0.6875rem] font-normal tabular-nums',
-                              childActive ? 'text-primary/80' : 'text-muted-foreground',
-                            )}
-                          >
-                            {childCount}
-                          </span>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
+                <ChildCategoryList
+                  parent={root}
+                  selectedCategory={selectedCategory}
+                  onSelectCategory={onSelectCategory}
+                  authed={authed}
+                  sortingActive={sortingActive}
+                  categoryActions={categoryActions}
+                />
               ) : null}
             </div>
           );
@@ -266,5 +398,157 @@ export function CategoryNavTree({
         </FrontButton>
       </div>
     </nav>
+  );
+}
+
+function ChildCategoryList({
+  parent,
+  selectedCategory,
+  onSelectCategory,
+  authed,
+  sortingActive,
+  categoryActions,
+}: {
+  parent: CategoryNode;
+  selectedCategory?: string;
+  onSelectCategory: (slug?: string) => void;
+  authed: boolean;
+  sortingActive: boolean;
+  categoryActions?: CategoryManageActions;
+}) {
+  const enabled =
+    sortingActive &&
+    Boolean(authed && categoryActions?.onReorder) &&
+    parent.children.length > 1 &&
+    !categoryActions?.busy;
+
+  const sortable = useSortableList({
+    items: parent.children,
+    enabled,
+    layout: 'vertical',
+    getLabel: (item) => item.name,
+    onCommitOrder: (nextIds) => {
+      categoryActions?.onReorder?.(
+        parent.id,
+        nextIds,
+        parent.children.map((item) => item.id),
+      );
+    },
+  });
+
+  const children = enabled ? sortable.orderedItems : parent.children;
+
+  return (
+    <div
+      ref={enabled ? sortable.setListRef : undefined}
+      onFocus={enabled ? sortable.onListFocus : undefined}
+      className="relative ml-5 flex flex-col gap-0.5 border-l border-border pl-2.5"
+    >
+      {enabled ? (
+        <p role="status" className="sr-only">
+          {sortable.announcement}
+        </p>
+      ) : null}
+      {children.map((child, childIndex) => {
+        const childActive = selectedCategory === child.slug;
+        const childCount = child.bookmarkCount ?? 0;
+        const childPrivate = child.effectiveVisibility === 'private';
+        const itemProps = enabled ? sortable.getItemProps(child.id) : undefined;
+        const handleProps = enabled ? sortable.getHandleProps(child, childIndex) : undefined;
+
+        return (
+          <div
+            key={child.id}
+            {...itemProps}
+            className={cn(
+              'group/cat flex min-w-0 items-center gap-0.5',
+              enabled && 'sortable-item',
+            )}
+          >
+            {handleProps ? (
+              <FrontButton
+                {...handleProps}
+                aria-label={`拖拽排序分类：${child.name}`}
+                title="拖拽或按空格使用方向键排序"
+                className="drag-handle size-6 min-h-6 min-w-6 shrink-0 rounded-md p-0 text-muted-foreground"
+              >
+                <GripVertical aria-hidden="true" className="size-3" />
+              </FrontButton>
+            ) : null}
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <FrontButton
+                aria-current={childActive ? 'location' : undefined}
+                onClick={() => onSelectCategory(child.slug)}
+                className={cn(
+                  'min-h-9 w-full justify-start gap-2 rounded-lg px-2.5 text-xs whitespace-nowrap',
+                  !sortingActive && childCount > 0 && 'pr-8',
+                  childActive
+                    ? 'bg-accent font-semibold text-primary hover:bg-accent'
+                    : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
+                )}
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-1.5 shrink-0 rounded-full',
+                    childActive ? 'bg-primary' : 'bg-border-strong',
+                  )}
+                />
+                <span className="truncate">{child.name}</span>
+                {childPrivate ? (
+                  <LockKeyhole aria-label="私有分类" className="size-3 shrink-0 opacity-75" />
+                ) : null}
+              </FrontButton>
+              {!sortingActive && childCount > 0 ? (
+                <span
+                  aria-label={`${childCount} 项`}
+                  className={cn(
+                    'pointer-events-none absolute right-2.5 text-[0.6875rem] font-normal tabular-nums',
+                    childActive ? 'text-primary/80' : 'text-muted-foreground',
+                  )}
+                >
+                  {childCount}
+                </span>
+              ) : null}
+            </div>
+            {enabled ? (
+              <div className="flex shrink-0 items-center">
+                <FrontButton
+                  ref={sortable.registerMoveButton(child.id, -1)}
+                  tone="quiet"
+                  aria-label={`上移分类：${child.name}`}
+                  title="上移"
+                  disabled={childIndex === 0 || categoryActions?.busy}
+                  onClick={() => sortable.moveBy(child.id, -1)}
+                  className="size-6 min-h-6 min-w-6 rounded-md p-0"
+                >
+                  <ChevronUp aria-hidden="true" className="size-3" />
+                </FrontButton>
+                <FrontButton
+                  ref={sortable.registerMoveButton(child.id, 1)}
+                  tone="quiet"
+                  aria-label={`下移分类：${child.name}`}
+                  title="下移"
+                  disabled={childIndex === children.length - 1 || categoryActions?.busy}
+                  onClick={() => sortable.moveBy(child.id, 1)}
+                  className="size-6 min-h-6 min-w-6 rounded-md p-0"
+                >
+                  <ChevronDown aria-hidden="true" className="size-3" />
+                </FrontButton>
+              </div>
+            ) : authed && categoryActions ? (
+              <CategoryCardMenu
+                category={child}
+                ariaLabel={`分类操作：${child.name}`}
+                disabled={categoryActions.busy}
+                onEdit={categoryActions.onEdit}
+                onToggleVisibility={categoryActions.onToggleVisibility}
+                onDelete={categoryActions.onDelete}
+              />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
   );
 }

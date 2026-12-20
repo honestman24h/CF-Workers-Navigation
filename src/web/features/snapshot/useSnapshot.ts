@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import {
   abortSnapshotAtom,
   applySnapshotBookmarksOrderAtom,
+  applySnapshotCategoriesOrderAtom,
   loadSnapshotAtom,
   snapshotDataAtom,
   snapshotErrorAtom,
@@ -31,6 +32,7 @@ export type SnapshotState = {
   error: string | null;
   refresh: () => void;
   applyBookmarksOrder: (categoryId: number | null, orderedIds: number[]) => void;
+  applyCategoriesOrder: (parentId: number | null, orderedIds: number[]) => void;
 };
 
 /**
@@ -48,6 +50,7 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
   const loadSnapshot = useSetAtom(loadSnapshotAtom);
   const abortSnapshot = useSetAtom(abortSnapshotAtom);
   const applyOrder = useSetAtom(applySnapshotBookmarksOrderAtom);
+  const applyCategoryOrder = useSetAtom(applySnapshotCategoriesOrderAtom);
 
   const onUnauthorizedRef = useRef(onUnauthorized);
   const authedRef = useRef(authed);
@@ -108,6 +111,13 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     [applyOrder],
   );
 
+  const applyCategoriesOrder = useCallback(
+    (parentId: number | null, orderedIds: number[]) => {
+      applyCategoryOrder({ parentId, orderedIds });
+    },
+    [applyCategoryOrder],
+  );
+
   return {
     data,
     categories: data?.categories ?? [],
@@ -119,5 +129,6 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     error,
     refresh,
     applyBookmarksOrder,
+    applyCategoriesOrder,
   };
 }

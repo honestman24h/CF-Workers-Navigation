@@ -1,5 +1,5 @@
 import type { CategoryNode } from '@/features/categories/tree';
-import type { Bookmark } from '@shared/api/types';
+import type { Bookmark, Category } from '@shared/api/types';
 
 import type { BookmarkActions } from './BookmarkSection';
 
@@ -10,6 +10,16 @@ import { categoryIcon } from '@/features/categories/icons';
 
 import { CategoryAddButton, FeedContent, SortModeToggle } from './BookmarkSection';
 import { categorySectionId } from './categoryBrowse';
+import { CategoryCardMenu } from './CategoryCardMenu';
+
+export type CategoryManageActions = {
+  busy: boolean;
+  onCreate: (parentId: number | null) => void;
+  onEdit: (category: Category) => void;
+  onToggleVisibility: (category: Category) => void;
+  onDelete: (category: Category) => void;
+  onReorder?: (parentId: number | null, orderedIds: number[], rollbackIds: number[]) => void;
+};
 
 /** 展示当前一级分类及全部二级子分类，直接从整站快照内存数组分组渲染。 */
 export function CategoryGroups({
@@ -17,11 +27,13 @@ export function CategoryGroups({
   bookmarks,
   selectedSlug,
   actions,
+  categoryActions,
 }: {
   root: CategoryNode;
   bookmarks: Bookmark[];
   selectedSlug?: string;
   actions: BookmarkActions;
+  categoryActions?: CategoryManageActions;
 }) {
   const Icon = categoryIcon(root.icon);
   const byCategoryId = useMemo(() => {
@@ -54,12 +66,27 @@ export function CategoryGroups({
             </span>
           ) : null}
         </div>
-        {actions.authed && actions.onCreate ? (
-          <CategoryAddButton
-            label={`添加书签到「${root.name}」`}
-            onPreload={actions.onPreloadEditor}
-            onClick={() => actions.onCreate?.(root.id)}
-          />
+        {actions.authed ? (
+          <div className="flex shrink-0 items-center gap-1.5">
+            {actions.onCreate ? (
+              <CategoryAddButton
+                label={`添加书签到「${root.name}」`}
+                onPreload={actions.onPreloadEditor}
+                onClick={() => actions.onCreate?.(root.id)}
+              />
+            ) : null}
+            {categoryActions ? (
+              <CategoryCardMenu
+                category={root}
+                ariaLabel={`管理分类：${root.name}`}
+                disabled={categoryActions.busy}
+                onCreateChild={(parentId) => categoryActions.onCreate(parentId)}
+                onEdit={categoryActions.onEdit}
+                onToggleVisibility={categoryActions.onToggleVisibility}
+                onDelete={categoryActions.onDelete}
+              />
+            ) : null}
+          </div>
         ) : null}
       </div>
       <div className="space-y-7 sm:space-y-8">
@@ -74,6 +101,7 @@ export function CategoryGroups({
             hideEmpty={category.id === root.id && root.children.length > 0}
             selected={selectedSlug === category.slug && category.id !== root.id}
             actions={actions}
+            categoryActions={categoryActions}
           />
         ))}
       </div>
@@ -90,6 +118,7 @@ function CategoryGroup({
   hideEmpty,
   selected,
   actions,
+  categoryActions,
 }: {
   category: CategoryNode;
   items: Bookmark[];
@@ -99,6 +128,7 @@ function CategoryGroup({
   hideEmpty: boolean;
   selected: boolean;
   actions: BookmarkActions;
+  categoryActions?: CategoryManageActions;
 }) {
   const [sortMode, setSortMode] = useState(false);
   const title = direct ? '直属书签' : category.name;
@@ -130,6 +160,16 @@ function CategoryGroup({
               label={`添加书签到「${category.name}」`}
               onPreload={actions.onPreloadEditor}
               onClick={() => actions.onCreate?.(category.id)}
+            />
+          ) : null}
+          {!direct && actions.authed && categoryActions ? (
+            <CategoryCardMenu
+              category={category}
+              ariaLabel={`管理分类：${category.name}`}
+              disabled={categoryActions.busy}
+              onEdit={categoryActions.onEdit}
+              onToggleVisibility={categoryActions.onToggleVisibility}
+              onDelete={categoryActions.onDelete}
             />
           ) : null}
           {canReorder ? (

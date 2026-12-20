@@ -54,13 +54,39 @@ describe('categories api', () => {
     });
     expect(deepMove.status).toBe(400);
 
-    // Reorder root categories
+    // Reorder root categories and confirm persistence in snapshot
+    const common = (await getSnapshot(adminHeaders)).categories.find((c) => c.slug === 'common')!;
     const reorder = await apiFetch('/categories/reorder', {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ ids: [sibling.id, root.id] }),
+      body: JSON.stringify({ ids: [sibling.id, root.id, common.id] }),
     });
     expect(reorder.status).toBe(204);
+    const rootOrder = (await getSnapshot(adminHeaders)).categories
+      .filter((c) => c.parentId === null)
+      .map((c) => c.id);
+    expect(rootOrder).toEqual([sibling.id, root.id, common.id]);
+
+    // Reorder second-level child categories under same parent and reject cross-parent reorder
+    const childB = await createCategory({ name: '教程', parentId: root.id });
+    const otherChild = await createCategory({ name: '杂项', parentId: sibling.id });
+    const crossParent = await apiFetch('/categories/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [child.id, otherChild.id] }),
+    });
+    expect(crossParent.status).toBe(400);
+
+    const reorderChildren = await apiFetch('/categories/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [childB.id, child.id] }),
+    });
+    expect(reorderChildren.status).toBe(204);
+    const childOrder = (await getSnapshot(adminHeaders)).categories
+      .filter((c) => c.parentId === root.id)
+      .map((c) => c.id);
+    expect(childOrder).toEqual([childB.id, child.id]);
 
     // Rename
     const renamed = await apiJson<Category>(`/categories/${sibling.id}`, {

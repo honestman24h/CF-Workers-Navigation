@@ -2,8 +2,6 @@ import { Link, Outlet, useLocation } from '@tanstack/react-router';
 import {
   ArrowDownToLine,
   ArrowLeft,
-  FolderTree,
-  Globe,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
@@ -42,13 +40,11 @@ import { useAppearance, useTheme } from '@/hooks/useAppearance';
 import { cn } from '@/lib/utils';
 
 const NAV: Array<{
-  to: '/admin/websites' | '/admin/categories' | '/admin/settings' | '/admin/data';
+  to: '/admin/settings' | '/admin/data';
   label: string;
-  icon: typeof Globe;
+  icon: typeof Settings;
   end?: boolean;
 }> = [
-  { to: '/admin/websites', label: '书签', icon: Globe },
-  { to: '/admin/categories', label: '分类', icon: FolderTree },
   { to: '/admin/settings', label: '设置', icon: Settings },
   { to: '/admin/data', label: '导入/导出', icon: ArrowDownToLine },
 ];
@@ -115,7 +111,7 @@ function AdminSidebarContent({
             {!collapsed ? (
               <Link
                 key="admin-brand-link"
-                to="/admin/websites"
+                to="/admin/settings"
                 onClick={() => setOpenMobile(false)}
                 className="flex min-w-0 items-center gap-3 rounded-xl px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
               >
@@ -337,7 +333,7 @@ export function AdminPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const { pathname } = useLocation();
-  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '书签';
+  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '设置';
   useEffect(() => {
     document.title = `${currentLabel} · 管理后台 · 书签柜`;
   }, [currentLabel]);
@@ -396,7 +392,7 @@ export function AdminPage() {
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem>
-                  <BreadcrumbLink render={<Link to="/admin/websites" />}>管理后台</BreadcrumbLink>
+                  <BreadcrumbLink render={<Link to="/admin/settings" />}>管理后台</BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>

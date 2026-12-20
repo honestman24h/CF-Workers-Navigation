@@ -92,6 +92,59 @@ describe('mixed visibility & auth matrix', () => {
     expect(await updated.json()).toMatchObject({ visibility: 'private' });
   });
 
+  it('hides descendants immediately when toggling a public parent private, and keeps explicit private descendants hidden when reopening', async () => {
+    const parent = await createCategory({ name: 'ToggleParent', visibility: 'public' });
+    const pubChild = await createCategory({
+      name: 'PubChild',
+      parentId: parent.id,
+      visibility: 'public',
+    });
+    const privChild = await createCategory({
+      name: 'PrivChild',
+      parentId: parent.id,
+      visibility: 'private',
+    });
+    const pubBm = await bookmark('pub-under-toggle', {
+      categoryId: pubChild.id,
+      visibility: 'public',
+    });
+    const privBm = await bookmark('priv-under-toggle', {
+      categoryId: pubChild.id,
+      visibility: 'private',
+    });
+    const underPrivChild = await bookmark('under-priv-child', {
+      categoryId: privChild.id,
+      visibility: 'public',
+    });
+
+    // Public parent -> initially visible to guest
+    const guestBefore = await getSnapshot();
+    expect(guestBefore.categories.some((c) => c.id === pubChild.id)).toBe(true);
+    expect(guestBefore.bookmarks.some((b) => b.id === pubBm.id)).toBe(true);
+    expect(guestBefore.categories.some((c) => c.id === privChild.id)).toBe(false);
+    expect(guestBefore.bookmarks.some((b) => b.id === privBm.id)).toBe(false);
+    expect(guestBefore.bookmarks.some((b) => b.id === underPrivChild.id)).toBe(false);
+
+    // Flip parent to private -> everything beneath hides immediately
+    const hiddenRes = await write(`/categories/${parent.id}`, { visibility: 'private' }, 'PUT');
+    expect(hiddenRes.status).toBe(200);
+    const guestHidden = await getSnapshot();
+    expect(guestHidden.categories.some((c) => c.id === parent.id)).toBe(false);
+    expect(guestHidden.categories.some((c) => c.id === pubChild.id)).toBe(false);
+    expect(guestHidden.bookmarks.some((b) => b.id === pubBm.id)).toBe(false);
+
+    // Flip parent back to public -> explicit private child/bookmarks stay private
+    const reopenedRes = await write(`/categories/${parent.id}`, { visibility: 'public' }, 'PUT');
+    expect(reopenedRes.status).toBe(200);
+    const guestReopened = await getSnapshot();
+    expect(guestReopened.categories.some((c) => c.id === parent.id)).toBe(true);
+    expect(guestReopened.categories.some((c) => c.id === pubChild.id)).toBe(true);
+    expect(guestReopened.bookmarks.some((b) => b.id === pubBm.id)).toBe(true);
+    expect(guestReopened.categories.some((c) => c.id === privChild.id)).toBe(false);
+    expect(guestReopened.bookmarks.some((b) => b.id === privBm.id)).toBe(false);
+    expect(guestReopened.bookmarks.some((b) => b.id === underPrivChild.id)).toBe(false);
+  });
+
   it('solidifies inherited privacy when moving a child category or bookmark out of a private parent', async () => {
     const hidden = await createCategory({ name: 'Private', visibility: 'private' });
     const open = await createCategory({ name: 'Open', visibility: 'public' });

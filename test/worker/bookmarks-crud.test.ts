@@ -170,5 +170,29 @@ describe('bookmarks CRUD, dedupe and reorder', () => {
     const snap = await getSnapshot(adminHeaders);
     const inGroupA = snap.bookmarks.filter((b) => b.categoryId === catA.id).map((b) => b.id);
     expect(inGroupA).toEqual([b3.id, b1.id, b2.id]);
+
+    // Reorder uncategorized bookmarks and reject mixing uncategorized with categorized
+    const u1 = await createBookmark({ title: 'Loose 1', url: 'https://u1.example.com' });
+    const u2 = await createBookmark({ title: 'Loose 2', url: 'https://u2.example.com' });
+    const u3 = await createBookmark({ title: 'Loose 3', url: 'https://u3.example.com' });
+
+    const mixReorder = await apiFetch('/bookmarks/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [u1.id, b1.id] }),
+    });
+    expect(mixReorder.status).toBe(400);
+
+    const uncatReorder = await apiFetch('/bookmarks/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [u3.id, u1.id, u2.id] }),
+    });
+    expect(uncatReorder.status).toBe(204);
+
+    const afterUncat = (await getSnapshot(adminHeaders)).bookmarks
+      .filter((b) => b.categoryId === null)
+      .map((b) => b.id);
+    expect(afterUncat).toEqual([u3.id, u1.id, u2.id]);
   });
 });

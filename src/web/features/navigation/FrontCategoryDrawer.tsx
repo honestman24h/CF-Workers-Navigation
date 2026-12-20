@@ -2,6 +2,8 @@ import type { Palette, ResolvedTheme, Theme } from '@shared';
 
 import type { CategoryNode } from '@/features/categories/tree';
 
+import type { CategoryManageActions } from './CategoryGroups';
+
 import { Dialog } from '@base-ui/react/dialog';
 import { LogIn, LogOut, Settings, X } from 'lucide-react';
 
@@ -30,6 +32,7 @@ export function FrontCategoryDrawer({
   setCustomPaletteColor,
   authed,
   loggingOut,
+  categoryActions,
   onSettings,
   onLogin,
   onLogout,
@@ -51,6 +54,7 @@ export function FrontCategoryDrawer({
   setCustomPaletteColor?: (color: string) => void;
   authed: boolean;
   loggingOut: boolean;
+  categoryActions?: CategoryManageActions;
   onSettings: () => void;
   onLogin: () => void;
   onLogout: () => void;
@@ -90,6 +94,8 @@ export function FrontCategoryDrawer({
               activeRoot={activeRoot}
               defaultRootSlug={defaultRootSlug}
               selectedCategory={selectedCategory}
+              authed={authed}
+              categoryActions={categoryActions}
               onSelectCategory={(slug) => {
                 onSelectCategory(slug);
                 onOpenChange(false);

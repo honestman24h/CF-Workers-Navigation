@@ -1,4 +1,4 @@
-import type { Bookmark, BookmarkInput } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Visibility } from '@shared/api/types';
 
 import { useEffect, useRef, useState } from 'react';
 
@@ -80,5 +80,17 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
     }
   }
 
-  return { save, remove, pendingIds };
+  async function toggleVisibility(bookmark: Bookmark): Promise<void> {
+    const next: Visibility = bookmark.visibility === 'private' ? 'public' : 'private';
+    try {
+      await commit(bookmark.id, async () => ({
+        kind: 'updated',
+        bookmark: await api.updateBookmark(bookmark.id, { visibility: next }),
+      }));
+    } catch (error) {
+      effects.current.onError(error instanceof Error ? error.message : '切换权限失败，请重试');
+    }
+  }
+
+  return { save, remove, toggleVisibility, pendingIds };
 }

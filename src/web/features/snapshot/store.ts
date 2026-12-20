@@ -222,3 +222,23 @@ export const applySnapshotBookmarksOrderAtom = atom(
     set(snapshotDataAtom, { ...current, bookmarks: nextBookmarks });
   },
 );
+
+/** 原地乐观更新整站快照内同层分类的顺序。 */
+export const applySnapshotCategoriesOrderAtom = atom(
+  null,
+  (get, set, payload: { parentId: number | null; orderedIds: number[] }) => {
+    const current = get(snapshotDataAtom);
+    if (!current) return;
+    const orderRank = new Map(payload.orderedIds.map((id, index) => [id, index]));
+    const nextCategories = current.categories.map((item) => {
+      if (item.parentId !== payload.parentId) return item;
+      const rank = orderRank.get(item.id);
+      return rank === undefined ? item : { ...item, sortOrder: rank };
+    });
+    nextCategories.sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return a.id - b.id;
+    });
+    set(snapshotDataAtom, { ...current, categories: nextCategories });
+  },
+);

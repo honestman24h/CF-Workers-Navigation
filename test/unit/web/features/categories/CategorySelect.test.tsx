@@ -4,8 +4,9 @@ import { act, useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { DialogPanel } from '@/components/DialogPanel';
-import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { CategoryTreeSelect } from '@/features/categories/CategoryTreeSelect';
+
+const UNCATEGORIZED_ITEM = [{ id: 'uncategorized', label: '未分类', position: 'top' }] as const;
 
 import { click, fill, mount } from '../../render';
 
@@ -64,10 +65,18 @@ it('直接消费领域分类列表：折叠与选择分离，搜索自动展开�
   function Host() {
     const [value, setValue] = useState<number | null>(null);
     return (
-      <CategoryPicker
+      <CategoryTreeSelect
         categories={categories}
-        value={value}
-        onChange={(next) => {
+        selected={
+          value !== null
+            ? { kind: 'categoryId', id: value }
+            : { kind: 'virtual', id: 'uncategorized' }
+        }
+        virtualItems={UNCATEGORIZED_ITEM}
+        label="选择分类"
+        placeholder="搜索分类或上级名称"
+        onSelect={(selection) => {
+          const next = selection.kind === 'category' ? selection.category.id : null;
           setValue(next);
           onChange(next);
         }}
@@ -116,10 +125,15 @@ it('两层分类树支持完整键盘导航、空结果、Escape 及禁用态', 
     const [disabled, setDisabled] = useState(false);
     disable = () => setDisabled(true);
     return (
-      <CategoryPicker
+      <CategoryTreeSelect
         categories={categories}
-        value={null}
-        onChange={onChange}
+        selected={{ kind: 'virtual', id: 'uncategorized' }}
+        virtualItems={UNCATEGORIZED_ITEM}
+        label="选择分类"
+        placeholder="搜索分类或上级名称"
+        onSelect={(selection) =>
+          onChange(selection.kind === 'category' ? selection.category.id : null)
+        }
         disabled={disabled}
       />
     );

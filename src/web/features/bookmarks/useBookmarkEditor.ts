@@ -35,6 +35,7 @@ export function useBookmarkEditor({
     iconUrl: '',
     categoryId: null as number | null,
   });
+  const [visibilityTouched, setVisibilityTouched] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -85,7 +86,13 @@ export function useBookmarkEditor({
     setError(null);
     setMetadata(null);
     setIconOpen(false);
+    setVisibilityTouched(false);
   }, [open, bookmark, defaultCategoryId]);
+
+  function setVisibility(visibility: Visibility) {
+    setVisibilityTouched(true);
+    setForm((current) => ({ ...current, visibility }));
+  }
 
   async function fetchFavicon(showError = true): Promise<string> {
     const url = form.url.trim();
@@ -137,8 +144,10 @@ export function useBookmarkEditor({
     setError(null);
     try {
       const iconUrlPayload = trimmedIcon ? trimmedIcon : bookmark ? null : undefined;
+      const shouldIncludeVisibility =
+        (!bookmark || visibilityTouched) && form.visibility !== undefined;
       await onSubmit({
-        visibility: form.visibility,
+        ...(shouldIncludeVisibility ? { visibility: form.visibility } : {}),
         title: trimmedTitle,
         url: trimmedUrl,
         description: form.description.trim() || null,
@@ -193,6 +202,7 @@ export function useBookmarkEditor({
   return {
     form,
     setForm,
+    setVisibility,
     error,
     loading,
     fetching,

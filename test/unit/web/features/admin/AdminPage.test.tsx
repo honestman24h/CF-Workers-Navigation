@@ -99,7 +99,7 @@ it('桌面侧栏可折叠为图标导航、保留焦点、持久化并支持快�
   const expandedToggle = button('展开管理导航');
   expect(expandedToggle).toBe(toggle);
   expect(document.activeElement).toBe(expandedToggle);
-  expect(app.container.querySelector('a[aria-label="书签"]')).not.toBeNull();
+  expect(app.container.querySelector('a[aria-label="设置"]')).not.toBeNull();
   expect(app.container.querySelector('a[aria-label="返回前台"]')).not.toBeNull();
 
   await app.cleanup();

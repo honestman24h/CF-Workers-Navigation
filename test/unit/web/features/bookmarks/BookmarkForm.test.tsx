@@ -1,4 +1,4 @@
-import type { Bookmark, BookmarkInput } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
 
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -8,9 +8,22 @@ import { BookmarkForm } from '@/features/bookmarks/BookmarkForm';
 
 import { buttonWithText, click, fill, mount } from '../../render';
 
-vi.mock('@/features/categories/CategoryPicker', () => ({ CategoryPicker: () => null }));
 vi.mock('@/features/visibility/VisibilityField', () => ({
-  VisibilityField: () => null,
+  VisibilityField: ({
+    onChange,
+  }: {
+    value?: 'public' | 'private';
+    onChange: (v: 'public' | 'private') => void;
+  }) => (
+    <div role="group" aria-label="权限测试控件">
+      <button type="button" onClick={() => onChange('public')}>
+        切换公开
+      </button>
+      <button type="button" onClick={() => onChange('private')}>
+        切换私有
+      </button>
+    </div>
+  ),
   useVisibilityDefaults: () => ({ data: { defaultBookmarkVisibility: 'private' }, error: null }),
 }));
 vi.mock('@/api/client', async () => {
@@ -183,4 +196,66 @@ it('新建模式传入 defaultCategoryId 时自动提交对应分类', async () 
       categoryId: 2,
     }),
   );
+});
+
+it('编辑继承私有书签并仅更改分类时省略 visibility 以触发后端私有固化，显式切换权限时才提交', async () => {
+  const categories: Category[] = [
+    {
+      id: 1,
+      name: '私有父级',
+      slug: 'priv',
+      parentId: null,
+      icon: null,
+      sortOrder: 0,
+      bookmarkCount: 1,
+      visibility: 'private',
+      effectiveVisibility: 'private',
+    },
+    {
+      id: 2,
+      name: '公开目标',
+      slug: 'pub',
+      parentId: null,
+      icon: null,
+      sortOrder: 1,
+      bookmarkCount: 0,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+  ];
+  const inheritedBookmark = {
+    ...bookmark,
+    visibility: 'public',
+    effectiveVisibility: 'private',
+    categoryId: 1,
+  } as Bookmark;
+
+  const onSubmit = vi.fn<(input: BookmarkInput) => Promise<void>>().mockResolvedValue();
+  app = await mount(
+    <BookmarkForm
+      open
+      bookmark={inheritedBookmark}
+      availableCategories={categories}
+      onClose={vi.fn()}
+      onSubmit={onSubmit}
+    />,
+  );
+
+  // Move to public category without touching visibility
+  await click(document.body.querySelector<HTMLElement>('button[aria-label="选择分类"]')!);
+  const target = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((el) =>
+    el.textContent?.includes('公开目标'),
+  )!;
+  await click(target);
+  await submit();
+
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect(onSubmit.mock.calls[0]?.[0].categoryId).toBe(2);
+  expect(onSubmit.mock.calls[0]?.[0].visibility).toBeUndefined();
+
+  // Explicitly changing visibility sends the selected value
+  await click(buttonWithText(document.body, '切换公开'));
+  await submit();
+  expect(onSubmit).toHaveBeenCalledTimes(2);
+  expect(onSubmit.mock.calls[1]?.[0].visibility).toBe('public');
 });

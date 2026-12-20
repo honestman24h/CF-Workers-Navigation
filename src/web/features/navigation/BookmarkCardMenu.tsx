@@ -1,7 +1,7 @@
 import type { Bookmark } from '@shared/api/types';
 
 import { Menu } from '@base-ui/react/menu';
-import { Ellipsis, Pencil, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, LockKeyhole, Pencil, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { cn } from '@/lib/utils';
@@ -18,6 +18,7 @@ export function BookmarkCardMenu({
   variant = 'card',
   onPreloadEditor,
   onEdit,
+  onToggleVisibility,
   onDelete,
 }: {
   bookmark: Bookmark;
@@ -25,10 +26,12 @@ export function BookmarkCardMenu({
   variant?: 'card' | 'icon';
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
+  onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const isIcon = variant === 'icon';
+  const isPrivate = bookmark.visibility === 'private';
 
   return (
     <Menu.Root open={menuOpen} onOpenChange={setMenuOpen}>
@@ -79,6 +82,20 @@ export function BookmarkCardMenu({
               <Pencil aria-hidden="true" className="size-4 text-muted-foreground" />
               编辑书签
             </Menu.Item>
+            {onToggleVisibility ? (
+              <Menu.Item
+                disabled={disabled}
+                className={menuItemClass}
+                onClick={() => onToggleVisibility(bookmark)}
+              >
+                {isPrivate ? (
+                  <Eye aria-hidden="true" className="size-4 text-muted-foreground" />
+                ) : (
+                  <LockKeyhole aria-hidden="true" className="size-4 text-muted-foreground" />
+                )}
+                {isPrivate ? '设为公开' : '设为私有'}
+              </Menu.Item>
+            ) : null}
             {onDelete ? (
               <>
                 <Menu.Separator className="my-1.5 h-px bg-border/70" />

@@ -1,8 +1,9 @@
-import type { Bookmark, BookmarkInput } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
 
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
   ArrowRight,
+  FolderPlus,
   Grid3x3,
   LayoutGrid,
   LogIn,
@@ -30,6 +31,7 @@ import {
 import { useAuthContext } from '@/features/auth/useAuthContext';
 import { useBookmarkMutations } from '@/features/bookmarks/useBookmarkMutations';
 import { buildCategoryTree, descendantTotals } from '@/features/categories/tree';
+import { useCategoryMutations } from '@/features/categories/useCategoryMutations';
 import { BrandIcon } from '@/features/layout/BrandIcon';
 import { AppearancePopover } from '@/features/settings/ThemePaletteControls';
 import { useSnapshot } from '@/features/snapshot/useSnapshot';
@@ -40,7 +42,7 @@ import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
 import { filterSnapshotBookmarks } from '@shared/bookmarks';
 
 import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
-import { CategoryGroups } from './CategoryGroups';
+import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
 import { CategoryNavTree } from './CategoryNavTree';
 import { FrontButton } from './controls';
 import { NavigationMenu } from './NavigationMenu';
@@ -49,6 +51,10 @@ import { useCategoryBrowse } from './useCategoryBrowse';
 const loadBookmarkForm = () => import('@/features/bookmarks/BookmarkForm');
 const BookmarkForm = lazy(() =>
   loadBookmarkForm().then((module) => ({ default: module.BookmarkForm })),
+);
+const loadCategoryFormDialog = () => import('@/features/categories/CategoryFormDialog');
+const CategoryFormDialog = lazy(() =>
+  loadCategoryFormDialog().then((module) => ({ default: module.CategoryFormDialog })),
 );
 const loadFrontCategoryDrawer = () => import('./FrontCategoryDrawer');
 const FrontCategoryDrawer = lazy(() =>
@@ -59,6 +65,11 @@ const openLink = (url: string) => window.open(url, '_blank', 'noopener,noreferre
 type EditorState =
   | { kind: 'new'; categoryId: number | null }
   | { kind: 'edit'; bookmark: Bookmark }
+  | null;
+
+type CategoryEditorState =
+  | { kind: 'new'; parentId: number | null }
+  | { kind: 'edit'; category: Category }
   | null;
 
 /** 认证身份变化时立即卸载全部列表与编辑草稿。 */
@@ -89,7 +100,9 @@ function NavigationSurface() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
   const [editor, setEditor] = useState<EditorState>(null);
+  const [categoryEditor, setCategoryEditor] = useState<CategoryEditorState>(null);
   const [pendingDelete, setPendingDelete] = useState<Bookmark | null>(null);
+  const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
@@ -194,19 +207,33 @@ function NavigationSurface() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (isSidebarToggleShortcut(event)) {
-        if (editor !== null || pendingDelete !== null || drawerOpen) return;
+        if (
+          editor !== null ||
+          categoryEditor !== null ||
+          pendingDelete !== null ||
+          pendingCategoryDelete !== null ||
+          drawerOpen
+        )
+          return;
         event.preventDefault();
         toggleSidebar();
         return;
       }
-      if (editor === null && pendingDelete === null && !drawerOpen && canFocusSearch(event)) {
+      if (
+        editor === null &&
+        categoryEditor === null &&
+        pendingDelete === null &&
+        pendingCategoryDelete === null &&
+        !drawerOpen &&
+        canFocusSearch(event)
+      ) {
         event.preventDefault();
         input.current?.focus();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editor, pendingDelete, drawerOpen, toggleSidebar]);
+  }, [editor, categoryEditor, pendingDelete, pendingCategoryDelete, drawerOpen, toggleSidebar]);
 
   function selectCategory(category?: string) {
     void browse.selectCategory(category, draft);
@@ -234,6 +261,53 @@ function NavigationSurface() {
       if (alive.current) pushToast(message, 'error');
     },
   });
+
+  const categoryMutations = useCategoryMutations({
+    onRefresh: snapshot.refresh,
+    onSuccess: (message) => {
+      if (alive.current) pushToast(message, 'success');
+    },
+    onError: (message) => {
+      if (alive.current) pushToast(message, 'error');
+    },
+    onUnauthorized: unauthorized,
+  });
+
+  const categoryActions: CategoryManageActions = useMemo(
+    () => ({
+      busy: categoryMutations.busy,
+      onCreate: (parentId) => setCategoryEditor({ kind: 'new', parentId }),
+      onEdit: (category) => setCategoryEditor({ kind: 'edit', category }),
+      onToggleVisibility: (category) => void categoryMutations.toggleVisibility(category),
+      onDelete: (category) => setPendingCategoryDelete(category),
+      onReorder: (parentId, orderedIds, rollbackIds) => {
+        void categoryMutations.reorder(orderedIds, rollbackIds, (ids) =>
+          snapshot.applyCategoriesOrder(parentId, ids),
+        );
+      },
+    }),
+    [categoryMutations, snapshot.applyCategoriesOrder],
+  );
+
+  async function confirmDeleteCategory() {
+    if (!pendingCategoryDelete) return;
+    const target = pendingCategoryDelete;
+    const ok = await categoryMutations.remove(target);
+    if (ok && alive.current) {
+      setPendingCategoryDelete(null);
+      if (search.category === target.slug) {
+        void update({ ...search, category: undefined }, true);
+      }
+    }
+  }
+
+  const pendingCategoryDeleteMeta = useMemo(() => {
+    if (!pendingCategoryDelete) return null;
+    const childCount = snapshot.categories.filter(
+      (item) => item.parentId === pendingCategoryDelete.id,
+    ).length;
+    return { childCount, bookmarkCount: pendingCategoryDelete.bookmarkCount };
+  }, [pendingCategoryDelete, snapshot.categories]);
 
   const currentDefaultCategoryId = useMemo(() => {
     if (search.category === 'uncategorized' || fallbackUncategorized) return null;
@@ -269,9 +343,11 @@ function NavigationSurface() {
     onCreate: openCreateBookmark,
     onPreloadEditor: preloadEditor,
     onEdit: (bookmark) => setEditor({ kind: 'edit', bookmark }),
+    onToggleVisibility: (bookmark) => void mutations.toggleVisibility(bookmark),
     onDelete: (bookmark) => setPendingDelete(bookmark),
     onSelectCategory: (slug) => selectCategory(slug),
     onReorder: snapshot.applyBookmarksOrder,
+    onReorderCommitted: snapshot.refresh,
     onNotice: notifyMessage,
     onUnauthorized: unauthorized,
   };
@@ -455,6 +531,8 @@ function NavigationSurface() {
               defaultRootSlug={browse.defaultRoot?.slug}
               selectedCategory={search.category}
               collapsed={!sidebarOpen}
+              authed={auth.authed}
+              categoryActions={categoryActions}
               onSelectCategory={selectCategory}
             />
           </div>
@@ -788,24 +866,46 @@ function NavigationSurface() {
                 bookmarks={snapshot.bookmarks}
                 selectedSlug={search.category}
                 actions={actions}
+                categoryActions={auth.authed ? categoryActions : undefined}
               />
             ) : (
-              <BookmarkSection
-                root={searching ? undefined : browse.root}
-                selectedSlug={
-                  searching ? undefined : fallbackUncategorized ? 'uncategorized' : search.category
-                }
-                items={filteredBookmarks}
-                searching={searching}
-                reorderable={
-                  (search.category === 'uncategorized' || fallbackUncategorized) && !searching
-                }
-                actions={actions}
-                highlighted={highlighted}
-                activeQuery={activeQuery}
-                onRemoveQuery={clearSearch}
-                onClear={clearSearch}
-              />
+              <>
+                {auth.authed && !searching && roots.length === 0 ? (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-border bg-card/70 px-4 py-3 text-sm">
+                    <span className="text-muted-foreground">
+                      还没有任何分类，可随时新建一级分类来整理书签。
+                    </span>
+                    <FrontButton
+                      tone="subtle"
+                      onClick={() => setCategoryEditor({ kind: 'new', parentId: null })}
+                      className="min-h-9 gap-1.5 px-3 text-xs text-primary"
+                    >
+                      <FolderPlus aria-hidden="true" className="size-3.5" />
+                      <span>新建一级分类</span>
+                    </FrontButton>
+                  </div>
+                ) : null}
+                <BookmarkSection
+                  root={searching ? undefined : browse.root}
+                  selectedSlug={
+                    searching
+                      ? undefined
+                      : fallbackUncategorized
+                        ? 'uncategorized'
+                        : search.category
+                  }
+                  items={filteredBookmarks}
+                  searching={searching}
+                  reorderable={
+                    (search.category === 'uncategorized' || fallbackUncategorized) && !searching
+                  }
+                  actions={actions}
+                  highlighted={highlighted}
+                  activeQuery={activeQuery}
+                  onRemoveQuery={clearSearch}
+                  onClear={clearSearch}
+                />
+              </>
             )
           ) : null}
         </main>
@@ -835,6 +935,7 @@ function NavigationSurface() {
             setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
+            categoryActions={auth.authed ? categoryActions : undefined}
             onSettings={goSettings}
             onLogin={goLogin}
             onLogout={() => void logout()}
@@ -864,6 +965,30 @@ function NavigationSurface() {
         </Suspense>
       ) : null}
 
+      {auth.authed && categoryEditor ? (
+        <Suspense
+          fallback={
+            <p
+              role="status"
+              className="glass-surface overlay-enter fixed right-4 bottom-4 z-50 rounded-xl border border-border bg-popover p-4 text-sm shadow-lg"
+            >
+              正在打开分类编辑器…
+            </p>
+          }
+        >
+          <CategoryFormDialog
+            open
+            category={categoryEditor.kind === 'edit' ? categoryEditor.category : undefined}
+            defaultParentId={categoryEditor.kind === 'new' ? categoryEditor.parentId : null}
+            categories={snapshot.categories}
+            onClose={() => setCategoryEditor(null)}
+            onSubmit={async (payload, id) => {
+              await categoryMutations.save(payload, id);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
       <ConfirmDialog
         open={Boolean(auth.authed && pendingDelete)}
         onOpenChange={(nextOpen) => {
@@ -876,6 +1001,22 @@ function NavigationSurface() {
         }
         busy={Boolean(pendingDelete && mutations.pendingIds.has(pendingDelete.id))}
         onConfirm={() => void confirmDeleteBookmark()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(auth.authed && pendingCategoryDelete)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPendingCategoryDelete(null);
+        }}
+        title={pendingCategoryDelete ? `删除分类「${pendingCategoryDelete.name}」？` : ''}
+        description={
+          pendingCategoryDeleteMeta
+            ? `将 ${pendingCategoryDeleteMeta.childCount} 个子分类上移一级，${pendingCategoryDeleteMeta.bookmarkCount} 个直属书签转为未分类；私有保护将自动固化，避免内容意外公开。此操作无法撤销。`
+            : undefined
+        }
+        confirmLabel={categoryMutations.busy ? '删除中…' : '确认删除'}
+        busy={categoryMutations.busy}
+        onConfirm={() => void confirmDeleteCategory()}
       />
     </div>
   );
