@@ -162,3 +162,36 @@ test('unconfigured smoke CLI reports pending manual verification without claimin
     rmSync(directory, { recursive: true });
   }
 });
+
+test('deploy workflow matches wrangler.jsonc default D1 name and valid non-interactive Wrangler flags', () => {
+  const wranglerConfig = readFileSync('wrangler.jsonc', 'utf8');
+  const deployWorkflow = readFileSync('.github/workflows/deploy.yml', 'utf8');
+
+  const configDbMatch = wranglerConfig.match(/"database_name"\s*:\s*"([^"]+)"/);
+  const workflowDbMatch = deployWorkflow.match(
+    /NAME:\s*\$\{\{\s*vars\.NAME\s*\|\|\s*'([^']+)'\s*\}\}/,
+  );
+  assert.ok(configDbMatch, 'wrangler.jsonc must declare database_name');
+  assert.ok(workflowDbMatch, 'deploy.yml must declare fallback NAME');
+  assert.equal(
+    workflowDbMatch[1],
+    configDbMatch[1],
+    'deploy.yml fallback NAME must stay aligned with wrangler.jsonc database_name',
+  );
+
+  assert.doesNotMatch(
+    deployWorkflow,
+    /wrangler d1 migrations apply[^\n]*--yes\b/,
+    'Wrangler 4 rejects --yes on d1 migrations apply; use -y or --force',
+  );
+  assert.match(
+    deployWorkflow,
+    /wrangler d1 migrations apply DB --remote (?:-y|--force)\b/,
+    'deploy.yml must apply remote D1 migrations non-interactively with -y/--force',
+  );
+  assert.match(
+    deployWorkflow,
+    /wrangler d1 create "\$NAME" --update-config false\b/,
+    'deploy.yml must pass --update-config false when auto-creating D1',
+  );
+});

@@ -67,9 +67,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Check Worker binding types
-        run: pnpm cf:types:check
-
       - name: Check
         run: pnpm check
 

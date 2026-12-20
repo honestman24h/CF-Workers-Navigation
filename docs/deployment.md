@@ -67,7 +67,7 @@ node .github/scripts/deployment.mjs smoke
 
 ## GitHub Actions 自动部署
 
-- `.github/workflows/ci.yml` 在 push / PR 运行 `cf:types:check`、`pnpm check`（含单元测试、Worker 集成测试与部署脚本守卫测试）、Web 构建与 `wrangler deploy --dry-run`。
+- `.github/workflows/ci.yml` 在 push / PR 运行 `pnpm check`（含格式、lint、`cf:types:check`、类型检查与全部测试）、Web 构建与 `wrangler deploy --dry-run`。
 - `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖。若未显式设置 `D1_DATABASE_ID` 且账户下不存在名为 `NAME`（默认 `nav-db`）的 D1 数据库，流水线会自动创建该数据库并执行初始化迁移；已有数据库则直接复用并记录 Time Travel 恢复点。
 
 必需 Actions **Secrets**：

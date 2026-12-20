@@ -25,6 +25,7 @@ export default defineConfig({
         resolve: { alias },
         test: {
           name: 'unit-web',
+          pool: 'vmThreads',
           environment: 'jsdom',
           include: ['test/unit/web/**/*.test.{ts,tsx}'],
           setupFiles: ['./test/unit/web/setup.ts'],

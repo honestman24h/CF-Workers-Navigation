@@ -9,7 +9,7 @@
     "build": "vite build --config vite.web.config.ts",
     "cf:typegen": "wrangler types src/worker/bindings.d.ts --include-runtime false",
     "cf:types:check": "wrangler types src/worker/bindings.d.ts --include-runtime false --check",
-    "check": "pnpm run fmt:check && pnpm run lint && pnpm run typecheck && pnpm run test",
+    "check": "pnpm run fmt:check && pnpm run lint && pnpm run cf:types:check && pnpm run typecheck && pnpm run test",
     "db:generate": "drizzle-kit generate",
     "db:migrate:local": "wrangler d1 migrations apply DB --local --persist-to ./.wrangler/state",
     "db:migrate:remote": "wrangler d1 migrations apply DB --remote",

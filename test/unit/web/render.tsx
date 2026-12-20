@@ -58,6 +58,10 @@ export async function fill(input: HTMLInputElement | HTMLTextAreaElement, value:
   });
 }
 
+/**
+ * 仅派发原生 click()：避免在无 pointerdown 配对时额外合成 mousedown，
+ * 否则会触发 @base-ui/react Menu 的 16ms rAF 延迟打开与同步 onClick 双次 toggle 竞态。
+ */
 export async function click(button: HTMLElement) {
   await act(() => {
     button.click();

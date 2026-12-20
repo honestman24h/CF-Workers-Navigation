@@ -4,6 +4,21 @@ import { cleanupAll, createDefaultMatchMedia } from './render';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+const nativeFetch = globalThis.fetch;
+
+/** 拦截未打桩的站内相对 API 请求，给出可读报错替代 Node fetch 的 ERR_INVALID_URL。 */
+function guardedDefaultFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+  if (url.startsWith('/')) {
+    return Promise.reject(
+      new Error(
+        `Unmocked relative fetch("${url}") — stub global fetch or await pending async work before cleanup`,
+      ),
+    );
+  }
+  return nativeFetch(input, init);
+}
+
 const jsdomWindow = (globalThis as { jsdom?: { window?: Window } }).jsdom?.window;
 if (jsdomWindow) {
   Object.defineProperty(globalThis, 'localStorage', {
@@ -21,6 +36,7 @@ if (jsdomWindow) {
 }
 
 beforeEach(() => {
+  globalThis.fetch = guardedDefaultFetch as typeof globalThis.fetch;
   Object.defineProperty(window, 'matchMedia', {
     configurable: true,
     writable: true,
@@ -30,6 +46,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await cleanupAll();
+  globalThis.fetch = guardedDefaultFetch as typeof globalThis.fetch;
   // 动态导入确保不提前求值业务模块，避免绕过各测试文件的 vi.mock('@/api/client', ...)
   const [
     { resetSiteAppearancePreview },

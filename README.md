@@ -33,14 +33,14 @@ pnpm dev                         # 访问 http://localhost:8788
 
 常用命令：
 
-| 命令                    | 说明                                              |
-| ----------------------- | ------------------------------------------------- |
-| `pnpm dev`              | 构建 Web 并并行启动本地 Worker（8788）与 Web 监听 |
-| `pnpm build`            | 构建 Web 到 `dist/web`                            |
-| `pnpm db:migrate:local` | 应用本地 D1 迁移（持久化在 `.wrangler/state`）    |
-| `pnpm test`             | 运行单元测试、Worker 集成测试与部署脚本测试       |
-| `pnpm check`            | 格式检查、lint、全量类型检查与全部测试            |
-| `pnpm cf:types:check`   | 校验 Wrangler 绑定类型声明                        |
+| 命令                    | 说明                                                  |
+| ----------------------- | ----------------------------------------------------- |
+| `pnpm dev`              | 构建 Web 并并行启动本地 Worker（8788）与 Web 监听     |
+| `pnpm build`            | 构建 Web 到 `dist/web`                                |
+| `pnpm db:migrate:local` | 应用本地 D1 迁移（持久化在 `.wrangler/state`）        |
+| `pnpm test`             | 运行单元测试、Worker 集成测试与部署脚本测试           |
+| `pnpm check`            | 格式检查、lint、Wrangler 绑定类型、类型检查与全部测试 |
+| `pnpm cf:types:check`   | 校验 Wrangler 绑定类型声明                            |
 
 ## 文档
 
