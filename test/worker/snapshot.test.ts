@@ -144,17 +144,47 @@ describe('health, snapshot and removed legacy endpoints', () => {
     }
   });
 
-  it('returns persistent=true in snapshot for an authenticated cookie session', async () => {
-    const login = await apiFetch('/auth/login', {
+  it('returns persistent=true for trusted login and persistent=false for temporary login', async () => {
+    const trustedLogin = await apiFetch('/auth/login', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.21' },
+      body: JSON.stringify({ password: 'dev-password', persistent: true }),
+    });
+    expect(trustedLogin.status).toBe(200);
+    const trustedCookie = trustedLogin.headers.get('Set-Cookie')!.split(';')[0];
+
+    const trustedSnap = await apiJson<SnapshotPayload>('/snapshot', {
+      headers: { Cookie: trustedCookie },
+    });
+    expect(trustedSnap.authed).toBe(true);
+    expect(trustedSnap.persistent).toBe(true);
+
+    const tempLogin = await apiFetch('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.22' },
+      body: JSON.stringify({ password: 'dev-password', persistent: false }),
+    });
+    expect(tempLogin.status).toBe(200);
+    const tempCookie = tempLogin.headers.get('Set-Cookie')!.split(';')[0];
+
+    const tempSnap = await apiJson<SnapshotPayload>('/snapshot', {
+      headers: { Cookie: tempCookie },
+    });
+    expect(tempSnap.authed).toBe(true);
+    expect(tempSnap.persistent).toBe(false);
+
+    const defaultLogin = await apiFetch('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.23' },
       body: JSON.stringify({ password: 'dev-password' }),
     });
-    expect(login.status).toBe(200);
-    const cookie = login.headers.get('Set-Cookie')!.split(';')[0];
+    expect(defaultLogin.status).toBe(200);
+    const defaultCookie = defaultLogin.headers.get('Set-Cookie')!.split(';')[0];
 
-    const snap = await apiJson<SnapshotPayload>('/snapshot', { headers: { Cookie: cookie } });
-    expect(snap.authed).toBe(true);
-    expect(snap.persistent).toBe(true);
+    const defaultSnap = await apiJson<SnapshotPayload>('/snapshot', {
+      headers: { Cookie: defaultCookie },
+    });
+    expect(defaultSnap.authed).toBe(true);
+    expect(defaultSnap.persistent).toBe(false);
   });
 });

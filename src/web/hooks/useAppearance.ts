@@ -20,10 +20,10 @@ import {
   customPaletteColorAtom,
   frontSidebarOpenAtom,
   paletteAtom,
-  settingsStateAtom,
   themeAtom,
   viewDensityAtom,
 } from '@/features/settings/store';
+import { snapshotSettingsAtom } from '@/features/snapshot/store';
 
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
 
@@ -160,7 +160,7 @@ const discardAppearanceDraftAtom = atom(null, (_get, set) => {
  */
 export function useAppearanceDomSync({ showWallpaper = true }: { showWallpaper?: boolean } = {}) {
   const effective = useAtomValue(effectiveAppearanceAtom);
-  const { settings } = useAtomValue(settingsStateAtom);
+  const settings = useAtomValue(snapshotSettingsAtom);
   const setSystemTheme = useSetAtom(systemThemeAtom);
 
   useLayoutEffect(() => {

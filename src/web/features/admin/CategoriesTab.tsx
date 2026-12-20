@@ -63,7 +63,7 @@ export function CategoriesTab() {
     loading,
     error: loadError,
     refresh,
-  } = useSnapshot(onUnauthorized);
+  } = useSnapshot({ authed: true, onUnauthorized });
   const categories = snapshotData ? snapshotCategories : null;
   const { busy, error: runError, run, setError } = useAdminRun();
 

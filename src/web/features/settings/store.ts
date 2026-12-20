@@ -1,5 +1,3 @@
-import type { PublicSettings } from '@shared/api/types';
-
 import {
   ADMIN_SIDEBAR_STORAGE_KEY,
   BG_BLUR_STORAGE_KEY,
@@ -26,16 +24,12 @@ import {
   parseBgOverlayOpacity,
   parseSidebarOpen,
   THEME_STORAGE_KEY,
-  toPublicSettings,
   VIEW_DENSITY_STORAGE_KEY,
   type Palette,
   type Theme,
   type ViewDensity,
 } from '@shared';
-import { atom } from 'jotai';
 import { atomWithStorage } from 'jotai/utils';
-
-import { ApiError, api } from '@/api/client';
 
 let memoryTheme = DEFAULT_THEME;
 let themePersistenceFailed = false;
@@ -229,61 +223,3 @@ export const adminSidebarOpenAtom = atomWithStorage<boolean>(
   ),
   { getOnInit: true },
 );
-
-const settingsDataAtom = atom<PublicSettings | null>(null);
-const settingsErrorAtom = atom<string | null>(null);
-const settingsLoadedAtom = atom(false);
-const settingsRequestAtom = atom<Promise<void> | null>(null);
-const settingsVersionAtom = atom(0);
-
-/**
- * 服务端设置的共享加载器：首次调用后缓存，所有页面复用同一份数据，避免重复请求。
- * 401 时回调 onUnauthorized（经 ref 读取，见 useSettings）；`force` 可强制刷新。
- */
-export const loadSettingsAtom = atom(
-  null,
-  (get, set, options?: { force?: boolean; onUnauthorized?: () => void }) => {
-    const pending = get(settingsRequestAtom);
-    if (pending && !options?.force) return pending;
-    if (get(settingsLoadedAtom) && !options?.force) return;
-    const version = options?.force ? get(settingsVersionAtom) + 1 : get(settingsVersionAtom);
-    if (options?.force) set(settingsVersionAtom, version);
-    set(settingsErrorAtom, null);
-    const request = Promise.resolve()
-      .then(() => api.getSnapshot())
-      .then((snapshot) => {
-        if (version !== get(settingsVersionAtom)) return;
-        set(settingsDataAtom, snapshot.settings);
-        set(settingsErrorAtom, null);
-        set(settingsLoadedAtom, true);
-      })
-      .catch((caught: unknown) => {
-        if (version !== get(settingsVersionAtom)) return;
-        if (caught instanceof DOMException && caught.name === 'AbortError') return;
-        set(settingsErrorAtom, caught instanceof Error ? caught.message : '加载设置失败');
-        if (caught instanceof ApiError && caught.status === 401) options?.onUnauthorized?.();
-      })
-      .finally(() => {
-        if (get(settingsRequestAtom) === request) set(settingsRequestAtom, null);
-      });
-    set(settingsRequestAtom, request);
-    return request;
-  },
-);
-
-/** 设置快照：刷新时保留已有数据，错误与加载进度供页面展示恢复入口。 */
-export const settingsStateAtom = atom((get) => ({
-  settings: get(settingsDataAtom),
-  error: get(settingsErrorAtom),
-  loaded: get(settingsLoadedAtom),
-  loading: get(settingsRequestAtom) !== null,
-}));
-
-/** 写入服务端确认的设置，使已挂载的前台同步更新。 */
-export const updateSettingsCacheAtom = atom(null, (get, set, settings: PublicSettings) => {
-  set(settingsVersionAtom, get(settingsVersionAtom) + 1);
-  set(settingsRequestAtom, null);
-  set(settingsDataAtom, toPublicSettings(settings));
-  set(settingsErrorAtom, null);
-  set(settingsLoadedAtom, true);
-});

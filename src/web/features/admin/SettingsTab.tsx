@@ -37,7 +37,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { pushToast } from '@/components/ui/toast';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuthContext } from '@/features/auth/useAuthContext';
-import { updateSettingsCacheAtom } from '@/features/settings/store';
+import { updateSnapshotSettingsAtom } from '@/features/snapshot/store';
 import {
   setVisibilityDefaultsCacheAtom,
   VisibilityField,
@@ -103,7 +103,7 @@ export function SettingsTab() {
     commitDraft,
     resetDraft,
   } = useAppearanceDraft();
-  const cacheSettings = useSetAtom(updateSettingsCacheAtom);
+  const cacheSettings = useSetAtom(updateSnapshotSettingsAtom);
   const cacheVisibilityDefaults = useSetAtom(setVisibilityDefaultsCacheAtom);
   const loadSettings = useCallback((signal: AbortSignal) => api.getSettings(signal), []);
   const {

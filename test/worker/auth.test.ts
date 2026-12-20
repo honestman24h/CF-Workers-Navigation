@@ -128,7 +128,7 @@ describe('auth api', () => {
       {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.104' },
-        body: JSON.stringify({ password: 'dev-password' }),
+        body: JSON.stringify({ password: 'dev-password', persistent: true }),
       },
       bindings,
     );
@@ -157,40 +157,66 @@ describe('auth api', () => {
     );
   });
 
-  it.each([undefined, 7, 30, 365] as const)(
-    'always issues seven-day persistent sessions even with legacy rememberDays=%s',
-    async (rememberDays) => {
+  it('issues a seven-day persistent cookie when persistent=true', async () => {
+    const login = await apiFetch('/auth/login', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent': 'Test Browser',
+        'CF-Connecting-IP': '192.0.2.1',
+      },
+      body: JSON.stringify({ password: 'dev-password', persistent: true }),
+    });
+    expect(login.status).toBe(200);
+    const setCookie = login.headers.get('Set-Cookie')!;
+    const cookie = setCookie.split(';')[0];
+    expect(cookie.split('=')[1].split('.')).toHaveLength(3);
+    expect(setCookie).toContain('Max-Age=604800');
+    const response = await apiFetch('/auth/sessions', { headers: { Cookie: cookie } });
+    expect(response.status).toBe(200);
+    const sessions =
+      await response.json<Array<{ id: string; createdAt: number; expiresAt: number }>>();
+    expect(sessions).toHaveLength(1);
+    expect(sessions[0]).toMatchObject({
+      userAgent: 'Test Browser',
+      current: true,
+    });
+    expect(sessions[0].expiresAt - sessions[0].createdAt).toBe(7 * 86400);
+    expect(sessions[0]).not.toHaveProperty('tokenHash');
+    const revoked = await apiFetch(`/auth/sessions/${sessions[0].id}`, {
+      method: 'DELETE',
+      headers: { Cookie: cookie },
+    });
+    expect(revoked.status).toBe(204);
+    expect((await apiFetch('/auth/me', { headers: { Cookie: cookie } })).status).toBe(401);
+  });
+
+  it.each([undefined, false] as const)(
+    'issues a session-only cookie without Max-Age (24h cap) when persistent=%s',
+    async (persistent) => {
       const login = await apiFetch('/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'User-Agent': 'Test Browser',
-          'CF-Connecting-IP': `192.0.2.${rememberDays ?? 1}`,
+          'User-Agent': 'Temp Browser',
+          'CF-Connecting-IP': persistent === false ? '192.0.2.2' : '192.0.2.3',
         },
-        body: JSON.stringify({ password: 'dev-password', rememberDays }),
+        body: JSON.stringify({ password: 'dev-password', persistent }),
       });
       expect(login.status).toBe(200);
       const setCookie = login.headers.get('Set-Cookie')!;
+      expect(setCookie).not.toContain('Max-Age=');
       const cookie = setCookie.split(';')[0];
-      expect(cookie.split('=')[1].split('.')).toHaveLength(3);
-      expect(setCookie).toContain('Max-Age=604800');
       const response = await apiFetch('/auth/sessions', { headers: { Cookie: cookie } });
       expect(response.status).toBe(200);
       const sessions =
         await response.json<Array<{ id: string; createdAt: number; expiresAt: number }>>();
       expect(sessions).toHaveLength(1);
       expect(sessions[0]).toMatchObject({
-        userAgent: 'Test Browser',
+        userAgent: 'Temp Browser',
         current: true,
       });
-      expect(sessions[0].expiresAt - sessions[0].createdAt).toBe(7 * 86400);
-      expect(sessions[0]).not.toHaveProperty('tokenHash');
-      const revoked = await apiFetch(`/auth/sessions/${sessions[0].id}`, {
-        method: 'DELETE',
-        headers: { Cookie: cookie },
-      });
-      expect(revoked.status).toBe(204);
-      expect((await apiFetch('/auth/me', { headers: { Cookie: cookie } })).status).toBe(401);
+      expect(sessions[0].expiresAt - sessions[0].createdAt).toBe(86400);
     },
   );
 

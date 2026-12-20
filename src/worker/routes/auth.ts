@@ -19,6 +19,7 @@ import { parseJson } from '../http';
 
 const loginSchema = z.object({
   password: z.string().min(1).max(256),
+  persistent: z.boolean().optional(),
 });
 
 const authRoutes = new Hono<AppEnv>();
@@ -41,10 +42,12 @@ authRoutes.post('/login', async (c) => {
     return jsonError(c, 401, 'unauthorized', 'Invalid password');
   }
 
+  const persistent = input.persistent === true;
   const session = await createSession(c.env, {
     userAgent: c.req.header('User-Agent'),
+    persistent,
   });
-  c.header('Set-Cookie', sessionCookie(session.token, isSecureRequest(c.req.url)));
+  c.header('Set-Cookie', sessionCookie(session.token, isSecureRequest(c.req.url), persistent));
   return c.json({ ok: true });
 });
 

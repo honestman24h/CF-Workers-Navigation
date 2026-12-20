@@ -13,6 +13,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -137,7 +138,11 @@ function NavigationSurface() {
     void logout();
   }, [logout]);
 
-  const snapshot = useSnapshot(unauthorized);
+  const snapshot = useSnapshot({
+    authed: auth.authed,
+    allowPrivateFallback: Boolean(auth.offline),
+    onUnauthorized: unauthorized,
+  });
   const roots = useMemo(() => buildCategoryTree(snapshot.categories), [snapshot.categories]);
   const totals = useMemo(() => descendantTotals(snapshot.categories), [snapshot.categories]);
   const browse = useCategoryBrowse(roots, snapshot.data !== null);
@@ -727,6 +732,32 @@ function NavigationSurface() {
               {`输入关键词即时过滤，上下方向键选择结果，回车打开。${highlighted >= 0 ? `当前选择：${filteredBookmarks[highlighted]?.title ?? ''}` : ''}`}
             </p>
           </search>
+
+          {snapshot.offline ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-secondary/80 px-4 py-2.5 text-sm text-foreground"
+            >
+              <span className="flex items-center gap-2">
+                <WifiOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span>
+                  <strong className="font-semibold">离线模式</strong>
+                  <span className="ml-2 text-muted-foreground">
+                    当前正在浏览本地缓存快照，恢复网络后可刷新获取最新数据。
+                  </span>
+                </span>
+              </span>
+              <FrontButton
+                tone="subtle"
+                disabled={snapshot.refreshing}
+                onClick={snapshot.refresh}
+                className="min-h-8 px-3 text-xs"
+              >
+                {snapshot.refreshing ? '刷新中…' : '重新连接'}
+              </FrontButton>
+            </div>
+          ) : null}
 
           {snapshot.error ? (
             <div

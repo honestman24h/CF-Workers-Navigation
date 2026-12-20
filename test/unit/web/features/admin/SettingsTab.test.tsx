@@ -1,4 +1,4 @@
-import type { Settings } from '@shared/api/types';
+import type { PublicSettings, Settings } from '@shared/api/types';
 
 import {
   BG_BLUR_STORAGE_KEY,
@@ -7,14 +7,14 @@ import {
   THEME_STORAGE_KEY,
   VIEW_DENSITY_STORAGE_KEY,
 } from '@shared';
-import { createStore, Provider } from 'jotai';
+import { createStore, Provider, useAtomValue } from 'jotai';
 import { act, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '@/api/client';
 import { SettingsTab } from '@/features/admin/SettingsTab';
+import { snapshotSettingsAtom } from '@/features/snapshot/store';
 import { AppearanceDomSync } from '@/hooks/useAppearance';
-import { useSettings } from '@/hooks/useSettings';
 
 import { fill, mount } from '../../render';
 
@@ -77,10 +77,10 @@ beforeEach(() => {
 async function renderSettings() {
   const store = createStore();
   let setMounted!: (value: boolean) => void;
-  let publicSettings: ReturnType<typeof useSettings>['settings'] | undefined;
+  let publicSettings: PublicSettings | null | undefined;
 
   function PublicProbe() {
-    publicSettings = useSettings().settings;
+    publicSettings = useAtomValue(snapshotSettingsAtom);
     return null;
   }
 

@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api } from '@/api/client';
 import { SettingsTab } from '@/features/admin/SettingsTab';
 import { BrandIcon } from '@/features/layout/BrandIcon';
-import { updateSettingsCacheAtom } from '@/features/settings/store';
+import { updateSnapshotSettingsAtom } from '@/features/snapshot/store';
 import {
   AppearanceDomSync,
   useAppearance,
@@ -225,7 +225,7 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
 
   it('根级壁纸同步仅在前台启用、过滤非法 URL 并在离开前台时清理', async () => {
     const store = createStore();
-    const setPublic = (settings: PublicSettings) => store.set(updateSettingsCacheAtom, settings);
+    const setPublic = (settings: PublicSettings) => store.set(updateSnapshotSettingsAtom, settings);
     setPublic({
       backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
       backgroundImageEnabled: true,

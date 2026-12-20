@@ -3,21 +3,57 @@ import { describe, expect, it, vi } from 'vitest';
 import { createApiClient } from '@shared/api/client';
 
 describe('nav shared api client', () => {
-  it('logs in using only the password', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ ok: true }), {
-        headers: { 'Content-Type': 'application/json' },
-      }),
+  it('logs in using password and explicit persistent flag', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockImplementation(
+      async () =>
+        new Response(JSON.stringify({ ok: true }), {
+          headers: { 'Content-Type': 'application/json' },
+        }),
     );
     const client = createApiClient({ baseUrl: 'https://nav.example.com', fetch });
 
     await client.login('password');
+    await client.login('password', true);
 
-    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(2);
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('https://nav.example.com/api/v1/auth/login');
     expect(init?.method).toBe('POST');
-    expect(JSON.parse(String(init?.body))).toEqual({ password: 'password' });
+    expect(JSON.parse(String(init?.body))).toEqual({ password: 'password', persistent: false });
+    expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toEqual({
+      password: 'password',
+      persistent: true,
+    });
+  });
+
+  it('always fetches fresh snapshots without any memory TTL cache', async () => {
+    const first = {
+      authed: false,
+      persistent: false,
+      settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+      categories: [],
+      bookmarks: [{ id: 1, title: 'V1' }],
+    };
+    const second = { ...first, bookmarks: [{ id: 1, title: 'V2' }] };
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(first), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Nav-Authenticated': 'false' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(second), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'X-Nav-Authenticated': 'false' },
+        }),
+      );
+    const client = createApiClient({ baseUrl: 'https://nav.example.com', fetch });
+
+    await expect(client.getSnapshot()).resolves.toEqual(first);
+    await expect(client.getSnapshot()).resolves.toEqual(second);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it('fetches the unified snapshot and forwards Authorization and AbortSignal', async () => {

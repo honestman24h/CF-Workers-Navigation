@@ -13,6 +13,7 @@ import { authSessions } from './schema';
 export const HOST_SESSION_COOKIE = '__Host-nav_session';
 export const LEGACY_SESSION_COOKIE = 'nav_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+const TEMP_SESSION_TTL_SECONDS = 60 * 60 * 24;
 const AUTH_SESSION_CACHE_TTL_MS = 30_000;
 const SESSION_CACHE_CAPACITY = 2048;
 const AUTH_LOCKOUT_TTL_SECONDS = 60;
@@ -142,11 +143,15 @@ function cacheSession(id: string, expiresAt: number, persistent: boolean) {
   sessionCache.set(id, { until: Date.now() + AUTH_SESSION_CACHE_TTL_MS, expiresAt, persistent });
 }
 
-export async function createSession(env: AppEnv['Bindings'], options: { userAgent?: string }) {
+export async function createSession(
+  env: AppEnv['Bindings'],
+  options: { userAgent?: string; persistent?: boolean },
+) {
   const secret = sessionSecret(env);
   if (!secret) throw new Error('Missing session secret configuration');
   const now = Math.floor(Date.now() / 1000);
-  const expiresAt = now + SESSION_TTL_SECONDS;
+  const persistent = options.persistent === true;
+  const expiresAt = now + (persistent ? SESSION_TTL_SECONDS : TEMP_SESSION_TTL_SECONDS);
   const id = crypto.randomUUID();
   const token = await sign({ sub: id, jti: id, exp: expiresAt, iat: now }, secret, 'HS256');
   const db = getDb(env);
@@ -161,10 +166,10 @@ export async function createSession(env: AppEnv['Bindings'], options: { userAgen
       createdAt: now,
       lastSeenAt: now,
       expiresAt,
-      persistent: true,
+      persistent,
     }),
   ]);
-  cacheSession(id, expiresAt, true);
+  cacheSession(id, expiresAt, persistent);
   return { token, id };
 }
 
@@ -208,15 +213,12 @@ async function verifySessionToken(
   return { id, persistent: row.persistent };
 }
 
-export function sessionCookie(token: string, secure: boolean) {
+export function sessionCookie(token: string, secure: boolean, persistent = false) {
   const cookieName = secure ? HOST_SESSION_COOKIE : LEGACY_SESSION_COOKIE;
-  const parts = [
-    `${cookieName}=${token}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${SESSION_TTL_SECONDS}`,
-  ];
+  const parts = [`${cookieName}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax'];
+  if (persistent) {
+    parts.push(`Max-Age=${SESSION_TTL_SECONDS}`);
+  }
   if (secure) {
     parts.push('Secure');
   }

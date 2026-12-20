@@ -74,7 +74,7 @@ export function WebsitesTab() {
   const handleUnauthorized = useCallback(() => void auth.logout(), [auth]);
   const reportError = useCallback((message: string) => pushToast(message, 'error'), []);
 
-  const snapshot = useSnapshot(handleUnauthorized);
+  const snapshot = useSnapshot({ authed: true, onUnauthorized: handleUnauthorized });
   const [query, setQuery] = useState('');
   const [categorySlug, setCategorySlug] = useState<string | undefined>(undefined);
   const [categoryOnly, setCategoryOnly] = useState(false);

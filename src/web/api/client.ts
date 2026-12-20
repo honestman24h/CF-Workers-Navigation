@@ -1,11 +1,10 @@
 import type { ImportStrategy, ImportSummary } from '@shared/api/types';
 
-import { createApiClient, ApiError, invalidateApiReadCaches } from '@shared/api/client';
+import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
+import { createApiClient, ApiError } from '@shared/api/client';
 import { ENDPOINTS, buildQuery } from '@shared/api/endpoints';
 
-import { publicResponseCache } from './offline-cache';
-
-export { ApiError, setApiCacheScope } from '@shared/api/client';
+export { ApiError } from '@shared/api/client';
 
 const pendingRequests = new Set<AbortController>();
 export function invalidateApiRequests() {
@@ -14,21 +13,26 @@ export function invalidateApiRequests() {
 }
 
 const client = createApiClient({
-  cachePublicReads: true,
-  publicResponseCache,
   fetch: async (input, init) => {
     const controller = new AbortController();
     pendingRequests.add(controller);
+    const url = String(input);
     try {
       const signal = init?.signal
         ? AbortSignal.any([init.signal, controller.signal])
         : controller.signal;
-      const response = await globalThis.fetch(input, { ...init, signal, credentials: 'include' });
+      const response = await globalThis.fetch(input, {
+        cache: 'no-store',
+        ...init,
+        signal,
+        credentials: 'include',
+      });
       signal.throwIfAborted();
-      if (
-        response.headers.get('X-Nav-Authenticated') === 'false' &&
-        !String(input).includes('/auth/')
-      ) {
+      if (response.status === 401 && !url.includes(ENDPOINTS.authLogin)) {
+        void snapshotOfflineStorage.clearPrivate();
+      }
+      if (response.headers.get('X-Nav-Authenticated') === 'false' && !url.includes('/auth/')) {
+        void snapshotOfflineStorage.clearPrivate();
         window.dispatchEvent(new Event('nav-session-expired'));
         signal.throwIfAborted();
       }
@@ -82,7 +86,11 @@ export const api = {
       }
       xhr.onload = () => {
         cleanup();
+        if (xhr.status === 401) {
+          void snapshotOfflineStorage.clearPrivate();
+        }
         if (xhr.getResponseHeader('X-Nav-Authenticated') === 'false') {
+          void snapshotOfflineStorage.clearPrivate();
           window.dispatchEvent(new Event('nav-session-expired'));
           if (controller.signal.aborted) {
             reject(new DOMException('已停止等待导入', 'AbortError'));
@@ -95,7 +103,6 @@ export const api = {
           : null;
         if (xhr.status >= 200 && xhr.status < 300) {
           if (parsed && typeof parsed === 'object') {
-            invalidateApiReadCaches();
             resolve(parsed as ImportSummary);
             return;
           }

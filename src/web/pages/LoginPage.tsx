@@ -5,8 +5,13 @@ import { ApiError } from '@/api/client';
 import { BrandIcon } from '@/features/layout/BrandIcon';
 import { FrontButton as Button, FrontInput as Input } from '@/features/navigation/controls';
 
-export function LoginPage({ onSubmit }: { onSubmit: (password: string) => Promise<void> }) {
+export function LoginPage({
+  onSubmit,
+}: {
+  onSubmit: (password: string, persistent: boolean) => Promise<void>;
+}) {
   const [password, setPassword] = useState('');
+  const [persistent, setPersistent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -32,7 +37,7 @@ export function LoginPage({ onSubmit }: { onSubmit: (password: string) => Promis
           setLoading(true);
           setError(null);
           try {
-            await onSubmit(password);
+            await onSubmit(password, persistent);
           } catch (caught) {
             setError(caught instanceof ApiError ? caught.message : '连接失败，请检查网络后重试');
             passwordInput.current?.focus();
@@ -92,9 +97,25 @@ export function LoginPage({ onSubmit }: { onSubmit: (password: string) => Promis
           </div>
         </div>
 
-        <p className="mt-4 text-sm text-muted-foreground">
-          登录状态保留 7 天，可在后台查看和退出已登录设备。
-        </p>
+        <label
+          htmlFor="cabinet-persistent"
+          className="mt-5 flex cursor-pointer items-start gap-2.5 text-sm select-none"
+        >
+          <input
+            id="cabinet-persistent"
+            name="persistent"
+            type="checkbox"
+            checked={persistent}
+            onChange={(event) => setPersistent(event.target.checked)}
+            className="mt-0.5 size-4 shrink-0 cursor-pointer accent-primary"
+          />
+          <span className="flex flex-col gap-0.5">
+            <span className="font-medium text-foreground">信任此设备（保持登录 7 天）</span>
+            <span className="text-xs leading-5 text-muted-foreground">
+              仅在个人设备上勾选：允许本机离线缓存私有书签。未勾选时关闭浏览器即退出，且不落盘任何私有数据。
+            </span>
+          </span>
+        </label>
 
         {error ? (
           <p id="cabinet-password-error" role="alert" className="mt-3 text-sm text-destructive">

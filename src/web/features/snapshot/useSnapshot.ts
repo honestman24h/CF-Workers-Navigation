@@ -1,11 +1,24 @@
 import type { Bookmark, Category, PublicSettings, SnapshotPayload } from '@shared/api/types';
 
-import { useSetAtom } from 'jotai';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useAtomValue, useSetAtom } from 'jotai';
+import { useCallback, useEffect, useRef } from 'react';
 
-import { api, ApiError } from '@/api/client';
-import { updateSettingsCacheAtom } from '@/features/settings/store';
-import { setVisibilityDefaultsCacheAtom } from '@/features/visibility/useVisibilityDefaults';
+import {
+  abortSnapshotAtom,
+  applySnapshotBookmarksOrderAtom,
+  loadSnapshotAtom,
+  snapshotDataAtom,
+  snapshotErrorAtom,
+  snapshotLoadingAtom,
+  snapshotOfflineAtom,
+  snapshotRefreshingAtom,
+} from './store';
+
+export type UseSnapshotOptions = {
+  authed?: boolean;
+  allowPrivateFallback?: boolean;
+  onUnauthorized?: () => void;
+};
 
 export type SnapshotState = {
   data: SnapshotPayload | null;
@@ -14,90 +27,86 @@ export type SnapshotState = {
   settings: PublicSettings | null;
   loading: boolean;
   refreshing: boolean;
+  offline: boolean;
   error: string | null;
   refresh: () => void;
   applyBookmarksOrder: (categoryId: number | null, orderedIds: number[]) => void;
 };
 
 /**
- * 整站快照读取 Hook：一次请求加载当前身份可见的完整分类、书签与公开设置，
- * 同步更新设置与默认权限缓存，并支持原地乐观排序。
+ * 整站快照 Network-First Hook：
+ * - 挂载、窗口聚焦、页面恢复可见、网络重连及调用 `refresh()` 时均直连服务端拉取最新快照；
+ * - 断网时自动回退本地 IndexedDB 并返回 `offline: true` 供 UI 展示轻提示。
  */
-export function useSnapshot(onUnauthorized?: () => void): SnapshotState {
-  const [data, setData] = useState<SnapshotPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [tick, setTick] = useState(0);
-  const hasLoadedRef = useRef(false);
+export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
+  const { authed = false, allowPrivateFallback = false, onUnauthorized } = options;
+  const data = useAtomValue(snapshotDataAtom);
+  const loading = useAtomValue(snapshotLoadingAtom);
+  const refreshing = useAtomValue(snapshotRefreshingAtom);
+  const offline = useAtomValue(snapshotOfflineAtom);
+  const error = useAtomValue(snapshotErrorAtom);
+  const loadSnapshot = useSetAtom(loadSnapshotAtom);
+  const abortSnapshot = useSetAtom(abortSnapshotAtom);
+  const applyOrder = useSetAtom(applySnapshotBookmarksOrderAtom);
+
   const onUnauthorizedRef = useRef(onUnauthorized);
-  const updateSettingsCache = useSetAtom(updateSettingsCacheAtom);
-  const setVisibilityDefaultsCache = useSetAtom(setVisibilityDefaultsCacheAtom);
+  const authedRef = useRef(authed);
+  const allowPrivateFallbackRef = useRef(allowPrivateFallback);
 
   useEffect(() => {
     onUnauthorizedRef.current = onUnauthorized;
   }, [onUnauthorized]);
 
   useEffect(() => {
-    const controller = new AbortController();
-    if (hasLoadedRef.current) setRefreshing(true);
-    else setLoading(true);
-    setError(null);
+    authedRef.current = authed;
+    allowPrivateFallbackRef.current = allowPrivateFallback;
+  }, [authed, allowPrivateFallback]);
 
-    api
-      .getSnapshot(controller.signal)
-      .then((payload) => {
-        if (controller.signal.aborted) return;
-        hasLoadedRef.current = true;
-        setData(payload);
-        updateSettingsCache(payload.settings);
-        if (payload.authed && payload.visibilityDefaults) {
-          setVisibilityDefaultsCache(payload.visibilityDefaults);
-        }
-      })
-      .catch((caught: unknown) => {
-        if (controller.signal.aborted) return;
-        if (caught instanceof DOMException && caught.name === 'AbortError') return;
-        if (caught instanceof ApiError && caught.status === 401) {
-          onUnauthorizedRef.current?.();
-          return;
-        }
-        setError(caught instanceof Error ? caught.message : '加载数据失败');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-          setRefreshing(false);
-        }
+  useEffect(() => {
+    const request = (force: boolean) => {
+      void loadSnapshot({
+        force,
+        authed: authedRef.current,
+        allowPrivateFallback: allowPrivateFallbackRef.current,
+        onUnauthorized: () => onUnauthorizedRef.current?.(),
       });
+    };
 
-    return () => controller.abort();
-  }, [tick, updateSettingsCache, setVisibilityDefaultsCache]);
+    request(true);
+
+    const onFocus = () => request(false);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') request(false);
+    };
+    const onOnline = () => request(true);
+
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('online', onOnline);
+
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('online', onOnline);
+      abortSnapshot();
+    };
+  }, [loadSnapshot, abortSnapshot]);
 
   const refresh = useCallback(() => {
-    setTick((value) => value + 1);
-  }, []);
-
-  const applyBookmarksOrder = useCallback((categoryId: number | null, orderedIds: number[]) => {
-    setData((current) => {
-      if (!current) return current;
-      const orderRank = new Map(orderedIds.map((id, index) => [id, index]));
-      const nextBookmarks = current.bookmarks.map((item) => {
-        if (item.categoryId !== categoryId) return item;
-        const rank = orderRank.get(item.id);
-        return rank === undefined ? item : { ...item, sortOrder: rank };
-      });
-      nextBookmarks.sort((a, b) => {
-        const aNull = a.categoryId === null ? 1 : 0;
-        const bNull = b.categoryId === null ? 1 : 0;
-        if (aNull !== bNull) return aNull - bNull;
-        if (a.categoryId !== b.categoryId) return (a.categoryId ?? 0) - (b.categoryId ?? 0);
-        if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
-        return a.id - b.id;
-      });
-      return { ...current, bookmarks: nextBookmarks };
+    void loadSnapshot({
+      force: true,
+      authed: authedRef.current,
+      allowPrivateFallback: allowPrivateFallbackRef.current,
+      onUnauthorized: () => onUnauthorizedRef.current?.(),
     });
-  }, []);
+  }, [loadSnapshot]);
+
+  const applyBookmarksOrder = useCallback(
+    (categoryId: number | null, orderedIds: number[]) => {
+      applyOrder({ categoryId, orderedIds });
+    },
+    [applyOrder],
+  );
 
   return {
     data,
@@ -106,6 +115,7 @@ export function useSnapshot(onUnauthorized?: () => void): SnapshotState {
     settings: data?.settings ?? null,
     loading,
     refreshing,
+    offline,
     error,
     refresh,
     applyBookmarksOrder,
