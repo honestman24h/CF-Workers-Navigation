@@ -60,8 +60,6 @@ export async function fill(input: HTMLInputElement | HTMLTextAreaElement, value:
 
 export async function click(button: HTMLElement) {
   await act(() => {
-    button.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    button.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     button.click();
   });
 }
