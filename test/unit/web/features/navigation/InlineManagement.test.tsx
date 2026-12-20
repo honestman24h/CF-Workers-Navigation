@@ -325,6 +325,24 @@ async function waitFor(predicate: () => boolean, timeoutMs = 2500) {
   }
 }
 
+async function openMenuAndClick(
+  container: HTMLElement,
+  triggerSelector: string,
+  matchItem: (el: HTMLElement) => boolean,
+) {
+  await waitFor(() => {
+    const trigger = container.querySelector<HTMLButtonElement>(triggerSelector);
+    return Boolean(trigger && !trigger.disabled);
+  });
+  await click(container.querySelector<HTMLButtonElement>(triggerSelector)!);
+  let target: HTMLElement | undefined;
+  await waitFor(() => {
+    target = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(matchItem);
+    return Boolean(target);
+  });
+  await click(target!);
+}
+
 async function mountHome() {
   router.update({
     context: {
@@ -391,12 +409,11 @@ it('管理员可在首页原地添加书签（自动抓取降级、自定义图�
   expect(state.snapshotRequests).toBeGreaterThan(beforeAddReqs);
 
   // Toggle visibility directly from bookmark card menu
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
-  const toPrivate = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+  await openMenuAndClick(
+    container,
+    '[aria-label="更多操作：Cloudflare"]',
     (el) => el.textContent?.trim() === '设为私有',
-  )!;
-  expect(toPrivate).toBeDefined();
-  await click(toPrivate);
+  );
   await waitFor(() => state.lastBookmarkUpdateBody?.visibility === 'private');
   expect(state.bookmarks.find((b) => b.id === 10)?.visibility).toBe('private');
 });
@@ -420,11 +437,11 @@ it('管理员可在首页原地新建一级/二级分类、编辑重命名换图
   });
 
   // Create child category under 研发
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：研发"]')!);
-  const addChild = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-    el.textContent?.includes('新建子分类'),
-  )!;
-  await click(addChild);
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：研发"]',
+    (el) => el.textContent?.includes('新建子分类') ?? false,
+  );
   await waitFor(() => Boolean(document.body.querySelector('#category-name')));
   await fill(document.body.querySelector<HTMLInputElement>('#category-name')!, '前端');
   await click(buttonWithText(document.body, '创建分类'));
@@ -433,11 +450,11 @@ it('管理员可在首页原地新建一级/二级分类、编辑重命名换图
   expect(state.lastCategoryCreateBody).toMatchObject({ name: '前端', parentId: rootDev.id });
 
   // Rename & change icon
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：研发"]')!);
-  const editItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-    el.textContent?.includes('编辑分类'),
-  )!;
-  await click(editItem);
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：研发"]',
+    (el) => el.textContent?.includes('编辑分类') ?? false,
+  );
   await waitFor(() => Boolean(document.body.querySelector('#category-name')));
   await fill(document.body.querySelector<HTMLInputElement>('#category-name')!, '工程');
   await click(document.body.querySelector<HTMLButtonElement>('[aria-label="图标：wrench"]')!);
@@ -446,23 +463,31 @@ it('管理员可在首页原地新建一级/二级分类、编辑重命名换图
   expect(state.lastCategoryUpdateBody).toMatchObject({ name: '工程', icon: 'wrench' });
 
   // Toggle parent category to private
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：工程"]')!);
-  const setPrivate = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：工程"]',
     (el) => el.textContent?.trim() === '设为私有',
-  )!;
-  await click(setPrivate);
-  await waitFor(() => state.categories.find((c) => c.id === rootDev.id)?.visibility === 'private');
+  );
+  await waitFor(() => {
+    const updated = state.categories.find((c) => c.id === rootDev.id)?.visibility === 'private';
+    const trigger = container.querySelector<HTMLButtonElement>('[aria-label="分类操作：工程"]');
+    return updated && Boolean(trigger && !trigger.disabled);
+  });
 
   // Delete category with confirmation (no legacy 回收站 text)
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：工程"]')!);
-  const deleteItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：工程"]',
     (el) => el.textContent?.trim() === '删除分类',
-  )!;
-  await click(deleteItem);
+  );
   expect(document.body.textContent).not.toContain('回收站');
   expect(document.body.textContent).toContain('自动固化');
   await click(buttonWithText(document.body, '确认删除'));
-  await waitFor(() => !state.categories.some((c) => c.id === rootDev.id));
+  await waitFor(
+    () =>
+      !state.categories.some((c) => c.id === rootDev.id) &&
+      !(container.textContent?.includes('工程') ?? true),
+  );
   // Child promoted to top-level and solidified as private
   const promoted = state.categories.find((c) => c.name === '前端')!;
   expect(promoted.parentId).toBeNull();
@@ -569,6 +594,10 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '2,1');
   await waitFor(() => state.snapshotRequests > beforeRootSort);
 
+  await waitFor(() => {
+    const btn = container.querySelector<HTMLButtonElement>('[aria-label="下移分类：文档"]');
+    return Boolean(btn && !btn.disabled);
+  });
   const beforeChildSort = state.snapshotRequests;
   await click(container.querySelector<HTMLButtonElement>('[aria-label="下移分类：文档"]')!);
   await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '4,3');
