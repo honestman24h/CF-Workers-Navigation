@@ -16,6 +16,7 @@ import { adminSettingsRoute } from './routes/admin.settings';
 import { adminWebsitesRoute } from './routes/admin.websites';
 import { indexRoute } from './routes/index';
 import { loginRoute } from './routes/login';
+import { settingsRoute } from './routes/settings';
 
 const adminIndexRoute = createRoute({
   getParentRoute: () => adminRoute,
@@ -28,6 +29,7 @@ const adminIndexRoute = createRoute({
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
+  settingsRoute,
   adminRoute.addChildren([
     adminIndexRoute,
     adminWebsitesRoute,

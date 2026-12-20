@@ -56,7 +56,7 @@ describe('nav shared api client', () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it('fetches the unified snapshot and forwards Authorization and AbortSignal', async () => {
+  it('fetches the unified snapshot and forwards AbortSignal without Bearer Authorization headers', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       new Response(
         JSON.stringify({
@@ -71,7 +71,6 @@ describe('nav shared api client', () => {
     );
     const client = createApiClient({
       baseUrl: 'https://nav.example.com/',
-      getToken: () => 'secret',
       fetch,
     });
     const controller = new AbortController();
@@ -81,8 +80,45 @@ describe('nav shared api client', () => {
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0];
     expect(url).toBe('https://nav.example.com/api/v1/snapshot');
-    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret');
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
     expect(init?.signal).toBe(controller.signal);
+  });
+
+  it('lists sessions with audit fields and supports single and bulk revocation', async () => {
+    const sessions = [
+      {
+        id: 'sess-1',
+        userAgent: 'Chrome/143',
+        ip: '203.0.113.10',
+        location: 'US · California · San Francisco',
+        createdAt: 1760000000,
+        lastSeenAt: 1760000300,
+        expiresAt: 1760604800,
+        persistent: true,
+        current: true,
+      },
+    ];
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(sessions), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    const client = createApiClient({ baseUrl: 'https://nav.example.com', fetch });
+
+    await expect(client.getAuthSessions()).resolves.toEqual(sessions);
+    await expect(client.revokeAuthSession('sess/2')).resolves.toBeNull();
+    await expect(client.revokeOtherAuthSessions()).resolves.toBeNull();
+
+    expect(fetch.mock.calls[0]?.[0]).toBe('https://nav.example.com/api/v1/auth/sessions');
+    expect(fetch.mock.calls[1]?.[0]).toBe('https://nav.example.com/api/v1/auth/sessions/sess%2F2');
+    expect(fetch.mock.calls[1]?.[1]?.method).toBe('DELETE');
+    expect(fetch.mock.calls[2]?.[0]).toBe('https://nav.example.com/api/v1/auth/sessions');
+    expect(fetch.mock.calls[2]?.[1]?.method).toBe('DELETE');
   });
 
   it('builds a standalone favicon request', async () => {
@@ -111,7 +147,6 @@ describe('nav shared api client', () => {
       .mockResolvedValue(new Response(null, { status: 204 }));
     const client = createApiClient({
       baseUrl: 'https://nav.example.com',
-      getToken: () => 'secret',
       fetch,
     });
 
@@ -140,13 +175,12 @@ describe('nav shared api client', () => {
     });
   });
 
-  it('returns null on 204 empty responses and omits Authorization when token is empty', async () => {
+  it('returns null on 204 empty responses', async () => {
     const fetch = vi
       .fn<typeof globalThis.fetch>()
       .mockResolvedValue(new Response(null, { status: 204 }));
     const client = createApiClient({
       baseUrl: 'https://nav.example.com',
-      getToken: () => '',
       fetch,
     });
 

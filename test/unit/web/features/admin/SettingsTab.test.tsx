@@ -27,6 +27,7 @@ vi.mock('@/api/client', async () => {
       getSnapshot: vi.fn(),
       getAuthSessions: vi.fn(),
       revokeAuthSession: vi.fn(),
+      revokeOtherAuthSessions: vi.fn(),
     },
     ApiError,
   };

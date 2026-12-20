@@ -17,7 +17,14 @@ export default function App() {
     const wasAuthed = previousAuth.current;
     previousAuth.current = authed;
     const location = router.state.location;
-    if (wasAuthed && !authed && location.pathname.startsWith('/admin')) {
+    if (
+      wasAuthed &&
+      !authed &&
+      (location.pathname === '/admin' ||
+        location.pathname.startsWith('/admin/') ||
+        location.pathname === '/settings' ||
+        location.pathname.startsWith('/settings/'))
+    ) {
       void router.navigate({
         to: '/',
         replace: true,

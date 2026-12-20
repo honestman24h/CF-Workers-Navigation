@@ -168,6 +168,8 @@ it('loads a single snapshot, switches two-level categories without extra request
 
   expect(api.getSnapshot).toHaveBeenCalledOnce();
   expect(container.textContent).toContain('Cloudflare');
+  expect(container.querySelector('[aria-label="管理员登录"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="设置"]')).toBeNull();
   // Legacy UI elements removed
   expect(container.textContent).not.toContain('搜索引擎');
   expect(container.textContent).not.toContain('命令面板');
@@ -207,10 +209,13 @@ it('performs instant local search across title, description, and URL without ext
   expect(api.getSnapshot).toHaveBeenCalledOnce();
 });
 
-it('allows authenticated admin to hard-delete a bookmark from the home page after confirmation', async () => {
+it('allows authenticated admin to hard-delete a bookmark from the home page after confirmation and shows a low-key settings entry', async () => {
   mockAuthed = true;
   vi.mocked(api.getSnapshot).mockResolvedValue({ ...sampleSnapshot, authed: true });
   const { container } = await renderPage('/');
+
+  expect(container.querySelector('[aria-label="设置"]')).not.toBeNull();
+  expect(container.querySelector('[aria-label="管理后台"]')).toBeNull();
 
   await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
   const deleteItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(

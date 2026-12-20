@@ -37,6 +37,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import { pushToast } from '@/components/ui/toast';
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group';
 import { useAuthContext } from '@/features/auth/useAuthContext';
+import { LoginSessionsSection } from '@/features/settings/LoginSessionsSection';
 import { updateSnapshotSettingsAtom } from '@/features/snapshot/store';
 import {
   setVisibilityDefaultsCacheAtom,
@@ -69,30 +70,6 @@ const THEME_MODES: Array<{ value: Theme; label: string; icon: typeof Sun }> = [
   { value: 'system', label: '跟随系统', icon: Monitor },
 ];
 
-function describeDevice(userAgent: string) {
-  const browser = /Edg\//.test(userAgent)
-    ? 'Edge'
-    : /Firefox\//.test(userAgent)
-      ? 'Firefox'
-      : /Chrome\//.test(userAgent)
-        ? 'Chrome'
-        : /Safari\//.test(userAgent)
-          ? 'Safari'
-          : '浏览器';
-  const platform = /Windows/.test(userAgent)
-    ? 'Windows'
-    : /Android/.test(userAgent)
-      ? 'Android'
-      : /iPhone|iPad/.test(userAgent)
-        ? 'iOS'
-        : /Macintosh|Mac OS/.test(userAgent)
-          ? 'macOS'
-          : /Linux/.test(userAgent)
-            ? 'Linux'
-            : '设备';
-  return `${browser} · ${platform}`;
-}
-
 export function SettingsTab() {
   const auth = useAuthContext();
   const {
@@ -120,35 +97,6 @@ export function SettingsTab() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [sessions, setSessions] = useState<Awaited<ReturnType<typeof api.getAuthSessions>>>([]);
-  const [sessionsLoading, setSessionsLoading] = useState(false);
-  const [sessionError, setSessionError] = useState<string | null>(null);
-
-  const refreshSessions = useCallback(async () => {
-    setSessionsLoading(true);
-    setSessionError(null);
-    try {
-      setSessions(await api.getAuthSessions());
-    } catch (caught) {
-      setSessionError(caught instanceof Error ? caught.message : '设备列表加载失败');
-    } finally {
-      setSessionsLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshSessions();
-  }, [refreshSessions]);
-
-  async function removeSession(id: string) {
-    try {
-      await api.revokeAuthSession(id);
-      await refreshSessions();
-      if (sessions.find((session) => session.id === id)?.current) await auth.logout();
-    } catch (caught) {
-      setSessionError(caught instanceof Error ? caught.message : '退出设备失败');
-    }
-  }
 
   useEffect(() => {
     setHexInput(localDraft.customPaletteColor);
@@ -297,61 +245,9 @@ export function SettingsTab() {
                     </p>
                   </CardContent>
                 </Card>
-                <Card className="mt-6 rounded-2xl border border-border/60 ring-0 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
-                  <CardHeader>
-                    <CardTitle>
-                      <h2>已登录设备</h2>
-                    </CardTitle>
-                    <CardDescription>
-                      显示登录的浏览器、系统及有效期，不代表设备实时在线。退出设备后最多 30 秒生效。
-                    </CardDescription>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={sessionsLoading}
-                      onClick={() => void refreshSessions()}
-                    >
-                      刷新设备
-                    </Button>
-                  </CardHeader>
-                  <CardContent className="flex flex-col gap-3">
-                    {sessionError ? (
-                      <p role="alert" className="text-sm text-destructive">
-                        {sessionError}
-                      </p>
-                    ) : null}
-                    {sessionsLoading ? (
-                      <p className="text-sm text-muted-foreground">正在加载设备…</p>
-                    ) : null}
-                    {!sessionsLoading && sessions.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">没有有效登录设备</p>
-                    ) : null}
-                    {sessions.map((session) => (
-                      <div
-                        key={session.id}
-                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/60 p-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-sm font-medium">
-                            {describeDevice(session.userAgent)}{' '}
-                            {session.current ? '· 当前设备' : ''}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            登录于 {new Date(session.createdAt * 1000).toLocaleString()} · 到期于{' '}
-                            {new Date(session.expiresAt * 1000).toLocaleString()}
-                          </p>
-                        </div>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          onClick={() => void removeSession(session.id)}
-                        >
-                          退出设备
-                        </Button>
-                      </div>
-                    ))}
-                  </CardContent>
-                </Card>
+                <div className="mt-6">
+                  <LoginSessionsSection />
+                </div>
               </TabsContent>
               <TabsContent value="appearance">
                 <div className="flex flex-col gap-6">

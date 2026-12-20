@@ -4,7 +4,7 @@ import {
   type ResolvedTheme,
   type Theme,
 } from '@shared';
-import { LayoutDashboard, LogIn, LogOut, Settings2 } from 'lucide-react';
+import { LogIn, LogOut, Settings, Settings2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -24,7 +24,7 @@ export function NavigationMenu({
   setCustomPaletteColor,
   authed,
   loggingOut,
-  onAdmin,
+  onSettings,
   onLogin,
   onLogout,
 }: {
@@ -37,7 +37,7 @@ export function NavigationMenu({
   setCustomPaletteColor?: (color: string) => void;
   authed: boolean;
   loggingOut: boolean;
-  onAdmin: () => void;
+  onSettings: () => void;
   onLogin: () => void;
   onLogout: () => void;
 }) {
@@ -74,12 +74,12 @@ export function NavigationMenu({
                 variant="ghost"
                 onClick={() => {
                   setOpen(false);
-                  onAdmin();
+                  onSettings();
                 }}
                 className="min-h-10 w-full justify-start gap-2.5 rounded-xl px-3 text-sm font-normal"
               >
-                <LayoutDashboard aria-hidden="true" className="size-4 text-muted-foreground" />
-                管理后台
+                <Settings aria-hidden="true" className="size-4 text-muted-foreground" />
+                设置
               </Button>
               <Button
                 type="button"

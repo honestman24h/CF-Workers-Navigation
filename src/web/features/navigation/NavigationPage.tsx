@@ -4,7 +4,6 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import {
   ArrowRight,
   Grid3x3,
-  LayoutDashboard,
   LayoutGrid,
   LogIn,
   LogOut,
@@ -13,6 +12,7 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  Settings,
   WifiOff,
   X,
 } from 'lucide-react';
@@ -292,8 +292,8 @@ function NavigationSurface() {
       viewTransition: canUseViewTransition(),
     });
   }, [navigate]);
-  const goAdmin = useCallback(() => {
-    void navigate({ to: '/admin/websites', viewTransition: canUseViewTransition() });
+  const goSettings = useCallback(() => {
+    void navigate({ to: '/settings', viewTransition: canUseViewTransition() });
   }, [navigate]);
 
   return (
@@ -361,7 +361,7 @@ function NavigationSurface() {
             authed={auth.authed}
             loggingOut={loggingOut}
             onLogout={() => void logout()}
-            onAdmin={goAdmin}
+            onSettings={goSettings}
             onLogin={goLogin}
           />
         </div>
@@ -464,12 +464,12 @@ function NavigationSurface() {
               {auth.authed ? (
                 <FrontButton
                   tone="quiet"
-                  onClick={goAdmin}
-                  aria-label="管理后台"
+                  onClick={goSettings}
+                  aria-label="设置"
                   className="min-h-9 gap-2 rounded-xl px-2.5 text-xs font-medium pointer-coarse:min-h-11"
                 >
-                  <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" />
-                  <span>后台</span>
+                  <Settings aria-hidden="true" className="size-4 shrink-0" />
+                  <span>设置</span>
                 </FrontButton>
               ) : (
                 <FrontButton
@@ -536,14 +536,14 @@ function NavigationSurface() {
               />
               {auth.authed ? (
                 <>
-                  <TooltipHint content="管理后台">
+                  <TooltipHint content="设置">
                     <FrontButton
                       tone="quiet"
-                      aria-label="管理后台"
-                      onClick={goAdmin}
+                      aria-label="设置"
+                      onClick={goSettings}
                       className="size-11 rounded-xl p-0"
                     >
-                      <LayoutDashboard aria-hidden="true" className="size-4" />
+                      <Settings aria-hidden="true" className="size-4" />
                     </FrontButton>
                   </TooltipHint>
                   <TooltipHint content={loggingOut ? '退出中…' : '退出登录'}>
@@ -835,7 +835,7 @@ function NavigationSurface() {
             setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
-            onAdmin={goAdmin}
+            onSettings={goSettings}
             onLogin={goLogin}
             onLogout={() => void logout()}
           />

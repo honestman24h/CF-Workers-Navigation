@@ -6,10 +6,12 @@ import { z } from 'zod';
 import {
   clearSessionCookies,
   createSession,
+  formatSessionLocation,
   getAdminPassword,
   isSecureRequest,
   limitAuthAttempts,
   listSessions,
+  revokeOtherSessions,
   revokeSession,
   sessionCookie,
   timingSafeEqual,
@@ -45,6 +47,8 @@ authRoutes.post('/login', async (c) => {
   const persistent = input.persistent === true;
   const session = await createSession(c.env, {
     userAgent: c.req.header('User-Agent'),
+    ip: c.req.header('CF-Connecting-IP') ?? 'local',
+    location: formatSessionLocation((c.req.raw as Request & { cf?: unknown }).cf),
     persistent,
   });
   c.header('Set-Cookie', sessionCookie(session.token, isSecureRequest(c.req.url), persistent));
@@ -64,6 +68,11 @@ authRoutes.get('/me', (c) => c.json({ ok: true }));
 
 authRoutes.get('/sessions', async (c) => c.json(await listSessions(c.env, c.get('sessionId'))));
 
+authRoutes.delete('/sessions', async (c) => {
+  await revokeOtherSessions(c.env, c.get('sessionId'));
+  return c.body(null, 204);
+});
+
 authRoutes.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id');
   await revokeSession(c.env, id);
@@ -71,6 +80,7 @@ authRoutes.delete('/sessions/:id', async (c) => {
     for (const cookie of clearSessionCookies(isSecureRequest(c.req.url))) {
       c.header('Set-Cookie', cookie, { append: true });
     }
+    c.header('Clear-Site-Data', '"cookies"');
   }
   return c.body(null, 204);
 });

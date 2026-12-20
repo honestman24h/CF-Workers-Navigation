@@ -61,7 +61,7 @@ app.use(`${API_V1_PREFIX}/*`, authContext);
 app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   const method = c.req.method.toUpperCase();
   const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
-  if (!isSafeMethod && c.get('authMethod') !== 'bearer') {
+  if (!isSafeMethod) {
     c.header('Vary', 'Origin, Sec-Fetch-Site');
     const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
     if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {

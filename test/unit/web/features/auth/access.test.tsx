@@ -110,6 +110,12 @@ it('游客可直接打开前台，后台深链要求登录并保留返回地址'
   });
   expect(router.state.location.pathname).toBe('/login');
   expect(router.state.location.search.redirect).toBe('/admin/settings');
+
+  await act(async () => {
+    await router.navigate({ href: '/settings' });
+  });
+  expect(router.state.location.pathname).toBe('/login');
+  expect(router.state.location.search.redirect).toBe('/settings');
 });
 
 it('登录退出重新取数，取消旧私有请求且不会被迟到响应覆盖', async () => {

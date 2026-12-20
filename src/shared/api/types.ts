@@ -109,3 +109,15 @@ export type SnapshotPayload = {
   bookmarks: Bookmark[];
   visibilityDefaults?: Pick<Settings, 'defaultCategoryVisibility' | 'defaultBookmarkVisibility'>;
 };
+
+export type AuthSession = {
+  id: string;
+  userAgent: string;
+  ip: string;
+  location: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  persistent: boolean;
+  current: boolean;
+};

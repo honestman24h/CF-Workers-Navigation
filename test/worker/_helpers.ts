@@ -5,16 +5,50 @@ import { expect } from 'vitest';
 
 export const API = 'https://example.com/api/v1';
 
-export const adminHeaders = {
-  Authorization: 'Bearer dev-password',
+export const adminHeaders: Record<string, string> = {
+  Origin: 'https://example.com',
   'Content-Type': 'application/json',
 };
 
-export const authOnlyHeaders = {
-  Authorization: 'Bearer dev-password',
+export const authOnlyHeaders: Record<string, string> = {
+  Origin: 'https://example.com',
 };
 
-export async function resetDatabase(db: D1Database = env.DB) {
+let loginIpCounter = 0;
+
+function nextLoginIp(): string {
+  loginIpCounter += 1;
+  const hi = Math.floor(loginIpCounter / 250) % 250;
+  const lo = (loginIpCounter % 250) + 1;
+  return `198.51.${hi}.${lo}`;
+}
+
+export async function loginAdminCookie(options?: {
+  persistent?: boolean;
+  userAgent?: string;
+  ip?: string;
+}): Promise<string> {
+  const res = await apiFetch('/auth/login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://example.com',
+      'CF-Connecting-IP': options?.ip ?? nextLoginIp(),
+      ...(options?.userAgent ? { 'User-Agent': options.userAgent } : {}),
+    },
+    body: JSON.stringify({
+      password: 'dev-password',
+      persistent: options?.persistent ?? true,
+    }),
+  });
+  expect(res.status).toBe(200);
+  const setCookie = res.headers.get('Set-Cookie');
+  expect(setCookie).toBeTruthy();
+  return setCookie!.split(';')[0];
+}
+
+export async function resetDatabase(options: { authenticate?: boolean; db?: D1Database } = {}) {
+  const db = options.db ?? env.DB;
   await db.batch([
     db.prepare('DELETE FROM auth_sessions'),
     db.prepare('DELETE FROM bookmarks'),
@@ -25,6 +59,14 @@ export async function resetDatabase(db: D1Database = env.DB) {
        VALUES ('常用', 'common', 'Star', NULL, 0, 'public')`,
     ),
   ]);
+  if (options.authenticate === false) {
+    delete adminHeaders.Cookie;
+    delete authOnlyHeaders.Cookie;
+  } else {
+    const cookie = await loginAdminCookie({ persistent: true, userAgent: 'WorkerTest/1.0' });
+    adminHeaders.Cookie = cookie;
+    authOnlyHeaders.Cookie = cookie;
+  }
 }
 
 export function apiFetch(path: string, init?: RequestInit) {

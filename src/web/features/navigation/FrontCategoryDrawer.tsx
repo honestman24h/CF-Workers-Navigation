@@ -3,7 +3,7 @@ import type { Palette, ResolvedTheme, Theme } from '@shared';
 import type { CategoryNode } from '@/features/categories/tree';
 
 import { Dialog } from '@base-ui/react/dialog';
-import { LayoutDashboard, LogIn, LogOut, X } from 'lucide-react';
+import { LogIn, LogOut, Settings, X } from 'lucide-react';
 
 import { BrandIcon } from '@/features/layout/BrandIcon';
 import { AppearancePopover } from '@/features/settings/ThemePaletteControls';
@@ -30,7 +30,7 @@ export function FrontCategoryDrawer({
   setCustomPaletteColor,
   authed,
   loggingOut,
-  onAdmin,
+  onSettings,
   onLogin,
   onLogout,
 }: {
@@ -51,7 +51,7 @@ export function FrontCategoryDrawer({
   setCustomPaletteColor?: (color: string) => void;
   authed: boolean;
   loggingOut: boolean;
-  onAdmin: () => void;
+  onSettings: () => void;
   onLogin: () => void;
   onLogout: () => void;
 }) {
@@ -104,13 +104,13 @@ export function FrontCategoryDrawer({
                   tone="quiet"
                   onClick={() => {
                     onOpenChange(false);
-                    onAdmin();
+                    onSettings();
                   }}
-                  aria-label="管理后台"
+                  aria-label="设置"
                   className="min-h-9 gap-2 rounded-xl px-2.5 text-xs font-medium pointer-coarse:min-h-11"
                 >
-                  <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" />
-                  <span>后台</span>
+                  <Settings aria-hidden="true" className="size-4 shrink-0" />
+                  <span>设置</span>
                 </FrontButton>
               ) : (
                 <FrontButton

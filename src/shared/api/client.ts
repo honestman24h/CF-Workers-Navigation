@@ -1,6 +1,7 @@
 import type { ApiErrorShape } from '../errors';
 
 import type {
+  AuthSession,
   Bookmark,
   BookmarkInput,
   Category,
@@ -15,7 +16,6 @@ import { ENDPOINTS, buildQuery, joinUrl } from './endpoints';
 
 export interface ClientOptions {
   baseUrl?: string;
-  getToken?: () => string | undefined | null;
   fetch?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }
 
@@ -32,9 +32,7 @@ export class ApiError extends Error {
 
 async function request<T>(options: ClientOptions, path: string, init?: RequestInit): Promise<T> {
   init?.signal?.throwIfAborted();
-  const authToken = options.getToken?.();
   const headers = new Headers(init?.headers);
-  if (authToken) headers.set('Authorization', `Bearer ${authToken}`);
   if (init?.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
 
   const response = await (options.fetch ?? globalThis.fetch)(joinUrl(options.baseUrl ?? '', path), {
@@ -61,16 +59,9 @@ export interface ApiClient {
   login(password: string, persistent?: boolean): Promise<void>;
   logout(): Promise<void>;
   me(signal?: AbortSignal): Promise<{ ok: true }>;
-  getAuthSessions(signal?: AbortSignal): Promise<
-    Array<{
-      id: string;
-      userAgent: string;
-      createdAt: number;
-      expiresAt: number;
-      current: boolean;
-    }>
-  >;
+  getAuthSessions(signal?: AbortSignal): Promise<AuthSession[]>;
   revokeAuthSession(id: string): Promise<void>;
+  revokeOtherAuthSessions(): Promise<void>;
   getSnapshot(signal?: AbortSignal): Promise<SnapshotPayload>;
   createCategory(input: CategoryInput): Promise<Category>;
   updateCategory(id: number, input: Partial<CategoryInput>): Promise<Category>;
@@ -107,6 +98,9 @@ export function createApiClient(options: ClientOptions): ApiClient {
       return request<void>(options, `${ENDPOINTS.authSessions}/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
+    },
+    revokeOtherAuthSessions() {
+      return request<void>(options, ENDPOINTS.authSessions, { method: 'DELETE' });
     },
     getSnapshot(signal) {
       return request<SnapshotPayload>(options, ENDPOINTS.snapshot, { signal });
