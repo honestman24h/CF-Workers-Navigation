@@ -38,9 +38,6 @@ jobs:
       - name: Check
         run: pnpm check
 
-      - name: Test deployment guards
-        run: node --test .github/scripts/*.test.mjs
-
       - name: Build Web
         run: pnpm build
 

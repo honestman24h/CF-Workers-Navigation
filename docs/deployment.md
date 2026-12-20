@@ -67,7 +67,7 @@ node .github/scripts/deployment.mjs smoke
 
 ## GitHub Actions 自动部署
 
-- `.github/workflows/ci.yml` 在 push / PR 运行 `cf:types:check`、`pnpm check`、部署脚本测试、Web 构建与 `wrangler deploy --dry-run`。
+- `.github/workflows/ci.yml` 在 push / PR 运行 `cf:types:check`、`pnpm check`（含单元测试、Worker 集成测试与部署脚本守卫测试）、Web 构建与 `wrangler deploy --dry-run`。
 - `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖，不会自动创建 D1 数据库。
 
 必需 Actions **Secrets**：
