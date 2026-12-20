@@ -18,18 +18,6 @@ export function canFocusSearch(event: KeyboardEvent) {
   );
 }
 
-/** 全局命令面板快捷键：Cmd+K (macOS) 或 Ctrl+K (Windows/Linux)。 */
-export function isCommandPaletteShortcut(event: KeyboardEvent) {
-  return (
-    (event.metaKey || event.ctrlKey) &&
-    !event.altKey &&
-    !event.shiftKey &&
-    !event.defaultPrevented &&
-    !isComposingKey(event) &&
-    event.key.toLowerCase() === 'k'
-  );
-}
-
 /** 桌面侧边栏折叠/展开快捷键：Cmd+B (macOS) 或 Ctrl+B (Windows/Linux)。 */
 export function isSidebarToggleShortcut(event: KeyboardEvent) {
   return (

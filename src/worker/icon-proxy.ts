@@ -1,5 +1,4 @@
 import type { Bookmark, Visibility } from '../shared/api/types';
-import type { SearchEngine } from '../shared/search';
 
 import type { SessionSecretSource } from './auth';
 import type { FaviconOpts } from './metadata/types';
@@ -246,24 +245,5 @@ export async function attachBookmarkIconProxies(
   if (bookmarks.length === 0) return [];
   return Promise.all(
     bookmarks.map((bookmark) => attachBookmarkIconProxy(signer, bookmark, faviconOpts)),
-  );
-}
-
-export async function attachEngineIconProxies(
-  signer: IconProxySigner,
-  engines: readonly SearchEngine[],
-  faviconOpts: FaviconOpts,
-): Promise<SearchEngine[]> {
-  if (engines.length === 0) return [];
-  return Promise.all(
-    engines.map(async (engine) => {
-      const iconProxyUrl = await signer.sign({
-        pageUrl: engine.url.replaceAll('{query}', 'test'),
-        iconUrl: engine.iconUrl ?? null,
-        scope: 'public',
-        faviconOpts,
-      });
-      return { ...engine, iconProxyUrl };
-    }),
   );
 }

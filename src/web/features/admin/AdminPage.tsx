@@ -4,12 +4,10 @@ import {
   ArrowLeft,
   FolderTree,
   Globe,
-  LayoutDashboard,
   LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
-  Tags,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
@@ -44,21 +42,13 @@ import { useAppearance, useTheme } from '@/hooks/useAppearance';
 import { cn } from '@/lib/utils';
 
 const NAV: Array<{
-  to:
-    | '/admin'
-    | '/admin/websites'
-    | '/admin/categories'
-    | '/admin/tags'
-    | '/admin/settings'
-    | '/admin/data';
+  to: '/admin/websites' | '/admin/categories' | '/admin/settings' | '/admin/data';
   label: string;
-  icon: typeof LayoutDashboard;
+  icon: typeof Globe;
   end?: boolean;
 }> = [
-  { to: '/admin', label: '概览', icon: LayoutDashboard, end: true },
   { to: '/admin/websites', label: '书签', icon: Globe },
   { to: '/admin/categories', label: '分类', icon: FolderTree },
-  { to: '/admin/tags', label: '标签', icon: Tags },
   { to: '/admin/settings', label: '设置', icon: Settings },
   { to: '/admin/data', label: '导入/导出', icon: ArrowDownToLine },
 ];
@@ -125,7 +115,7 @@ function AdminSidebarContent({
             {!collapsed ? (
               <Link
                 key="admin-brand-link"
-                to="/admin"
+                to="/admin/websites"
                 onClick={() => setOpenMobile(false)}
                 className="flex min-w-0 items-center gap-3 rounded-xl px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
               >
@@ -347,7 +337,7 @@ export function AdminPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const { pathname } = useLocation();
-  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '概览';
+  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '书签';
   useEffect(() => {
     document.title = `${currentLabel} · 管理后台 · 书签柜`;
   }, [currentLabel]);
@@ -406,7 +396,7 @@ export function AdminPage() {
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem>
-                  <BreadcrumbLink render={<Link to="/admin" />}>管理后台</BreadcrumbLink>
+                  <BreadcrumbLink render={<Link to="/admin/websites" />}>管理后台</BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>

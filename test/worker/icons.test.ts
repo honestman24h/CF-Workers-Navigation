@@ -1,10 +1,4 @@
-import type {
-  Bookmark,
-  BootstrapPayload,
-  FaviconPreview,
-  PublicSettings,
-  Settings,
-} from '../../src/shared/api/types';
+import type { FaviconPreview, Settings, SnapshotPayload } from '../../src/shared/api/types';
 
 import { exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -272,45 +266,36 @@ describe('icon proxy & caching', () => {
     expect(noIcon.iconProxyUrl).toBeNull();
   });
 
-  it('rotates pv digest immediately across public settings, bootstrap, bookmark detail, and favicon preview when faviconProxyUrl changes', async () => {
+  it('rotates pv digest immediately across snapshot and favicon preview when faviconProxyUrl changes', async () => {
     const bookmark = await createBookmark({
       title: 'Template Rotation Site',
       url: 'https://rotate-pv.example.com',
       visibility: 'public',
     });
-    const beforePublic = await apiJson<PublicSettings>('/settings/public');
     const pvOf = (proxyUrl: string | null | undefined) =>
       new URL(`https://example.com${proxyUrl ?? ''}`).searchParams.get('pv');
 
     const oldBookmarkPv = pvOf(bookmark.iconProxyUrl);
-    const oldEnginePv = pvOf(beforePublic.searchEngines[0]?.iconProxyUrl);
     expect(oldBookmarkPv).toMatch(/^[0-9a-f]{8}$/);
-    expect(oldEnginePv).toBe(oldBookmarkPv);
 
-    const saved = await apiJson<Settings>('/settings', {
+    await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
         faviconProxyUrl: 'https://rotated-icons.example.com/v2/{domain}.png',
       }),
     });
-    const newEnginePv = pvOf(saved.searchEngines[0]?.iconProxyUrl);
-    expect(newEnginePv).toMatch(/^[0-9a-f]{8}$/);
-    expect(newEnginePv).not.toBe(oldEnginePv);
 
-    const [afterPublic, afterBookmark, afterBootstrap, afterPreview] = await Promise.all([
-      apiJson<PublicSettings>('/settings/public'),
-      apiJson<Bookmark>(`/bookmarks/${bookmark.id}`, { headers: authOnlyHeaders }),
-      apiJson<BootstrapPayload>('/bootstrap?category=uncategorized', { headers: authOnlyHeaders }),
+    const [afterSnapshot, afterPreview] = await Promise.all([
+      apiJson<SnapshotPayload>('/snapshot', { headers: authOnlyHeaders }),
       apiJson<FaviconPreview>('/bookmarks/favicon?url=https%3A%2F%2Frotate-pv.example.com', {
         headers: authOnlyHeaders,
       }),
     ]);
 
-    expect(pvOf(afterPublic.searchEngines[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBookmark.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBootstrap.settings.searchEngines[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBootstrap.initialFeeds[0]?.page.items[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterPreview.iconProxyUrl)).toBe(newEnginePv);
+    const newPv = pvOf(afterSnapshot.bookmarks.find((b) => b.id === bookmark.id)?.iconProxyUrl);
+    expect(newPv).toMatch(/^[0-9a-f]{8}$/);
+    expect(newPv).not.toBe(oldBookmarkPv);
+    expect(pvOf(afterPreview.iconProxyUrl)).toBe(newPv);
   });
 });

@@ -11,7 +11,6 @@ const category: Category = {
   name: '源分类',
   slug: 'source',
   parentId: null,
-  systemKey: null,
   icon: null,
   sortOrder: 0,
   bookmarkCount: 0,
@@ -144,19 +143,18 @@ it('二级分类无新建子分类入口，移动仅列出合法一级目标', a
   expect(callbacks.onMove).toHaveBeenCalledWith(3);
 });
 
-it('内置分类隐藏移动和删除菜单项，保留新建子分类、重命名、排序和访问权限', async () => {
+it('原「常用」分类与普通分类完全平等，保留移动与删除入口', async () => {
   const callbacks = createCallbacks();
-  const systemCategory: Category = {
+  const commonCategory: Category = {
     ...category,
     id: 9,
     name: '常用',
     slug: 'common',
-    systemKey: 'common',
   };
   const { container } = await mount(
     <CategoryActions
-      category={systemCategory}
-      categories={[systemCategory]}
+      category={commonCategory}
+      categories={[commonCategory]}
       excludedIds={new Set([9])}
       busy={false}
       {...callbacks}
@@ -167,5 +165,5 @@ it('内置分类隐藏移动和删除菜单项，保留新建子分类、重命�
   await click(container.querySelector<HTMLElement>('[aria-label="常用 的更多操作"]')!);
   expect(
     [...document.querySelectorAll('[role="menuitem"]')].map((node) => node.textContent?.trim()),
-  ).toEqual(['上移', '下移', '访问权限']);
+  ).toEqual(['上移', '下移', '访问权限', '移动', '删除']);
 });

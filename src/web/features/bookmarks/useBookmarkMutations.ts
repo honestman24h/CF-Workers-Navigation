@@ -5,24 +5,16 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '@/api/client';
 
 export type BookmarkChange =
-  | { kind: 'created' | 'updated' | 'copied' | 'archived' | 'restored'; bookmark: Bookmark }
-  | { kind: 'trashed' | 'deleted'; id: number };
+  | { kind: 'created' | 'updated'; bookmark: Bookmark }
+  | { kind: 'deleted'; id: number };
 
 type BookmarkMutationEffects = {
   onContentChange: (change: BookmarkChange) => void;
-  invalidateTags: () => void;
-  invalidateCategories: () => void;
   onSuccess: (change: BookmarkChange) => void;
   onError: (message: string) => void;
 };
 
-/**
- * 前后台共用书签写入与失效通知；呈现决定缓存更新或页码刷新及反馈外观。
- * 失效通知同步发出，不等待索引重新加载；成功反馈只表示写入已提交。
- * 保存失败向编辑器传播，其余操作通过 onError 反馈。卸载后停止内容刷新，
- * 反馈仍由呈现决定生命周期，让后台共享提示可跨管理页面保留。
- * 同一书签的冲突提交明确报错，由呈现保留草稿或提示稍后重试。
- */
+/** 前后台共用书签写入与硬删除 Hook，提交成功后统一通知刷新整站快照。 */
 export function useBookmarkMutations(options: BookmarkMutationEffects) {
   const effects = useRef(options);
   const mounted = useRef(true);
@@ -58,8 +50,6 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
       const change = await write();
       if (mounted.current) {
         effects.current.onContentChange(change);
-        effects.current.invalidateTags();
-        effects.current.invalidateCategories();
       }
       effects.current.onSuccess(change);
       return change;
@@ -79,39 +69,16 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
     return change.bookmark;
   }
 
-  async function copyToCategory(bookmark: Bookmark, categoryId: number | null): Promise<boolean> {
+  async function remove(id: number): Promise<void> {
     try {
-      await commit(bookmark.id, async () => ({
-        kind: 'copied',
-        bookmark: await api.copyBookmark(bookmark.id, categoryId),
-      }));
-      return true;
-    } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '操作失败，请重试');
-      return false;
-    }
-  }
-
-  async function changeState(id: number, state: 'archive' | 'trash' | 'restore' | 'delete') {
-    try {
-      await commit(id, async (): Promise<BookmarkChange> => {
-        switch (state) {
-          case 'archive':
-            return { kind: 'archived', bookmark: await api.archiveBookmark(id) };
-          case 'restore':
-            return { kind: 'restored', bookmark: await api.restoreBookmark(id) };
-          case 'trash':
-            await api.deleteBookmark(id);
-            return { kind: 'trashed', id };
-          case 'delete':
-            await api.permanentDeleteBookmark(id);
-            return { kind: 'deleted', id };
-        }
+      await commit(id, async () => {
+        await api.deleteBookmark(id);
+        return { kind: 'deleted', id } as const;
       });
     } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '操作失败，请重试');
+      effects.current.onError(error instanceof Error ? error.message : '删除失败，请重试');
     }
   }
 
-  return { save, copyToCategory, changeState, pendingIds };
+  return { save, remove, pendingIds };
 }

@@ -6,7 +6,6 @@ import { useCallback, useMemo, useState } from 'react';
 import { api } from '@/api/client';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { DialogPanel } from '@/components/DialogPanel';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
   Empty,
@@ -20,15 +19,14 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from '@/compone
 import { Separator } from '@/components/ui/separator';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useAuthContext } from '@/features/auth/useAuthContext';
+import { useSnapshot } from '@/features/snapshot/useSnapshot';
 import {
   VisibilityField,
   VisibilityBadge,
   useVisibilityDefaults,
 } from '@/features/visibility/VisibilityField';
-import { useApiData } from '@/hooks/useApiData';
 import { isComposingKey } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
-import { COMMON_CATEGORY_SYSTEM_KEY } from '@shared/category-rules';
 
 import { CATEGORY_ICON_KEYS, categoryIcon } from '../categories/icons';
 import {
@@ -58,15 +56,15 @@ export function CategoriesTab() {
   // 仅显示一级分类；展开状态在当前页面的数据刷新后保留。
   const [expanded, setExpanded] = useState<Set<number>>(new Set());
 
-  const loadCategories = useCallback((signal: AbortSignal) => api.getCategories(signal), []);
+  const onUnauthorized = useCallback(() => void auth.logout(), [auth]);
   const {
-    data: categories,
+    data: snapshotData,
+    categories: snapshotCategories,
     loading,
     error: loadError,
     refresh,
-  } = useApiData(loadCategories, {
-    onUnauthorized: () => void auth.logout(),
-  });
+  } = useSnapshot(onUnauthorized);
+  const categories = snapshotData ? snapshotCategories : null;
   const { busy, error: runError, run, setError } = useAdminRun();
 
   const tree = useMemo(() => buildCategoryTree(categories ?? []), [categories]);
@@ -389,11 +387,6 @@ export function CategoriesTab() {
               >
                 {node.name}
               </span>
-              {node.systemKey === COMMON_CATEGORY_SYSTEM_KEY ? (
-                <Badge variant="secondary" className="shrink-0 self-center text-[11px]">
-                  内置
-                </Badge>
-              ) : null}
               <span className="hidden truncate text-xs text-muted-foreground sm:inline">
                 /{node.slug}
               </span>

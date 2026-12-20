@@ -1,30 +1,37 @@
 import type { AuthContext } from '@/features/auth/context';
 
-import { createRouter, parseSearchWith, stringifySearchWith } from '@tanstack/react-router';
+import {
+  createRoute,
+  createRouter,
+  parseSearchWith,
+  redirect,
+  stringifySearchWith,
+} from '@tanstack/react-router';
 
 import { rootRoute } from './routes/__root';
 import { adminRoute } from './routes/admin';
 import { adminCategoriesRoute } from './routes/admin.categories';
 import { adminDataRoute } from './routes/admin.data';
-import { adminOverviewRoute } from './routes/admin.overview';
 import { adminSettingsRoute } from './routes/admin.settings';
-import { adminTagsRoute } from './routes/admin.tags';
 import { adminWebsitesRoute } from './routes/admin.websites';
 import { indexRoute } from './routes/index';
-import { launcherRoute } from './routes/launcher';
 import { loginRoute } from './routes/login';
-import { workspaceRoute } from './routes/workspace';
+
+const adminIndexRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
+  beforeLoad: () => {
+    throw redirect({ to: '/admin/websites', replace: true });
+  },
+});
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
-  launcherRoute,
-  workspaceRoute,
   loginRoute,
   adminRoute.addChildren([
-    adminOverviewRoute,
+    adminIndexRoute,
     adminWebsitesRoute,
     adminCategoriesRoute,
-    adminTagsRoute,
     adminSettingsRoute,
     adminDataRoute,
   ]),
@@ -46,7 +53,6 @@ export const router = createRouter({
   parseSearch,
   stringifySearch,
   defaultPreload: 'intent',
-  // 首页在分类缓存恢复后自行恢复滚动，避免路由恢复覆盖分区位置。
   scrollRestoration: ({ location }) => location.pathname !== '/',
 });
 

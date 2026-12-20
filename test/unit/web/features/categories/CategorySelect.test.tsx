@@ -1,21 +1,19 @@
-import type { Bookmark, Category } from '@shared/api/types';
+import type { Category } from '@shared/api/types';
 
 import { act, useState } from 'react';
 import { expect, it, vi } from 'vitest';
 
 import { DialogPanel } from '@/components/DialogPanel';
-import { BookmarkCopyPicker } from '@/features/categories/BookmarkCopyPicker';
 import { CategoryPicker } from '@/features/categories/CategoryPicker';
 import { CategoryTreeSelect } from '@/features/categories/CategoryTreeSelect';
 
-import { buttonWithText, click, fill, mount } from '../../render';
+import { click, fill, mount } from '../../render';
 
 const baseCategory: Category = {
   id: 1,
   name: '云服务',
   slug: 'cloud',
   parentId: null,
-  systemKey: null,
   icon: null,
   sortOrder: 0,
   bookmarkCount: 1,
@@ -49,14 +47,6 @@ const categories: Category[] = [
     slug: 'dev',
     sortOrder: 1,
   },
-  {
-    ...baseCategory,
-    id: 10,
-    name: '常用',
-    slug: 'common',
-    systemKey: 'common',
-    sortOrder: -1,
-  },
 ];
 
 async function key(target: Element, keyName: string) {
@@ -75,7 +65,7 @@ it('直接消费领域分类列表：折叠与选择分离，搜索自动展开�
     const [value, setValue] = useState<number | null>(null);
     return (
       <CategoryPicker
-        categories={categories.filter((item) => item.id !== 10)}
+        categories={categories}
         value={value}
         onChange={(next) => {
           setValue(next);
@@ -127,7 +117,7 @@ it('两层分类树支持完整键盘导航、空结果、Escape 及禁用态', 
     disable = () => setDisabled(true);
     return (
       <CategoryPicker
-        categories={categories.filter((item) => item.id !== 10)}
+        categories={categories}
         value={null}
         onChange={onChange}
         disabled={disabled}
@@ -172,7 +162,7 @@ it('共享弹窗内 Escape 仅关闭分类树并恢复焦点', async () => {
   const app = await mount(
     <DialogPanel open title="编辑书签" onClose={onClose}>
       <CategoryTreeSelect
-        categories={categories.filter((item) => item.id !== 10)}
+        categories={categories}
         selected={{ kind: 'categoryId', id: 2 }}
         virtualItems={[{ id: 'uncategorized', label: '未分类', position: 'top' }]}
         label="选择分类"
@@ -188,58 +178,6 @@ it('共享弹窗内 Escape 仅关闭分类树并恢复焦点', async () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(trigger);
     expect(document.querySelector('[role="tree"]')).toBeNull();
-  } finally {
-    await app.cleanup();
-  }
-});
-
-it('复制到分类复用同一树面板，保留内置常用快捷入口、当前分类禁选与继承私有提示', async () => {
-  const onCopy = vi.fn();
-  const bookmark = {
-    id: 7,
-    title: '对象存储文档',
-    url: 'https://storage.example.com',
-    categoryId: 2,
-    categorySlug: 'storage',
-    categoryName: '云存储',
-    visibility: 'public',
-    effectiveVisibility: 'private',
-    tags: [],
-  } as unknown as Bookmark;
-
-  const app = await mount(
-    <BookmarkCopyPicker bookmark={bookmark} categories={categories} onCopy={onCopy} />,
-  );
-  try {
-    const trigger = app.container.querySelector<HTMLButtonElement>(
-      '[aria-label="复制到分类：对象存储文档"]',
-    )!;
-    await click(trigger);
-
-    const tree = document.querySelector<HTMLElement>('[role="tree"]')!;
-    const noticeId = tree.getAttribute('aria-describedby');
-    expect(noticeId).toBeTruthy();
-    expect(document.getElementById(noticeId!)?.textContent).toContain('继承了私有权限');
-
-    // 当前所在二级分类自动展开且禁用，点击不触发复制
-    const currentRow = rows().find((row) => row.textContent?.includes('云存储'))!;
-    expect(currentRow.getAttribute('aria-disabled')).toBe('true');
-    expect(currentRow.textContent).toContain('当前');
-    await click(currentRow);
-    expect(onCopy).not.toHaveBeenCalled();
-
-    // 快捷复制到内置「常用」
-    await click(buttonWithText(document.body, '复制到「常用」'));
-    expect(onCopy).toHaveBeenLastCalledWith(10);
-
-    // 搜索并键盘选择「开发」分类直接回传数值 categoryId
-    await click(trigger);
-    const input = document.querySelector<HTMLInputElement>('input')!;
-    await fill(input, '开发');
-    await key(input, 'ArrowDown');
-    await key(document.activeElement!, 'Enter');
-    expect(onCopy).toHaveBeenLastCalledWith(4);
-    expect(document.activeElement).toBe(trigger);
   } finally {
     await app.cleanup();
   }

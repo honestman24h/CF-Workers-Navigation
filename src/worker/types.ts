@@ -15,6 +15,7 @@ export type Variables = {
   authed: boolean;
   authMethod: AuthMethod;
   sessionId?: string;
+  sessionPersistent: boolean;
   db: Db;
   iconSigner: IconProxySigner;
 };

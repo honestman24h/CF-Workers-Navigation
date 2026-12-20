@@ -25,8 +25,6 @@ const sampleSettings: Settings = {
   defaultBookmarkVisibility: 'private',
   faviconProxyUrl: 'https://icon.horse/icon/{domain}',
   faviconProxyEnabled: true,
-  searchEngines: [],
-  defaultEngineId: 'google',
   backgroundImageUrl: '',
   backgroundImageEnabled: false,
 };

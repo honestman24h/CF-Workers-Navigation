@@ -31,8 +31,6 @@ it('通过设备接口展示浏览器、系统和到期时间，并可单独退�
     faviconProxyEnabled: true,
     backgroundImageUrl: '',
     backgroundImageEnabled: false,
-    defaultEngineId: 'google',
-    searchEngines: [],
   };
   const createdAt = Math.floor(Date.now() / 1000);
   const expiresAt = createdAt + 7 * 86400;

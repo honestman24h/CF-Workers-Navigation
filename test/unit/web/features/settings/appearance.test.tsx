@@ -33,8 +33,6 @@ vi.mock('@/api/client', async () => {
 });
 
 const BASE_SETTINGS: Settings = {
-  searchEngines: [],
-  defaultEngineId: 'google',
   faviconProxyEnabled: false,
   faviconProxyUrl: '',
   backgroundImageUrl: '',
@@ -229,8 +227,6 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
     const store = createStore();
     const setPublic = (settings: PublicSettings) => store.set(updateSettingsCacheAtom, settings);
     setPublic({
-      searchEngines: [],
-      defaultEngineId: 'google',
       backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
       backgroundImageEnabled: true,
     });
@@ -258,8 +254,6 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
 
     await act(() => {
       setPublic({
-        searchEngines: [],
-        defaultEngineId: 'google',
         backgroundImageUrl: 'javascript:alert(1)',
         backgroundImageEnabled: true,
       });

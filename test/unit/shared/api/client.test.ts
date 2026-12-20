@@ -20,55 +20,33 @@ describe('nav shared api client', () => {
     expect(JSON.parse(String(init?.body))).toEqual({ password: 'password' });
   });
 
-  it('builds a request through the injected fetch adapter', async () => {
+  it('fetches the unified snapshot and forwards Authorization and AbortSignal', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ items: [], nextCursor: null }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
+      new Response(
+        JSON.stringify({
+          authed: false,
+          persistent: false,
+          settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+          categories: [],
+          bookmarks: [],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      ),
     );
     const client = createApiClient({
       baseUrl: 'https://nav.example.com/',
       getToken: () => 'secret',
       fetch,
     });
+    const controller = new AbortController();
 
-    await client.searchBookmarks('cloud flare');
+    await client.getSnapshot(controller.signal);
 
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = fetch.mock.calls[0];
-    expect(url).toBe('https://nav.example.com/api/v1/bookmarks/search?q=cloud+flare');
+    expect(url).toBe('https://nav.example.com/api/v1/snapshot');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer secret');
-  });
-
-  it('serializes untagged for both listing and search without consuming tag slugs', async () => {
-    const fetch = vi
-      .fn<typeof globalThis.fetch>()
-      .mockImplementation(
-        async () => new Response(JSON.stringify({ items: [], nextCursor: null }), { status: 200 }),
-      );
-    const client = createApiClient({ baseUrl: 'https://nav.example.com', fetch });
-    await client.getBookmarks({ untagged: true });
-    await client.searchBookmarks('demo', { untagged: true, tag: 'untagged' });
-    expect(fetch.mock.calls[0]?.[0]).toBe('https://nav.example.com/api/v1/bookmarks?untagged=true');
-    const query = new URL(String(fetch.mock.calls[1]?.[0])).searchParams;
-    expect(query.get('untagged')).toBe('true');
-    expect(query.get('tag')).toBe('untagged');
-  });
-
-  it('forwards an abort signal to read requests', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ items: [], nextCursor: null }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    const client = createApiClient({ fetch });
-    const controller = new AbortController();
-
-    await client.getBookmarks(undefined, controller.signal);
-
-    expect(fetch.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+    expect(init?.signal).toBe(controller.signal);
   });
 
   it('builds a standalone favicon request', async () => {
@@ -110,28 +88,6 @@ describe('nav shared api client', () => {
     expect(init?.body).toBe(JSON.stringify({ ids: [3, 1, 2] }));
   });
 
-  it('builds a copyBookmark request', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ id: 9, categoryId: 3 }), {
-        status: 201,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    const client = createApiClient({
-      baseUrl: 'https://nav.example.com',
-      getToken: () => 'secret',
-      fetch,
-    });
-
-    await client.copyBookmark(5, 3);
-
-    expect(fetch).toHaveBeenCalledOnce();
-    const [url, init] = fetch.mock.calls[0];
-    expect(url).toBe('https://nav.example.com/api/v1/bookmarks/5/copy');
-    expect(init?.method).toBe('POST');
-    expect(init?.body).toBe(JSON.stringify({ categoryId: 3 }));
-  });
-
   it('normalizes error responses at the shared seam', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
       new Response(JSON.stringify({ error: { code: 'forbidden', message: 'No access' } }), {
@@ -141,7 +97,7 @@ describe('nav shared api client', () => {
     );
     const client = createApiClient({ fetch });
 
-    await expect(client.getBookmarks()).rejects.toMatchObject({
+    await expect(client.getSnapshot()).rejects.toMatchObject({
       status: 403,
       code: 'forbidden',
       message: 'No access',
@@ -174,28 +130,10 @@ describe('nav shared api client', () => {
     );
     const client = createApiClient({ fetch });
 
-    await expect(client.getBookmarks()).rejects.toMatchObject({
+    await expect(client.getSnapshot()).rejects.toMatchObject({
       name: 'ApiError',
       status: 502,
       message: 'Request failed',
     });
-  });
-
-  it('serializes bootstrap query options', async () => {
-    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(
-      new Response(JSON.stringify({ authenticated: false }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      }),
-    );
-    const client = createApiClient({ baseUrl: 'https://nav.example.com', fetch });
-
-    await client.getBootstrap({ category: 'tools', q: 'cf', tag: 'dev', mode: 'site' });
-
-    const query = new URL(String(fetch.mock.calls[0]?.[0])).searchParams;
-    expect(query.get('category')).toBe('tools');
-    expect(query.get('q')).toBe('cf');
-    expect(query.get('tag')).toBe('dev');
-    expect(query.get('mode')).toBe('site');
   });
 });

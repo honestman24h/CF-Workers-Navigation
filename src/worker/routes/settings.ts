@@ -4,25 +4,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 
 import { handleServiceError, parseJson } from '../http';
-import {
-  getPublicSettings,
-  getSettings,
-  MAX_SEARCH_ENGINES,
-  updateSettings,
-  withBuiltinEngines,
-} from '../settings';
+import { getSettings, updateSettings } from '../settings';
 import { httpUrlSchema, isHttpUrl } from '../validation';
-
-const engineSchema = z.object({
-  id: z.string().trim().min(1).max(32),
-  name: z.string().trim().min(1).max(40),
-  url: httpUrlSchema(2048).refine(
-    (value) => value.includes('{query}'),
-    'URL must contain {query} placeholder',
-  ),
-  iconUrl: httpUrlSchema(2048).optional(),
-  builtin: z.boolean(),
-});
 
 const settingsUpdateSchema = z
   .object({
@@ -32,8 +15,6 @@ const settingsUpdateSchema = z
       .refine((value) => value.includes('{domain}'), 'URL must contain {domain} placeholder')
       .optional(),
     faviconProxyEnabled: z.boolean().optional(),
-    searchEngines: z.array(engineSchema).min(1).max(MAX_SEARCH_ENGINES).optional(),
-    defaultEngineId: z.string().trim().min(1).max(32).optional(),
     backgroundImageUrl: z
       .string()
       .trim()
@@ -52,46 +33,12 @@ const settingsUpdateSchema = z
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: 'At least one field is required',
-  })
-  .superRefine((value, ctx) => {
-    if (value.searchEngines !== undefined) {
-      const ids = value.searchEngines.map((engine) => engine.id);
-      if (new Set(ids).size !== ids.length) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['searchEngines'],
-          message: 'Search engine ids must be unique',
-        });
-      }
-      const merged = withBuiltinEngines(value.searchEngines);
-      if (merged.length > MAX_SEARCH_ENGINES) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['searchEngines'],
-          message: `Search engines cannot exceed ${MAX_SEARCH_ENGINES} including built-ins`,
-        });
-      }
-      if (
-        value.defaultEngineId !== undefined &&
-        !merged.some((engine) => engine.id === value.defaultEngineId)
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['defaultEngineId'],
-          message: 'defaultEngineId must exist in searchEngines',
-        });
-      }
-    }
   });
 
 const settingsRoutes = new Hono<AppEnv>();
 
-settingsRoutes.get('/public', async (c) => {
-  return c.json(await getPublicSettings(c.get('db'), c.get('iconSigner')));
-});
-
 settingsRoutes.get('/', async (c) => {
-  return c.json(await getSettings(c.get('db'), c.get('iconSigner')));
+  return c.json(await getSettings(c.get('db')));
 });
 
 settingsRoutes.put('/', async (c) => {
@@ -102,7 +49,7 @@ settingsRoutes.put('/', async (c) => {
 
   try {
     const input = settingsUpdateSchema.parse(body.body);
-    return c.json(await updateSettings(c.get('db'), input, c.get('iconSigner')));
+    return c.json(await updateSettings(c.get('db'), input));
   } catch (error) {
     return handleServiceError(c, error);
   }

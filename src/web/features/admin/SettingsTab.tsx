@@ -1,5 +1,3 @@
-import type { SearchEngine } from '@shared/search';
-
 import { Radio } from '@base-ui/react/radio';
 import { RadioGroup as BaseRadioGroup } from '@base-ui/react/radio-group';
 import {
@@ -23,37 +21,16 @@ import {
   type Theme,
 } from '@shared';
 import { useSetAtom } from 'jotai';
-import {
-  Check,
-  Grid3x3,
-  LayoutGrid,
-  Monitor,
-  Moon,
-  Pencil,
-  Plus,
-  RotateCcw,
-  Sun,
-  Trash2,
-} from 'lucide-react';
+import { Check, Grid3x3, LayoutGrid, Monitor, Moon, RotateCcw, Sun } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 
 import { api } from '@/api/client';
-import { DialogPanel } from '@/components/DialogPanel';
 import { ImageWithFallback } from '@/components/ImageWithFallback';
 import { Alert, AlertDescription } from '@/components/ui/alert';
-import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card';
-import {
-  Field,
-  FieldGroup,
-  FieldLabel,
-  FieldDescription,
-  FieldSet,
-  FieldLegend,
-} from '@/components/ui/field';
+import { Field, FieldGroup, FieldLabel, FieldDescription } from '@/components/ui/field';
 import { Input } from '@/components/ui/input';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
@@ -67,7 +44,6 @@ import {
 } from '@/features/visibility/VisibilityField';
 import { useApiData } from '@/hooks/useApiData';
 import { useAppearanceDraft, type AppearanceDraft } from '@/hooks/useAppearance';
-import { firstGlyph } from '@/lib/iconCache';
 import { cn } from '@/lib/utils';
 
 import { isValidHttpUrl, validateSettingsDraft } from './settingsValidation';
@@ -86,172 +62,6 @@ const PRESETS: { id: string; label: string; url: string }[] = [
   },
   { id: 'icon-horse', label: 'Icon Horse', url: 'https://icon.horse/icon/{domain}' },
 ];
-
-/** 由名称生成引擎 id；冲突时追加序号。 */
-function engineIdFromName(name: string, existing: string[]): string {
-  const base =
-    name
-      .toLowerCase()
-      .trim()
-      .replace(/[^a-z0-9\u4e00-\u9fa5]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 28) || 'engine';
-  let id = base;
-  let index = 2;
-  while (existing.includes(id)) {
-    id = `${base}-${index}`;
-    index += 1;
-  }
-  return id;
-}
-
-function EngineIcon({ engine }: { engine: SearchEngine }) {
-  const src = engine.iconProxyUrl !== undefined ? engine.iconProxyUrl : (engine.iconUrl ?? null);
-  return (
-    <ImageWithFallback
-      src={src}
-      width={20}
-      height={20}
-      className="size-5 rounded object-contain"
-      loading="lazy"
-      fallback={
-        <span className="text-xs font-semibold text-primary">{firstGlyph(engine.name)}</span>
-      }
-    />
-  );
-}
-
-/** 新建 / 编辑引擎的表单弹窗。engine 为 undefined 时表示新建。 */
-function EngineFormDialog({
-  open,
-  engine,
-  existingIds,
-  onClose,
-  onSubmit,
-}: {
-  open: boolean;
-  engine?: SearchEngine;
-  existingIds: string[];
-  onClose: () => void;
-  onSubmit: (engine: SearchEngine) => void;
-}) {
-  const [name, setName] = useState('');
-  const [url, setUrl] = useState('');
-  const [iconUrl, setIconUrl] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setName(engine?.name ?? '');
-      setUrl(engine?.url ?? '');
-      setIconUrl(engine?.iconUrl ?? '');
-      setError(null);
-    }
-  }, [open, engine]);
-
-  function submit() {
-    const trimmedName = name.trim();
-    const trimmedUrl = url.trim();
-    const trimmedIcon = iconUrl.trim();
-    if (!trimmedName || trimmedName.length > 40) {
-      setError('请输入 1–40 字的名称');
-      return;
-    }
-    if (!trimmedUrl.includes('{query}')) {
-      setError('搜索网址需包含 {query} 占位符');
-      return;
-    }
-    if (!isValidHttpUrl(trimmedUrl.replaceAll('{query}', 'test'))) {
-      setError('搜索网址需为有效的 HTTP 或 HTTPS 网址（最多 2048 字符）');
-      return;
-    }
-    if (trimmedIcon && !isValidHttpUrl(trimmedIcon)) {
-      setError('图标网址需为有效的 HTTP 或 HTTPS 网址（最多 2048 字符）');
-      return;
-    }
-    const id = engine?.id ?? engineIdFromName(trimmedName, existingIds);
-    onSubmit({
-      id,
-      name: trimmedName,
-      url: trimmedUrl,
-      iconUrl: trimmedIcon || undefined,
-      builtin: engine?.builtin ?? false,
-    });
-    onClose();
-  }
-
-  return (
-    <DialogPanel open={open} onClose={onClose} title={engine ? '编辑搜索引擎' : '添加搜索引擎'}>
-      <form
-        noValidate
-        onSubmit={(event) => {
-          event.preventDefault();
-          submit();
-        }}
-      >
-        <FieldGroup>
-          <Field>
-            <FieldLabel htmlFor="engine-name">名称</FieldLabel>
-            <Input
-              id="engine-name"
-              name="name"
-              required
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="例如：知乎"
-              autoFocus
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="engine-url">搜索网址模板</FieldLabel>
-            <Input
-              id="engine-url"
-              name="url"
-              type="url"
-              inputMode="url"
-              required
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={url}
-              onChange={(event) => setUrl(event.target.value)}
-              placeholder="https://www.zhihu.com/search?type=content&q={query}"
-            />
-            <p className="text-[0.6875rem] text-muted-foreground">
-              使用 <code className="rounded bg-card px-1">{'{query}'}</code> 作为查询词占位符。
-            </p>
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="engine-icon">图标网址（可选）</FieldLabel>
-            <Input
-              id="engine-icon"
-              name="iconUrl"
-              type="url"
-              inputMode="url"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={iconUrl}
-              onChange={(event) => setIconUrl(event.target.value)}
-              placeholder="留空则自动取域名 favicon"
-            />
-          </Field>
-          {error ? (
-            <p role="alert" className="text-xs text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <div className="flex justify-end gap-2 pt-1">
-            <Button type="button" variant="outline" onClick={onClose}>
-              取消
-            </Button>
-            <Button type="submit">{engine ? '保存修改' : '添加'}</Button>
-          </div>
-        </FieldGroup>
-      </form>
-    </DialogPanel>
-  );
-}
 
 const THEME_MODES: Array<{ value: Theme; label: string; icon: typeof Sun }> = [
   { value: 'light', label: '浅色', icon: Sun },
@@ -310,7 +120,6 @@ export function SettingsTab() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
-  const [engineDialog, setEngineDialog] = useState<{ engine?: SearchEngine } | null>(null);
   const [sessions, setSessions] = useState<Awaited<ReturnType<typeof api.getAuthSessions>>>([]);
   const [sessionsLoading, setSessionsLoading] = useState(false);
   const [sessionError, setSessionError] = useState<string | null>(null);
@@ -456,9 +265,6 @@ export function SettingsTab() {
                 </TabsTrigger>
                 <TabsTrigger className="min-h-9 rounded-lg px-4" value="icons">
                   网站图标
-                </TabsTrigger>
-                <TabsTrigger className="min-h-9 rounded-lg px-4" value="engines">
-                  搜索引擎
                 </TabsTrigger>
               </TabsList>
               <TabsContent value="privacy">
@@ -1004,86 +810,6 @@ export function SettingsTab() {
                   </CardContent>
                 </Card>
               </TabsContent>
-              <TabsContent value="engines">
-                <Card className="rounded-2xl border border-border/60 ring-0 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
-                  <CardHeader>
-                    <CardTitle>
-                      <h2>搜索引擎</h2>
-                    </CardTitle>
-                    <CardDescription>
-                      选择默认引擎或管理自定义引擎，内置项不可删除。
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    <FieldSet>
-                      <FieldLegend>默认搜索引擎</FieldLegend>
-                      <RadioGroup
-                        id="engine-list"
-                        tabIndex={-1}
-                        aria-invalid={invalid === 'engine-list'}
-                        value={draft.defaultEngineId}
-                        onValueChange={(value) => update({ defaultEngineId: String(value) })}
-                        aria-label="默认搜索引擎"
-                      >
-                        {draft.searchEngines.map((engine) => (
-                          <Field
-                            orientation="horizontal"
-                            key={engine.id}
-                            className="rounded-xl border border-border/60 p-4"
-                          >
-                            <RadioGroupItem value={engine.id} id={`engine-${engine.id}`} />
-                            <EngineIcon engine={engine} />
-                            <div className="min-w-0 flex-1">
-                              <FieldLabel htmlFor={`engine-${engine.id}`}>
-                                {engine.name}
-                                {engine.builtin ? <Badge variant="secondary">内置</Badge> : null}
-                              </FieldLabel>
-                              <p className="truncate text-xs text-muted-foreground">{engine.url}</p>
-                            </div>
-                            <Button
-                              variant="ghost"
-                              size="icon-sm"
-                              aria-label={`编辑 ${engine.name}`}
-                              onClick={() => setEngineDialog({ engine })}
-                            >
-                              <Pencil />
-                            </Button>
-                            {!engine.builtin ? (
-                              <Button
-                                variant="ghost"
-                                size="icon-sm"
-                                aria-label={`删除 ${engine.name}`}
-                                onClick={() => {
-                                  const engines = draft.searchEngines.filter(
-                                    (item) => item.id !== engine.id,
-                                  );
-                                  update({
-                                    searchEngines: engines,
-                                    defaultEngineId:
-                                      draft.defaultEngineId === engine.id
-                                        ? (engines[0]?.id ?? '')
-                                        : draft.defaultEngineId,
-                                  });
-                                }}
-                              >
-                                <Trash2 />
-                              </Button>
-                            ) : null}
-                          </Field>
-                        ))}
-                      </RadioGroup>
-                      <Button
-                        variant="outline"
-                        className="self-start"
-                        onClick={() => setEngineDialog({})}
-                      >
-                        <Plus data-icon="inline-start" />
-                        添加引擎
-                      </Button>
-                    </FieldSet>
-                  </CardContent>
-                </Card>
-              </TabsContent>
             </Tabs>
           </fieldset>
           <div className="glass-surface sticky bottom-0 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-soft">
@@ -1114,21 +840,6 @@ export function SettingsTab() {
               </Alert>
             ) : null}
           </div>
-          {engineDialog ? (
-            <EngineFormDialog
-              open
-              engine={engineDialog.engine}
-              existingIds={draft.searchEngines.map((engine) => engine.id)}
-              onClose={() => setEngineDialog(null)}
-              onSubmit={(engine) =>
-                update({
-                  searchEngines: draft.searchEngines.some((item) => item.id === engine.id)
-                    ? draft.searchEngines.map((item) => (item.id === engine.id ? engine : item))
-                    : [...draft.searchEngines, engine],
-                })
-              }
-            />
-          ) : null}
         </>
       ) : null}
     </div>

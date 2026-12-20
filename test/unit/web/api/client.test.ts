@@ -59,20 +59,29 @@ describe('Web API 客户端边界契约', () => {
   it('默认附带 credentials: include 并在非认证接口收到 X-Nav-Authenticated: false 时派发会话失效事件', async () => {
     const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input);
-      return new Response(JSON.stringify({ items: [], nextCursor: null }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Nav-Authenticated': url.includes('/auth/') ? 'false' : 'false',
+      return new Response(
+        JSON.stringify({
+          authed: false,
+          persistent: false,
+          settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+          categories: [],
+          bookmarks: [],
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Nav-Authenticated': url.includes('/auth/') ? 'false' : 'false',
+          },
         },
-      });
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
 
     const expired = vi.fn();
     window.addEventListener('nav-session-expired', expired);
     try {
-      await api.getBookmarks();
+      await api.getSnapshot();
       expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('include');
       expect(expired).toHaveBeenCalledTimes(1);
 
@@ -98,7 +107,7 @@ describe('Web API 客户端边界契约', () => {
     );
     vi.stubGlobal('XMLHttpRequest', FakeXHR);
 
-    const fetchPending = api.getBookmarks();
+    const fetchPending = api.getSnapshot();
     const { promise: importPending } = api.importDataAuto('[]');
     const fetchRejection = expect(fetchPending).rejects.toMatchObject({ name: 'AbortError' });
     const importRejection = expect(importPending).rejects.toMatchObject({ name: 'AbortError' });

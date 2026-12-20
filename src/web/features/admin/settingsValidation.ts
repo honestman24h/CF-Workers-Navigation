@@ -40,22 +40,5 @@ export function validateSettingsDraft(
       message: '请输入有效的 HTTP 或 HTTPS 图标网址模板，并包含 {domain}',
     };
   }
-  if (
-    !draft.searchEngines.length ||
-    draft.searchEngines.length > 20 ||
-    !draft.searchEngines.some((engine) => engine.id === draft.defaultEngineId) ||
-    draft.searchEngines.some(
-      (engine) =>
-        !engine.url.includes('{query}') ||
-        !isValidHttpUrl(engine.url.replaceAll('{query}', 'test')) ||
-        (engine.iconUrl && !isValidHttpUrl(engine.iconUrl)),
-    )
-  ) {
-    return {
-      tab: 'engines',
-      field: 'engine-list',
-      message: '保留 1–20 个有效 HTTP(S) 搜索引擎，并选择有效的默认引擎',
-    };
-  }
   return null;
 }

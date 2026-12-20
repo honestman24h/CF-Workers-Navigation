@@ -12,10 +12,6 @@ function makeValidDraft(overrides: Partial<Settings> = {}): Settings {
     faviconProxyEnabled: true,
     backgroundImageUrl: '',
     backgroundImageEnabled: false,
-    defaultEngineId: 'google',
-    searchEngines: [
-      { id: 'google', name: 'Google', url: 'https://google.com/search?q={query}', builtin: true },
-    ],
     ...overrides,
   };
 }
@@ -51,53 +47,5 @@ describe('validateSettingsDraft', () => {
     expect(
       validateSettingsDraft(makeValidDraft({ faviconProxyUrl: 'ftp://icon.horse/{domain}' })),
     ).toMatchObject({ tab: 'icons', field: 'favicon-url' });
-  });
-
-  it('校验搜索引擎数量 1–20、默认引擎存在、{query} 占位符及可选图标网址', () => {
-    expect(validateSettingsDraft(makeValidDraft({ searchEngines: [] }))).toMatchObject({
-      tab: 'engines',
-      field: 'engine-list',
-    });
-
-    const tooMany = Array.from({ length: 21 }, (_, idx) => ({
-      id: `e-${idx}`,
-      name: `Engine ${idx}`,
-      url: 'https://search.example.com/?q={query}',
-      builtin: false,
-    }));
-    expect(
-      validateSettingsDraft(makeValidDraft({ searchEngines: tooMany, defaultEngineId: 'e-0' })),
-    ).toMatchObject({ tab: 'engines', field: 'engine-list' });
-
-    expect(validateSettingsDraft(makeValidDraft({ defaultEngineId: 'missing' }))).toMatchObject({
-      tab: 'engines',
-      field: 'engine-list',
-    });
-
-    expect(
-      validateSettingsDraft(
-        makeValidDraft({
-          searchEngines: [
-            { id: 'google', name: 'Google', url: 'https://google.com/search', builtin: true },
-          ],
-        }),
-      ),
-    ).toMatchObject({ tab: 'engines', field: 'engine-list' });
-
-    expect(
-      validateSettingsDraft(
-        makeValidDraft({
-          searchEngines: [
-            {
-              id: 'google',
-              name: 'Google',
-              url: 'https://google.com/search?q={query}',
-              iconUrl: 'javascript:evil()',
-              builtin: true,
-            },
-          ],
-        }),
-      ),
-    ).toMatchObject({ tab: 'engines', field: 'engine-list' });
   });
 });

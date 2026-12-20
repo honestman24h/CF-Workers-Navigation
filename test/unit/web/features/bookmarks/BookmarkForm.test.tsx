@@ -26,7 +26,6 @@ const bookmark = {
   id: 1,
   title: '手写标题',
   url: 'https://example.com',
-  tags: ['React'],
   iconUrl: 'https://example.com/icon.png',
   visibility: 'private',
   effectiveVisibility: 'private',
@@ -48,40 +47,26 @@ async function submit() {
   await click(button);
 }
 
-it('直接保存会归并未确认标签，并按已有规则去重', async () => {
+it('提交时不包含废弃标签字段，并保留既有图标地址', async () => {
   const onSubmit = await setup();
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, '#工具');
   await submit();
   expect(onSubmit).toHaveBeenLastCalledWith(
-    expect.objectContaining({ tags: ['React', '工具'], iconUrl: bookmark.iconUrl }),
+    expect.objectContaining({
+      title: '手写标题',
+      url: 'https://example.com',
+      iconUrl: bookmark.iconUrl,
+    }),
   );
-  await fill(input, '#react');
-  await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ['React'] }));
-  await fill(input, '工具, react');
-  await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ['React', '工具'] }));
+  expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('tags');
 });
 
-it('保存失败保留标签草稿；输入法确认不提前添加标签', async () => {
+it('保存失败保留用户修改的标题', async () => {
   const onSubmit = await setup(vi.fn().mockRejectedValue(new Error('保存失败')));
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, '工具');
-  await act(() =>
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        isComposing: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  expect(input.value).toBe('工具');
+  const input = document.body.querySelector<HTMLInputElement>('#bookmark-title')!;
+  await fill(input, '修改后标题');
   await submit();
-  expect(input.value).toBe('工具');
-  expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ tags: ['React', '工具'] }));
+  expect(input.value).toBe('修改后标题');
+  expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ title: '修改后标题' }));
   expect(document.body.textContent).toContain('保存失败');
 });
 
@@ -197,47 +182,5 @@ it('新建模式传入 defaultCategoryId 时自动提交对应分类', async () 
       url: 'https://docs.example.com',
       categoryId: 2,
     }),
-  );
-});
-
-it('按跨端规范化恒等式去重输入标签并过滤同义候选推荐', async () => {
-  const onSubmit = vi.fn<(input: BookmarkInput) => Promise<void>>().mockResolvedValue();
-  app = await mount(
-    <BookmarkForm
-      open
-      bookmark={bookmark}
-      availableTags={[
-        { id: 1, name: 'nodejs', slug: 'nodejs', bookmarkCount: 5 },
-        { id: 2, name: 'web-dev', slug: 'web-dev', bookmarkCount: 3 },
-        { id: 3, name: 'TypeScript', slug: 'typescript', bookmarkCount: 2 },
-      ]}
-      onClose={vi.fn()}
-      onSubmit={onSubmit}
-    />,
-  );
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, 'Node.js');
-  await act(() =>
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-    ),
-  );
-  // 候选推荐不应再展示与 Node.js 规范化等价的 nodejs
-  expect(
-    [...document.body.querySelectorAll('button')].some(
-      (btn) => btn.textContent?.trim() === '+ nodejs',
-    ),
-  ).toBe(false);
-  expect(
-    [...document.body.querySelectorAll('button')].some(
-      (btn) => btn.textContent?.trim() === '+ TypeScript',
-    ),
-  ).toBe(true);
-
-  // 继续输入等价的 nodejs 与 Web Dev / web-dev，保存时仅保留首次出现的展示名
-  await fill(input, 'nodejs, Web Dev, web-dev');
-  await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(
-    expect.objectContaining({ tags: ['React', 'Node.js', 'Web Dev'] }),
   );
 });

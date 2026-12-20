@@ -10,13 +10,14 @@ describe('settings api', () => {
   it('returns default settings', async () => {
     const json = await apiJson<Settings>('/settings', { headers: adminHeaders });
 
+    expect(json).toMatchObject({
+      defaultCategoryVisibility: 'public',
+      defaultBookmarkVisibility: 'public',
+      faviconProxyEnabled: true,
+      backgroundImageUrl: '',
+      backgroundImageEnabled: false,
+    });
     expect(json.faviconProxyUrl).toContain('{domain}');
-    expect(json.faviconProxyEnabled).toBe(true);
-    expect(json.searchEngines.length).toBe(5);
-    expect(json.searchEngines.every((engine) => engine.builtin)).toBe(true);
-    expect(json.defaultEngineId).toBe('google');
-    expect(json.backgroundImageUrl).toBe('');
-    expect(json.backgroundImageEnabled).toBe(false);
   });
 
   it('updates and persists favicon proxy settings across requests', async () => {
@@ -62,136 +63,56 @@ describe('settings api', () => {
     expect(cleared.backgroundImageEnabled).toBe(false);
   });
 
-  it('rejects invalid background image url', async () => {
-    const malformed = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ backgroundImageUrl: 'not-a-url' }),
-    });
-    expect(malformed.status).toBe(400);
+  it('rejects invalid background image url, unsafe favicon url, and empty updates', async () => {
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ backgroundImageUrl: 'not-a-url' }),
+        })
+      ).status,
+    ).toBe(400);
 
-    const notHttps = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' }),
-    });
-    expect(notHttps.status).toBe(400);
-  });
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' }),
+        })
+      ).status,
+    ).toBe(400);
 
-  it('persists search engines, default engine, and protects builtin flags', async () => {
-    const json = await apiJson<Settings>('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          {
-            id: 'google',
-            name: 'Google',
-            url: 'https://www.google.com/search?q={query}',
-            builtin: false,
-          },
-          {
-            id: 'zhihu',
-            name: '知乎',
-            url: 'https://www.zhihu.com/search?type=content&q={query}',
-            builtin: false,
-          },
-        ],
-        defaultEngineId: 'zhihu',
-      }),
-    });
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ faviconProxyUrl: 'https://example.com/favicon.ico' }),
+        })
+      ).status,
+    ).toBe(400);
 
-    expect(json.defaultEngineId).toBe('zhihu');
-    const idSet = new Set(json.searchEngines.map((engine) => engine.id));
-    expect(idSet.has('zhihu')).toBe(true);
-    // 内置引擎不可删除且不可被篡改 builtin 标志：5 内置 + 1 自定义
-    expect(json.searchEngines.length).toBe(6);
-    expect(json.searchEngines.find((engine) => engine.id === 'google')?.builtin).toBe(true);
-  });
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ faviconProxyUrl: 'javascript:alert({domain})' }),
+        })
+      ).status,
+    ).toBe(400);
 
-  it('rejects invalid search engine configurations, unsafe protocols, and empty updates', async () => {
-    const invalidWithList = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          {
-            id: 'google',
-            name: 'Google',
-            url: 'https://www.google.com/search?q={query}',
-            builtin: true,
-          },
-        ],
-        defaultEngineId: 'missing',
-      }),
-    });
-    expect(invalidWithList.status).toBe(400);
-
-    const standaloneInvalidDefault = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ defaultEngineId: 'missing-engine' }),
-    });
-    expect(standaloneInvalidDefault.status).toBe(400);
-
-    const missingPlaceholder = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          { id: 'google', name: 'Google', url: 'https://www.google.com/', builtin: true },
-        ],
-        defaultEngineId: 'google',
-      }),
-    });
-    expect(missingPlaceholder.status).toBe(400);
-
-    const unsafeEngine = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          { id: 'evil', name: 'Evil', url: 'javascript:alert({query})', builtin: false },
-        ],
-        defaultEngineId: 'evil',
-      }),
-    });
-    expect(unsafeEngine.status).toBe(400);
-
-    const tooManyEngines = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: Array.from({ length: 18 }, (_, i) => ({
-          id: `custom-${i}`,
-          name: `Custom ${i}`,
-          url: `https://search-${i}.example.com/?q={query}`,
-          builtin: false,
-        })),
-      }),
-    });
-    expect(tooManyEngines.status).toBe(400);
-
-    const missingDomainPlaceholder = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ faviconProxyUrl: 'https://example.com/favicon.ico' }),
-    });
-    expect(missingDomainPlaceholder.status).toBe(400);
-
-    const unsafeFavicon = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ faviconProxyUrl: 'javascript:alert({domain})' }),
-    });
-    expect(unsafeFavicon.status).toBe(400);
-
-    const emptyUpdate = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({}),
-    });
-    expect(emptyUpdate.status).toBe(400);
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({}),
+        })
+      ).status,
+    ).toBe(400);
   });
 
   it('uses the configured tool for standalone favicon requests', async () => {

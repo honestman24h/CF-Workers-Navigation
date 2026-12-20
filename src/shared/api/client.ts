@@ -1,20 +1,14 @@
 import type { ApiErrorShape } from '../errors';
 
 import type {
-  AdminStats,
   Bookmark,
   BookmarkInput,
-  BookmarkListOptions,
-  BookmarkPage,
-  BootstrapOptions,
-  BootstrapPayload,
   Category,
   CategoryInput,
   FaviconPreview,
   MetadataPreview,
   Settings,
-  PublicSettings,
-  Tag,
+  SnapshotPayload,
 } from './types';
 
 import { ENDPOINTS, buildQuery, joinUrl } from './endpoints';
@@ -90,9 +84,7 @@ async function awaitGet<T>(pending: PendingGet, signal?: AbortSignal | null): Pr
 }
 
 function offlineEligible(path: string) {
-  return /\/api\/v1\/(bootstrap|bookmarks(?:\/search)?|categories|tags|settings\/public)(?:\?|$)/.test(
-    path,
-  );
+  return /\/api\/v1\/snapshot(?:\?|$)/.test(path);
 }
 
 async function request<T>(options: ClientOptions, path: string, init?: RequestInit): Promise<T> {
@@ -111,8 +103,7 @@ async function request<T>(options: ClientOptions, path: string, init?: RequestIn
   init?.signal?.throwIfAborted();
   if (cacheable) {
     const cached = memoryGetCache.get(memoryKey);
-    if (cached && cached.until > Date.now() && !path.startsWith(ENDPOINTS.bootstrap))
-      return cached.value as T;
+    if (cached && cached.until > Date.now()) return cached.value as T;
     const pending = pendingGetRequests.get(memoryKey);
     if (pending && !pending.controller.signal.aborted) return awaitGet<T>(pending, callerSignal);
   }
@@ -198,37 +189,19 @@ export interface ApiClient {
     }>
   >;
   revokeAuthSession(id: string): Promise<void>;
-  getBootstrap(options?: BootstrapOptions, signal?: AbortSignal): Promise<BootstrapPayload>;
-  getBookmarks(options?: BookmarkListOptions, signal?: AbortSignal): Promise<BookmarkPage>;
-  searchBookmarks(
-    query: string,
-    options?: BookmarkListOptions,
-    signal?: AbortSignal,
-  ): Promise<BookmarkPage>;
-  getTags(signal?: AbortSignal): Promise<Tag[]>;
-  getCategories(signal?: AbortSignal): Promise<Category[]>;
+  getSnapshot(signal?: AbortSignal): Promise<SnapshotPayload>;
   createCategory(input: CategoryInput): Promise<Category>;
   updateCategory(id: number, input: Partial<CategoryInput>): Promise<Category>;
   deleteCategory(id: number): Promise<void>;
   reorderCategories(ids: number[]): Promise<void>;
   getMetadata(url: string, signal?: AbortSignal): Promise<MetadataPreview>;
   getFavicon(url: string, signal?: AbortSignal): Promise<FaviconPreview>;
-  getPublicSettings(signal?: AbortSignal): Promise<PublicSettings>;
   getSettings(signal?: AbortSignal): Promise<Settings>;
   updateSettings(input: Partial<Settings>): Promise<Settings>;
   createBookmark(input: BookmarkInput): Promise<Bookmark>;
   updateBookmark(id: number, input: Partial<BookmarkInput>): Promise<Bookmark>;
-  copyBookmark(id: number, categoryId: number | null): Promise<Bookmark>;
   reorderBookmarks(ids: number[]): Promise<void>;
   deleteBookmark(id: number): Promise<void>;
-  archiveBookmark(id: number): Promise<Bookmark>;
-  restoreBookmark(id: number): Promise<Bookmark>;
-  permanentDeleteBookmark(id: number): Promise<void>;
-  createTag(name: string): Promise<Tag>;
-  updateTag(id: number, name: string): Promise<Tag>;
-  deleteTag(id: number): Promise<void>;
-  mergeTag(id: number, targetId: number): Promise<Tag>;
-  getAdminStats(signal?: AbortSignal): Promise<AdminStats>;
 }
 
 export function createApiClient(options: ClientOptions): ApiClient {
@@ -256,27 +229,8 @@ export function createApiClient(options: ClientOptions): ApiClient {
         method: 'DELETE',
       });
     },
-    getBootstrap(bootstrapOptions, signal) {
-      const path = `${ENDPOINTS.bootstrap}${buildQuery({
-        ...bootstrapOptions,
-      })}`;
-      return request<BootstrapPayload>(options, path, { signal });
-    },
-    getBookmarks(listOptions, signal) {
-      const path = `${ENDPOINTS.bookmarks}${buildQuery({
-        ...listOptions,
-      })}`;
-      return request<BookmarkPage>(options, path, { signal });
-    },
-    searchBookmarks(query, listOptions, signal) {
-      const path = `${ENDPOINTS.bookmarksSearch}${buildQuery({ q: query, ...listOptions })}`;
-      return request<BookmarkPage>(options, path, { signal });
-    },
-    getTags(signal) {
-      return request<Tag[]>(options, ENDPOINTS.tags, { signal });
-    },
-    getCategories(signal) {
-      return request<Category[]>(options, ENDPOINTS.categories, { signal });
+    getSnapshot(signal) {
+      return request<SnapshotPayload>(options, ENDPOINTS.snapshot, { signal });
     },
     createCategory(input) {
       return request<Category>(options, ENDPOINTS.categories, {
@@ -313,9 +267,6 @@ export function createApiClient(options: ClientOptions): ApiClient {
         { signal },
       );
     },
-    getPublicSettings(signal) {
-      return request<PublicSettings>(options, ENDPOINTS.publicSettings, { signal });
-    },
     getSettings(signal) {
       return request<Settings>(options, ENDPOINTS.settings, { signal });
     },
@@ -337,12 +288,6 @@ export function createApiClient(options: ClientOptions): ApiClient {
         body: JSON.stringify(input),
       });
     },
-    copyBookmark(id, categoryId) {
-      return request<Bookmark>(options, ENDPOINTS.bookmarksCopy(id), {
-        method: 'POST',
-        body: JSON.stringify({ categoryId }),
-      });
-    },
     reorderBookmarks(ids) {
       return request<void>(options, ENDPOINTS.bookmarksReorder, {
         method: 'POST',
@@ -351,39 +296,6 @@ export function createApiClient(options: ClientOptions): ApiClient {
     },
     deleteBookmark(id) {
       return request<void>(options, `${ENDPOINTS.bookmarks}/${id}`, { method: 'DELETE' });
-    },
-    archiveBookmark(id) {
-      return request<Bookmark>(options, `${ENDPOINTS.bookmarks}/${id}/archive`, { method: 'POST' });
-    },
-    restoreBookmark(id) {
-      return request<Bookmark>(options, `${ENDPOINTS.bookmarks}/${id}/restore`, { method: 'POST' });
-    },
-    permanentDeleteBookmark(id) {
-      return request<void>(options, `${ENDPOINTS.bookmarks}/${id}/permanent`, { method: 'DELETE' });
-    },
-    createTag(name) {
-      return request<Tag>(options, ENDPOINTS.tags, {
-        method: 'POST',
-        body: JSON.stringify({ name }),
-      });
-    },
-    updateTag(id, name) {
-      return request<Tag>(options, `${ENDPOINTS.tags}/${id}`, {
-        method: 'PUT',
-        body: JSON.stringify({ name }),
-      });
-    },
-    deleteTag(id) {
-      return request<void>(options, `${ENDPOINTS.tags}/${id}`, { method: 'DELETE' });
-    },
-    mergeTag(id, targetId) {
-      return request<Tag>(options, ENDPOINTS.tagsMerge(id), {
-        method: 'POST',
-        body: JSON.stringify({ targetId }),
-      });
-    },
-    getAdminStats(signal) {
-      return request<AdminStats>(options, ENDPOINTS.adminStats, { signal });
     },
   };
 }

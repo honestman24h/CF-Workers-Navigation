@@ -3,7 +3,6 @@ import type { Bookmark, BookmarkInput, MetadataPreview, Visibility } from '@shar
 import { useEffect, useRef, useState } from 'react';
 
 import { ApiError, api } from '@/api/client';
-import { dedupeTagNames } from '@shared/tags';
 
 export type BookmarkEditorProps = {
   open: boolean;
@@ -11,21 +10,6 @@ export type BookmarkEditorProps = {
   defaultCategoryId?: number | null;
   onSubmit: (input: BookmarkInput) => Promise<void>;
 };
-
-function parseTagsString(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function appendTag(tags: string[], raw: string) {
-  const incoming = raw
-    .split(',')
-    .map((value) => value.trim().replace(/^#/, '').trim())
-    .filter(Boolean);
-  return dedupeTagNames([...tags, ...incoming]);
-}
 
 function isValidHttpUrl(raw: string): boolean {
   try {
@@ -49,10 +33,8 @@ export function useBookmarkEditor({
     url: '',
     description: '',
     iconUrl: '',
-    tags: '',
     categoryId: null as number | null,
   });
-  const [tagDraft, setTagDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [fetching, setFetching] = useState(false);
@@ -89,7 +71,6 @@ export function useBookmarkEditor({
             url: bookmark.url,
             description: bookmark.description ?? '',
             iconUrl: bookmark.iconUrl ?? '',
-            tags: bookmark.tags.join(', '),
             categoryId: bookmark.categoryId,
           }
         : {
@@ -98,34 +79,13 @@ export function useBookmarkEditor({
             url: '',
             description: '',
             iconUrl: '',
-            tags: '',
             categoryId: defaultCategoryId,
           },
     );
-    setTagDraft('');
     setError(null);
     setMetadata(null);
     setIconOpen(false);
   }, [open, bookmark, defaultCategoryId]);
-
-  const selectedTags = parseTagsString(form.tags);
-
-  function addTag(raw: string) {
-    setForm((current) => ({
-      ...current,
-      tags: appendTag(parseTagsString(current.tags), raw).join(', '),
-    }));
-    setTagDraft('');
-  }
-
-  function removeTag(target: string) {
-    setForm((current) => ({
-      ...current,
-      tags: parseTagsString(current.tags)
-        .filter((item) => item !== target)
-        .join(', '),
-    }));
-  }
 
   async function fetchFavicon(showError = true): Promise<string> {
     const url = form.url.trim();
@@ -176,7 +136,6 @@ export function useBookmarkEditor({
     setLoading(true);
     setError(null);
     try {
-      // 新建且未手动填写图标时省略 iconUrl，交由服务端按配置兜底并签名代理；编辑时允许清空为 null。
       const iconUrlPayload = trimmedIcon ? trimmedIcon : bookmark ? null : undefined;
       await onSubmit({
         visibility: form.visibility,
@@ -185,7 +144,6 @@ export function useBookmarkEditor({
         description: form.description.trim() || null,
         ...(iconUrlPayload !== undefined ? { iconUrl: iconUrlPayload } : {}),
         categoryId: form.categoryId,
-        tags: appendTag(parseTagsString(form.tags), tagDraft),
       });
     } catch (caught) {
       if (currentRevision === revision.current)
@@ -235,11 +193,6 @@ export function useBookmarkEditor({
   return {
     form,
     setForm,
-    tagDraft,
-    setTagDraft,
-    selectedTags,
-    addTag,
-    removeTag,
     error,
     loading,
     fetching,

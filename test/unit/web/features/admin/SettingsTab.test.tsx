@@ -24,7 +24,7 @@ vi.mock('@/api/client', async () => {
     api: {
       getSettings: vi.fn(),
       updateSettings: vi.fn(),
-      getPublicSettings: vi.fn(),
+      getSnapshot: vi.fn(),
       getAuthSessions: vi.fn(),
       revokeAuthSession: vi.fn(),
     },
@@ -43,10 +43,6 @@ const saved: Settings = {
   faviconProxyEnabled: true,
   backgroundImageUrl: '',
   backgroundImageEnabled: false,
-  defaultEngineId: 'google',
-  searchEngines: [
-    { id: 'google', name: 'Google', url: 'https://google.com/search?q={query}', builtin: true },
-  ],
 };
 
 function clickLabel(container: HTMLElement, label: string) {
@@ -65,6 +61,16 @@ async function changeById(container: HTMLElement, id: string, value: string) {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getSettings).mockResolvedValue(saved);
+  vi.mocked(api.getSnapshot).mockResolvedValue({
+    authed: true,
+    persistent: true,
+    settings: {
+      backgroundImageUrl: saved.backgroundImageUrl,
+      backgroundImageEnabled: saved.backgroundImageEnabled,
+    },
+    categories: [],
+    bookmarks: [],
+  });
   vi.mocked(api.getAuthSessions).mockResolvedValue([]);
 });
 
@@ -130,8 +136,6 @@ it('保存失败保留草稿，重试保存更新快照和公开设置缓存', a
   vi.mocked(api.updateSettings).mockResolvedValue(updated);
   await clickLabel(container, '保存设置');
   expect(getPublicSettings()).toEqual({
-    searchEngines: updated.searchEngines,
-    defaultEngineId: updated.defaultEngineId,
     backgroundImageUrl: updated.backgroundImageUrl,
     backgroundImageEnabled: updated.backgroundImageEnabled,
   });
@@ -154,7 +158,7 @@ it('加载失败显示重试并能恢复表单', async () => {
 it('保存时切换到无效字段所在标签页', async () => {
   const { container } = await renderSettings();
   await changeById(container, 'background-url', 'bad-url');
-  await clickLabel(container, '搜索引擎');
+  await clickLabel(container, '网站图标');
   await clickLabel(container, '保存设置');
   expect(container.querySelector('#background-url')?.getAttribute('aria-invalid')).toBe('true');
   expect(api.updateSettings).not.toHaveBeenCalled();

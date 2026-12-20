@@ -19,7 +19,7 @@ const AUTH_LOCKOUT_TTL_SECONDS = 60;
 const MAX_LOCAL_LOCKOUTS = 2048;
 
 const localAuthLockouts = new Map<string, number>();
-const sessionCache = new Map<string, { until: number; expiresAt: number }>();
+const sessionCache = new Map<string, { until: number; expiresAt: number; persistent: boolean }>();
 let sessionCacheEpoch = 0;
 
 export type SessionSecretSource = Pick<AppEnv['Bindings'], 'ADMIN_PASSWORD' | 'SESSION_SECRET'>;
@@ -134,12 +134,12 @@ async function hashSessionToken(token: string): Promise<string> {
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-function cacheSession(id: string, expiresAt: number) {
+function cacheSession(id: string, expiresAt: number, persistent: boolean) {
   if (sessionCache.size >= SESSION_CACHE_CAPACITY) {
     const oldest = sessionCache.keys().next().value;
     if (oldest !== undefined) sessionCache.delete(oldest);
   }
-  sessionCache.set(id, { until: Date.now() + AUTH_SESSION_CACHE_TTL_MS, expiresAt });
+  sessionCache.set(id, { until: Date.now() + AUTH_SESSION_CACHE_TTL_MS, expiresAt, persistent });
 }
 
 export async function createSession(env: AppEnv['Bindings'], options: { userAgent?: string }) {
@@ -156,16 +156,22 @@ export async function createSession(env: AppEnv['Bindings'], options: { userAgen
       id,
       tokenHash: await hashSessionToken(token),
       userAgent: options.userAgent?.slice(0, 512) ?? null,
+      ip: null,
+      location: null,
       createdAt: now,
+      lastSeenAt: now,
       expiresAt,
       persistent: true,
     }),
   ]);
-  cacheSession(id, expiresAt);
+  cacheSession(id, expiresAt, true);
   return { token, id };
 }
 
-async function verifySessionToken(env: AppEnv['Bindings'], token: string): Promise<string | null> {
+async function verifySessionToken(
+  env: AppEnv['Bindings'],
+  token: string,
+): Promise<{ id: string; persistent: boolean } | null> {
   if (!getAdminPassword(env)) return null;
   const secret = sessionSecret(env);
   if (!secret) return null;
@@ -180,13 +186,16 @@ async function verifySessionToken(env: AppEnv['Bindings'], token: string): Promi
   const now = Math.floor(Date.now() / 1000);
   if (!id || payload.jti !== id || expiresAt <= now) return null;
   const cached = sessionCache.get(id);
-  if (cached && cached.until > Date.now() && cached.expiresAt > now) return id;
+  if (cached && cached.until > Date.now() && cached.expiresAt > now) {
+    return { id, persistent: cached.persistent };
+  }
   const epoch = sessionCacheEpoch;
   const rows = await getDb(env)
     .select({
       id: authSessions.id,
       tokenHash: authSessions.tokenHash,
       expiresAt: authSessions.expiresAt,
+      persistent: authSessions.persistent,
     })
     .from(authSessions)
     .where(and(eq(authSessions.id, id), gt(authSessions.expiresAt, now)))
@@ -195,8 +204,8 @@ async function verifySessionToken(env: AppEnv['Bindings'], token: string): Promi
   if (!row || row.expiresAt !== expiresAt || row.tokenHash !== (await hashSessionToken(token)))
     return null;
   if (epoch !== sessionCacheEpoch) return null;
-  cacheSession(id, expiresAt);
-  return id;
+  cacheSession(id, expiresAt, row.persistent);
+  return { id, persistent: row.persistent };
 }
 
 export function sessionCookie(token: string, secure: boolean) {
@@ -341,6 +350,7 @@ export async function limitAuthAttempts(c: Context<AppEnv>): Promise<Response | 
 export const authContext = createMiddleware<AppEnv>(async (c, next) => {
   c.set('authed', false);
   c.set('authMethod', 'none');
+  c.set('sessionPersistent', false);
 
   const token = bearerToken(c.req.header('Authorization'));
   if (token !== undefined) {
@@ -359,15 +369,16 @@ export const authContext = createMiddleware<AppEnv>(async (c, next) => {
       await next();
       return;
     }
-    const sessionId = await verifySessionToken(c.env, token);
-    if (!sessionId) {
+    const session = await verifySessionToken(c.env, token);
+    if (!session) {
       const limited = await limitAuthAttempts(c);
       if (limited) return limited;
       return jsonError(c, 401, 'unauthorized', 'Invalid bearer token');
     }
     c.set('authed', true);
     c.set('authMethod', 'bearer');
-    c.set('sessionId', sessionId);
+    c.set('sessionId', session.id);
+    c.set('sessionPersistent', session.persistent);
     c.header('X-Nav-Authenticated', 'true');
     await next();
     return;
@@ -378,11 +389,12 @@ export const authContext = createMiddleware<AppEnv>(async (c, next) => {
     cookieValue(cookieHeader, HOST_SESSION_COOKIE) ??
     cookieValue(cookieHeader, LEGACY_SESSION_COOKIE);
   if (cookieToken) {
-    const sessionId = await verifySessionToken(c.env, cookieToken);
-    if (sessionId) {
+    const session = await verifySessionToken(c.env, cookieToken);
+    if (session) {
       c.set('authed', true);
       c.set('authMethod', 'cookie');
-      c.set('sessionId', sessionId);
+      c.set('sessionId', session.id);
+      c.set('sessionPersistent', session.persistent);
     }
   }
 

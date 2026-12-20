@@ -250,10 +250,10 @@ export const loadSettingsAtom = atom(
     if (options?.force) set(settingsVersionAtom, version);
     set(settingsErrorAtom, null);
     const request = Promise.resolve()
-      .then(() => api.getPublicSettings())
-      .then((data) => {
+      .then(() => api.getSnapshot())
+      .then((snapshot) => {
         if (version !== get(settingsVersionAtom)) return;
-        set(settingsDataAtom, data);
+        set(settingsDataAtom, snapshot.settings);
         set(settingsErrorAtom, null);
         set(settingsLoadedAtom, true);
       })
