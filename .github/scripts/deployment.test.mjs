@@ -91,18 +91,24 @@ test('smoke checks health and performs an unauthenticated public D1 read, includ
     assert.equal(options.credentials, 'omit');
     assert.equal(options.redirect, 'error');
     return Response.json(
-      url.pathname === '/health' ? { ok: true } : { items: [], nextCursor: null },
+      url.pathname === '/health' ? { ok: true } : { authed: false, categories: [], bookmarks: [] },
     );
   });
-  assert.deepEqual(paths, ['/health', '/api/v1/bookmarks?limit=1']);
+  assert.deepEqual(paths, ['/health', '/api/v1/snapshot']);
 });
 
 test('smoke fails on an HTML fallback, D1 error or private data response', async () => {
   for (const failure of [
     () => new Response('<html>Login</html>', { headers: { 'Content-Type': 'text/html' } }),
     () => Response.json({ error: 'D1 unavailable' }, { status: 500 }),
-    () => Response.json({ items: [{ effectiveVisibility: 'private' }], nextCursor: null }),
-    () => Response.json({ items: [] }),
+    () =>
+      Response.json({
+        authed: false,
+        categories: [],
+        bookmarks: [{ effectiveVisibility: 'private' }],
+      }),
+    () => Response.json({ authed: true, categories: [], bookmarks: [] }),
+    () => Response.json({ categories: [] }),
   ]) {
     await assert.rejects(
       smokeTest('https://nav.example', async (url) =>

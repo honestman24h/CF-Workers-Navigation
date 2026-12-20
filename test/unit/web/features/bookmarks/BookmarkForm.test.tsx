@@ -1,4 +1,4 @@
-import type { Bookmark, BookmarkInput } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
 
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
@@ -8,9 +8,22 @@ import { BookmarkForm } from '@/features/bookmarks/BookmarkForm';
 
 import { buttonWithText, click, fill, mount } from '../../render';
 
-vi.mock('@/features/categories/CategoryPicker', () => ({ CategoryPicker: () => null }));
 vi.mock('@/features/visibility/VisibilityField', () => ({
-  VisibilityField: () => null,
+  VisibilityField: ({
+    onChange,
+  }: {
+    value?: 'public' | 'private';
+    onChange: (v: 'public' | 'private') => void;
+  }) => (
+    <div role="group" aria-label="权限测试控件">
+      <button type="button" onClick={() => onChange('public')}>
+        切换公开
+      </button>
+      <button type="button" onClick={() => onChange('private')}>
+        切换私有
+      </button>
+    </div>
+  ),
   useVisibilityDefaults: () => ({ data: { defaultBookmarkVisibility: 'private' }, error: null }),
 }));
 vi.mock('@/api/client', async () => {
@@ -26,7 +39,6 @@ const bookmark = {
   id: 1,
   title: '手写标题',
   url: 'https://example.com',
-  tags: ['React'],
   iconUrl: 'https://example.com/icon.png',
   visibility: 'private',
   effectiveVisibility: 'private',
@@ -48,40 +60,26 @@ async function submit() {
   await click(button);
 }
 
-it('直接保存会归并未确认标签，并按已有规则去重', async () => {
+it('提交时不包含废弃标签字段，并保留既有图标地址', async () => {
   const onSubmit = await setup();
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, '#工具');
   await submit();
   expect(onSubmit).toHaveBeenLastCalledWith(
-    expect.objectContaining({ tags: ['React', '工具'], iconUrl: bookmark.iconUrl }),
+    expect.objectContaining({
+      title: '手写标题',
+      url: 'https://example.com',
+      iconUrl: bookmark.iconUrl,
+    }),
   );
-  await fill(input, '#react');
-  await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ['React'] }));
-  await fill(input, '工具, react');
-  await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(expect.objectContaining({ tags: ['React', '工具'] }));
+  expect(onSubmit.mock.calls[0]?.[0]).not.toHaveProperty('tags');
 });
 
-it('保存失败保留标签草稿；输入法确认不提前添加标签', async () => {
+it('保存失败保留用户修改的标题', async () => {
   const onSubmit = await setup(vi.fn().mockRejectedValue(new Error('保存失败')));
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, '工具');
-  await act(() =>
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', {
-        key: 'Enter',
-        isComposing: true,
-        bubbles: true,
-        cancelable: true,
-      }),
-    ),
-  );
-  expect(input.value).toBe('工具');
+  const input = document.body.querySelector<HTMLInputElement>('#bookmark-title')!;
+  await fill(input, '修改后标题');
   await submit();
-  expect(input.value).toBe('工具');
-  expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ tags: ['React', '工具'] }));
+  expect(input.value).toBe('修改后标题');
+  expect(onSubmit).toHaveBeenCalledWith(expect.objectContaining({ title: '修改后标题' }));
   expect(document.body.textContent).toContain('保存失败');
 });
 
@@ -200,44 +198,64 @@ it('新建模式传入 defaultCategoryId 时自动提交对应分类', async () 
   );
 });
 
-it('按跨端规范化恒等式去重输入标签并过滤同义候选推荐', async () => {
+it('编辑继承私有书签并仅更改分类时省略 visibility 以触发后端私有固化，显式切换权限时才提交', async () => {
+  const categories: Category[] = [
+    {
+      id: 1,
+      name: '私有父级',
+      slug: 'priv',
+      parentId: null,
+      icon: null,
+      sortOrder: 0,
+      bookmarkCount: 1,
+      visibility: 'private',
+      effectiveVisibility: 'private',
+    },
+    {
+      id: 2,
+      name: '公开目标',
+      slug: 'pub',
+      parentId: null,
+      icon: null,
+      sortOrder: 1,
+      bookmarkCount: 0,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+  ];
+  const inheritedBookmark = {
+    ...bookmark,
+    visibility: 'public',
+    effectiveVisibility: 'private',
+    categoryId: 1,
+  } as Bookmark;
+
   const onSubmit = vi.fn<(input: BookmarkInput) => Promise<void>>().mockResolvedValue();
   app = await mount(
     <BookmarkForm
       open
-      bookmark={bookmark}
-      availableTags={[
-        { id: 1, name: 'nodejs', slug: 'nodejs', bookmarkCount: 5 },
-        { id: 2, name: 'web-dev', slug: 'web-dev', bookmarkCount: 3 },
-        { id: 3, name: 'TypeScript', slug: 'typescript', bookmarkCount: 2 },
-      ]}
+      bookmark={inheritedBookmark}
+      availableCategories={categories}
       onClose={vi.fn()}
       onSubmit={onSubmit}
     />,
   );
-  const input = document.body.querySelector<HTMLInputElement>('#bookmark-tags')!;
-  await fill(input, 'Node.js');
-  await act(() =>
-    input.dispatchEvent(
-      new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }),
-    ),
-  );
-  // 候选推荐不应再展示与 Node.js 规范化等价的 nodejs
-  expect(
-    [...document.body.querySelectorAll('button')].some(
-      (btn) => btn.textContent?.trim() === '+ nodejs',
-    ),
-  ).toBe(false);
-  expect(
-    [...document.body.querySelectorAll('button')].some(
-      (btn) => btn.textContent?.trim() === '+ TypeScript',
-    ),
-  ).toBe(true);
 
-  // 继续输入等价的 nodejs 与 Web Dev / web-dev，保存时仅保留首次出现的展示名
-  await fill(input, 'nodejs, Web Dev, web-dev');
+  // Move to public category without touching visibility
+  await click(document.body.querySelector<HTMLElement>('button[aria-label="选择分类"]')!);
+  const target = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((el) =>
+    el.textContent?.includes('公开目标'),
+  )!;
+  await click(target);
   await submit();
-  expect(onSubmit).toHaveBeenLastCalledWith(
-    expect.objectContaining({ tags: ['React', 'Node.js', 'Web Dev'] }),
-  );
+
+  expect(onSubmit).toHaveBeenCalledTimes(1);
+  expect(onSubmit.mock.calls[0]?.[0].categoryId).toBe(2);
+  expect(onSubmit.mock.calls[0]?.[0].visibility).toBeUndefined();
+
+  // Explicitly changing visibility sends the selected value
+  await click(buttonWithText(document.body, '切换公开'));
+  await submit();
+  expect(onSubmit).toHaveBeenCalledTimes(2);
+  expect(onSubmit.mock.calls[1]?.[0].visibility).toBe('public');
 });

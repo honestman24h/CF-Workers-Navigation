@@ -7,33 +7,23 @@ import { canUseViewTransition, ensureValidFocus } from '@/lib/viewTransition';
 import { resolveNavigationLanding } from '@shared/navigation';
 
 import { categorySectionId, flattenCategoryTree } from './categoryBrowse';
-import {
-  parseNavigationSearch,
-  readSearchMode,
-  saveSearchMode,
-  type NavigationSearch,
-} from './search';
+import { parseNavigationSearch, type NavigationSearch } from './search';
 
-/** URL 是当前分类与筛选的唯一来源；历史只保存滚动，不记忆各一级的二级选择。 */
+/** URL 是当前分类与站内搜索关键词的唯一来源。 */
 export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
   const location = useLocation();
   const navigate = useNavigate();
   const search = parseNavigationSearch(location.search);
   const entryKey = location.state.__TSR_key ?? location.href;
-  const [preferredMode, setPreferredMode] = useState(readSearchMode);
   const [missingCategory, setMissingCategory] = useState(false);
-  const mode = search.mode ?? preferredMode;
   const flatCategories = useMemo(() => flattenCategoryTree(roots), [roots]);
   const landing = useMemo(
     () =>
       resolveNavigationLanding(flatCategories, {
         category: search.category,
         q: search.q,
-        tag: search.tag,
-        untagged: search.untagged,
-        mode,
       }),
-    [flatCategories, search.category, search.q, search.tag, search.untagged, mode],
+    [flatCategories, search.category, search.q],
   );
   const searching = landing.searching;
   const defaultRoot = landing.defaultRoot;
@@ -50,10 +40,7 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
       if (!searching) browseTops.current.set(search.category ?? '', window.scrollY);
     }
   }, [entryKey, ready, snapshots, searching, search.category]);
-  useEffect(() => {
-    saveSearchMode(mode);
-    setPreferredMode(mode);
-  }, [mode]);
+
   useLayoutEffect(() => {
     if (!ready) return;
     if (lastEntry.current !== entryKey) {
@@ -79,6 +66,7 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
     window.addEventListener('scroll', remember, { passive: true });
     return () => window.removeEventListener('scroll', remember);
   }, [entryKey, ready, snapshots, remember, searching, search.category]);
+
   const update = useCallback(
     (
       next: NavigationSearch | ((previous: NavigationSearch) => NavigationSearch),
@@ -110,23 +98,24 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
     },
     [navigate, remember],
   );
+
   useEffect(() => {
     if (!invalidCategory) return;
     setMissingCategory(true);
     void update((previous) => ({ ...previous, category: undefined }), true);
   }, [invalidCategory, update]);
+
   function selectCategory(slug?: string, query = search.q ?? '') {
     setMissingCategory(false);
     return update((previous) => ({
       ...previous,
-      mode,
       category: slug,
       q: query.trim() || undefined,
     }));
   }
+
   return {
     search,
-    mode,
     searching,
     update,
     selectCategory,

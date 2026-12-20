@@ -23,7 +23,6 @@ export const rootRoute = createRootRouteWithContext<{ auth: AuthContext }>()({
 function RootLayout() {
   const { pathname } = useLocation();
   const router = useRouter();
-  const showWallpaper = !pathname.startsWith('/admin') && pathname !== '/login';
   const previousPathnameRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -55,7 +54,7 @@ function RootLayout() {
 
   return (
     <>
-      <AppearanceDomSync showWallpaper={showWallpaper} />
+      <AppearanceDomSync showWallpaper />
       <Outlet />
       <Toaster />
       {TanStackRouterDevtools ? (

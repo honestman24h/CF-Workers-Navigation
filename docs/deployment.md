@@ -2,6 +2,8 @@
 
 环境要求：Node.js `>=24`、pnpm `>=12`、Cloudflare Workers/D1 账户。
 
+> **重要升级提醒**：本次架构重构重建为全新的 4 表初始化迁移（`migrations/0000_init.sql`），**不兼容旧版本 D1 表结构**。生产环境从旧版本首次升级时，请务必先在旧后台导出 JSON 备份，再清空/重建目标 D1 数据库并执行 `0000_init.sql`，发布新版本后在 `/settings`「备份与迁移」中一键回导。
+
 ## 前置配置与隔离
 
 - 在 `wrangler.jsonc` 中确认 Worker `name`，并将占位 `database_id` 替换为目标 D1 数据库 ID。
@@ -23,7 +25,7 @@ pnpm install --frozen-lockfile
 pnpm cf:types:check
 pnpm check
 pnpm build
-pnpm exec wrangler deploy --dry-run --config wrangler.jsonc
+WRANGLER_SEND_METRICS=false pnpm exec wrangler deploy --dry-run --config wrangler.jsonc
 ```
 
 3. **首次部署或轮换时设置 Secrets**：
@@ -49,7 +51,7 @@ pnpm exec wrangler d1 migrations apply DB --remote --config wrangler.jsonc
 pnpm exec wrangler deploy --config wrangler.jsonc
 ```
 
-6. **线上冒烟验证**（检查 `/health` 与未认证 `/api/v1/bookmarks?limit=1`）：
+6. **线上冒烟验证**（检查 `/health` 与未认证 `/api/v1/snapshot`）：
 
 ```bash
 # PowerShell: $env:SITE_URL = 'https://nav.example'
@@ -57,17 +59,15 @@ export SITE_URL=https://nav.example
 node .github/scripts/deployment.mjs smoke
 ```
 
-## 登录会话升级
+## 会话与离线缓存行为
 
-本次升级需要先应用 `0009_revocable_auth_sessions.sql`，再发布代码。旧版签名 Cookie 会失效，管理员需重新登录。登录统一保留 7 天，关闭浏览器不注销，到期后重新登录。后台设备列表展示尚未到期的会话及浏览器、系统、登录与到期时间，可逐台退出，不表示实时在线状态或地理位置。
-
-从此前支持记住设备的版本更新时，无需新增数据库迁移。已有 JWT 会话和 Cookie 保持原有效期，退出并重新登录后改用固定 7 天。数据库的历史 `persistent` 列保留兼容，新会话固定写入 `true`，不再作为登录选项或设备响应字段。
-
-公开响应的本地缓存最多保留 7 天、120 条且总响应体不超过 8 MiB。登录后的私有响应不写入本地缓存。离线展示要求至少完成一次在线访问和 Service Worker 安装；第一次访问时完全离线无法展示未缓存内容。数据在其他设备修改后，本机公开内存缓存最多延迟 60 秒更新，离线副本要等恢复网络重新读取后更新。
+- **登录会话**：登录页支持勾选「信任此设备（保持登录 7 天）」。勾选后签发 7 天持久化 Cookie，并允许本机将含私有书签的整站快照写入 IndexedDB 供断网浏览；未勾选时签发浏览器会话 Cookie（D1 TTL 24 小时），绝不落盘私有数据。
+- **0 秒撤销**：所有鉴权均直查 D1（无 Worker 内存校验缓存），在 `/settings`「登录设备与安全」踢出单台或撤销所有其他设备后立即生效，对应设备感知登出/`401` 时立刻清空私有 IndexedDB 快照。
+- **离线回退**：数据流为严格 Network-First，有网访问始终拉取最新整站快照；离线可用需至少完成一次在线访问与 Service Worker 安装。Service Worker 仅缓存应用壳与带内容哈希的静态资源，绝不缓存任何 `/api/*` 请求。
 
 ## GitHub Actions 自动部署
 
-- `.github/workflows/ci.yml` 在 push / PR 运行类型检查、`pnpm check`、部署脚本测试、Web 构建与 `wrangler deploy --dry-run`。
+- `.github/workflows/ci.yml` 在 push / PR 运行 `cf:types:check`、`pnpm check`、部署脚本测试、Web 构建与 `wrangler deploy --dry-run`。
 - `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖，不会自动创建 D1 数据库。
 
 必需 Actions **Secrets**：
@@ -81,13 +81,13 @@ node .github/scripts/deployment.mjs smoke
 
 - `NAME`：已有 D1 数据库名（默认 `nav`）
 - `D1_DATABASE_ID`：已有 D1 数据库 ID（建议显式配置，须与 `NAME` 同时命中）
-- `SITE_URL`：公开站点地址（如 `https://nav.example`），配置后自动执行线上冒烟
+- `SITE_URL`：公开站点地址（如 `https://nav.example`），配置后自动执行线上冒烟（`/health` 与 `/api/v1/snapshot`）
 
 流水线按序执行：固定提交校验 → 全量检查与构建 dry-run → 确认唯一目标 D1 → 记录 Time Travel 恢复点与迁移清单 → 执行迁移 → 发布 Worker → 冒烟测试。
 
 ## 备份、恢复与回滚
 
-- **离线备份**：在管理后台导出 JSON v2（含私有书签，妥善保管；不含站点设置与 secrets）。因库内含 FTS5 虚拟表，Cloudflare D1 不支持对含虚拟表的库执行完整 `wrangler d1 export`，勿将其作为完整备份方案。
+- **离线备份**：在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 12 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。重构移除 FTS5 虚拟表后，也可按需辅以 `wrangler d1 export DB --remote --output=backup.sql`。
 - **代码回滚**（仅回退 Worker 版本，不回退 D1；先确认旧代码兼容当前 schema）：
 
 ```bash
@@ -102,4 +102,4 @@ pnpm exec wrangler d1 time-travel info DB --config wrangler.jsonc --json > recov
 pnpm exec wrangler d1 time-travel restore DB --bookmark=<BEFORE_MIGRATION_BOOKMARK> --config wrangler.jsonc
 ```
 
-恢复后核对迁移状态、书签与分类数量、私有权限与全文搜索，再运行冒烟验证。
+恢复后核对迁移状态、书签与分类数量、站点设置与私有权限，再运行冒烟验证。

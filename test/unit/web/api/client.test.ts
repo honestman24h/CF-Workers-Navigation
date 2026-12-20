@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
+import { IDBFactory } from 'fake-indexeddb';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ApiError, api, invalidateApiRequests } from '@/api/client';
-import { invalidateApiReadCaches } from '@shared/api/client';
+import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
 
 class FakeXHR {
   static instances: FakeXHR[] = [];
@@ -47,40 +49,84 @@ class FakeXHR {
   }
 }
 
+beforeEach(() => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+});
+
 afterEach(() => {
   FakeXHR.instances = [];
   invalidateApiRequests();
-  invalidateApiReadCaches();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
 describe('Web API 客户端边界契约', () => {
-  it('默认附带 credentials: include 并在非认证接口收到 X-Nav-Authenticated: false 时派发会话失效事件', async () => {
+  it('默认附带 credentials: include 与 cache: no-store，并在非认证接口收到 X-Nav-Authenticated: false 时清空私有快照并派发会话失效事件', async () => {
+    await snapshotOfflineStorage.write('private', {
+      authed: true,
+      persistent: true,
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
+      categories: [],
+      bookmarks: [],
+    });
     const fetchMock = vi.fn<typeof globalThis.fetch>(async (input) => {
       const url = String(input);
-      return new Response(JSON.stringify({ items: [], nextCursor: null }), {
-        status: 200,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Nav-Authenticated': url.includes('/auth/') ? 'false' : 'false',
+      return new Response(
+        JSON.stringify({
+          authed: false,
+          persistent: false,
+          settings: { ...DEFAULT_PUBLIC_SETTINGS },
+          categories: [],
+          bookmarks: [],
+        }),
+        {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Nav-Authenticated': url.includes('/auth/') ? 'false' : 'false',
+          },
         },
-      });
+      );
     });
     vi.stubGlobal('fetch', fetchMock);
 
     const expired = vi.fn();
     window.addEventListener('nav-session-expired', expired);
     try {
-      await api.getBookmarks();
+      await api.getSnapshot();
       expect(fetchMock.mock.calls[0]?.[1]?.credentials).toBe('include');
+      expect(fetchMock.mock.calls[0]?.[1]?.cache).toBe('no-store');
       expect(expired).toHaveBeenCalledTimes(1);
+      await expect(snapshotOfflineStorage.read('private')).resolves.toBeNull();
 
       await api.me();
       expect(expired).toHaveBeenCalledTimes(1);
     } finally {
       window.removeEventListener('nav-session-expired', expired);
     }
+  });
+
+  it('非登录请求收到 401 时立即清空 IndexedDB 私有快照', async () => {
+    await snapshotOfflineStorage.write('private', {
+      authed: true,
+      persistent: true,
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
+      categories: [],
+      bookmarks: [],
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof globalThis.fetch>(
+        async () =>
+          new Response(JSON.stringify({ error: { code: 'unauthorized', message: 'Expired' } }), {
+            status: 401,
+            headers: { 'Content-Type': 'application/json' },
+          }),
+      ),
+    );
+
+    await expect(api.getSettings()).rejects.toMatchObject({ status: 401 });
+    await expect(snapshotOfflineStorage.read('private')).resolves.toBeNull();
   });
 
   it('invalidateApiRequests 会同时中止在途 fetch 与 XHR 导入请求', async () => {
@@ -98,7 +144,7 @@ describe('Web API 客户端边界契约', () => {
     );
     vi.stubGlobal('XMLHttpRequest', FakeXHR);
 
-    const fetchPending = api.getBookmarks();
+    const fetchPending = api.getSnapshot();
     const { promise: importPending } = api.importDataAuto('[]');
     const fetchRejection = expect(fetchPending).rejects.toMatchObject({ name: 'AbortError' });
     const importRejection = expect(importPending).rejects.toMatchObject({ name: 'AbortError' });

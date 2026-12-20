@@ -1,22 +1,24 @@
 # CF Workers Navigation
 
-运行在 Cloudflare Workers 与 D1 上的个人书签导航应用。访客可浏览公开内容，管理员登录后可管理书签、分类、标签与站点设置。
+运行在 Cloudflare Workers 与 D1 上的极简液态玻璃（Liquid Glass）个人/公开两用书签导航站。访客可浏览公开分享的内容，管理员登录后可在首页原地管理书签与分类，并在单一 `/settings` 页面完成个性化外观、登录设备审计与备份迁移。
 
 ## 核心功能
 
-- 两层分类浏览、站内全文搜索、网页搜索（含 bang 与网址直达）与标签筛选
-- 管理员增删改、排序、归档/恢复书签，管理分类、标签与外观偏好
-- 分类与书签支持公开/私有权限，私有权限沿分类层级继承
-- 支持 JSON v2 完整备份与浏览器 Netscape HTML 导入导出
+- **极简液态玻璃视觉**：支持柔和渐变与自定义壁纸、可调模糊度/遮罩浓度/玻璃通透度，预设与任意自定义 Hex 主色均自动保障 WCAG AA（>= 4.5:1）对比度，完整适配暗色模式、高对比度与系统强制色彩模式。
+- **两层分类与原地管理**：毫秒级站内即时搜索（匹配标题、简介与网址）；管理员直接在首页完成书签与最多两层分类的增删改、拖拽/键盘排序与公开/私有切换（无归档、回收站、标签或内置锁定分类）。
+- **Network-First 与安全离线回退**：单一整站快照接口 `GET /api/v1/snapshot` 始终优先直连网络；断网时自动回退至 IndexedDB 快照并提示离线态。管理员仅在勾选「信任此设备（7 天）」时落盘私有快照，退出或被撤销后立即清空。
+- **可审计的单管理员安全模型**：仅接受服务端签发、落库可撤销的 HttpOnly 会话 Cookie（不支持裸密码 Bearer）；每次请求直查 D1 实现 0 秒即时撤销，记录设备/浏览器、IP、Cloudflare 地区与最近活跃时间，支持单台踢出与一键撤销所有其他设备。
+- **单页设置与备份迁移**：`/settings` 收敛「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」「备份与迁移」四大分区，支持一键导出新版 JSON v2（含分类、书签与 12 项站点设置）及标准 Netscape HTML 书签，拖入或选择文件自动识别格式导入。
 
 ## 技术栈
 
-| 部分     | 技术                                       |
-| -------- | ------------------------------------------ |
-| 运行存储 | Cloudflare Workers、D1                     |
-| 服务端   | Hono、Drizzle ORM、Zod                     |
-| 前端     | React、TanStack Router、Tailwind CSS、Vite |
-| 跨端契约 | `src/shared`（类型、端点、客户端、纯规则） |
+| 部分     | 技术                                                                               |
+| -------- | ---------------------------------------------------------------------------------- |
+| 运行存储 | Cloudflare Workers、D1（4 表精简 Schema）                                          |
+| 服务端   | Hono 5、Drizzle ORM、Zod 4                                                         |
+| 前端     | React 19、TanStack Router、Base UI、Tailwind CSS 4、Vite 8（原生状态无外部状态库） |
+| 跨端契约 | `src/shared`（DTO 类型、端点、客户端、主题对比度与纯规则）                         |
+| 工程测试 | TypeScript 7、Vitest 5、`@cloudflare/vitest-plugin`、oxlint、oxfmt                 |
 
 ## 本地开发
 
@@ -26,25 +28,25 @@
 pnpm install
 cp .dev.vars.example .dev.vars   # 修改 ADMIN_PASSWORD 与 SESSION_SECRET
 pnpm db:migrate:local
-pnpm dev                         # 访问 http://localhost:8787
+pnpm dev                         # 访问 http://localhost:8788
 ```
 
 常用命令：
 
-| 命令                    | 说明                                           |
-| ----------------------- | ---------------------------------------------- |
-| `pnpm dev`              | 构建 Web 并并行启动本地 Worker 与 Web 监听     |
-| `pnpm build`            | 构建 Web 到 `dist/web`                         |
-| `pnpm db:migrate:local` | 应用本地 D1 迁移（持久化在 `.wrangler/state`） |
-| `pnpm test`             | 运行单元测试、Worker 集成测试与部署脚本测试    |
-| `pnpm check`            | 格式、lint、类型检查与全部测试                 |
-| `pnpm cf:types:check`   | 校验 Wrangler 绑定类型声明                     |
+| 命令                    | 说明                                              |
+| ----------------------- | ------------------------------------------------- |
+| `pnpm dev`              | 构建 Web 并并行启动本地 Worker（8788）与 Web 监听 |
+| `pnpm build`            | 构建 Web 到 `dist/web`                            |
+| `pnpm db:migrate:local` | 应用本地 D1 迁移（持久化在 `.wrangler/state`）    |
+| `pnpm test`             | 运行单元测试、Worker 集成测试与部署脚本测试       |
+| `pnpm check`            | 格式检查、lint、全量类型检查与全部测试            |
+| `pnpm cf:types:check`   | 校验 Wrangler 绑定类型声明                        |
 
 ## 文档
 
-- [架构与核心设计](docs/architecture.md)：运行时、目录边界、数据模型、权限与前端基线
-- [API 与契约](docs/api.md)：认证、路由、查询参数、导入导出与错误码
-- [部署指南](docs/deployment.md)：手动部署、GitHub Actions、D1 迁移、备份与回滚
+- [架构与核心设计](docs/architecture.md)：运行时、目录边界、4 表模型、存储/缓存边界、安全与视觉基线
+- [API 与契约](docs/api.md)：Cookie 认证、`/api/v1` 路由总表、快照/设置 DTO、导入导出与错误码
+- [部署指南](docs/deployment.md)：全新 4 表部署提醒、手动/CI 发布、会话与离线行为、备份与回滚
 
 ## 许可证
 

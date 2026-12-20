@@ -17,6 +17,7 @@ import { parseJson, parseJsonObject } from '../transfer/json';
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
 
 const formatQuerySchema = z.enum(['html', 'json', 'auto']);
+const importFormatQuerySchema = formatQuerySchema.default('auto');
 const strategyQuerySchema = z.enum(['skip', 'create', 'update']).default('skip');
 
 async function readImportBody(request: Request): Promise<string | null> {
@@ -109,7 +110,7 @@ transferRoutes.post('/import', async (c) => {
   const log = createTransferLog('import', c.get('requestId'));
   let writing = false;
   try {
-    const requestedFormat = formatQuerySchema.parse(c.req.query('format'));
+    const requestedFormat = importFormatQuerySchema.parse(c.req.query('format'));
     const strategy: ImportStrategy = strategyQuerySchema.parse(c.req.query('strategy'));
     const body = await readImportBody(c.req.raw);
     if (body === null) {

@@ -30,6 +30,22 @@ beforeEach(() => {
 
 afterEach(async () => {
   await cleanupAll();
+  // 动态导入确保不提前求值业务模块，避免绕过各测试文件的 vi.mock('@/api/client', ...)
+  const [
+    { resetSiteAppearancePreview },
+    { clearVisibilityDefaultsCache },
+    { resetSnapshot },
+    { resetLocalPrefsStore },
+  ] = await Promise.all([
+    import('@/hooks/useAppearance'),
+    import('@/features/visibility/useVisibilityDefaults'),
+    import('@/features/snapshot/store'),
+    import('@/features/settings/store'),
+  ]);
+  resetSiteAppearancePreview();
+  clearVisibilityDefaultsCache();
+  resetSnapshot();
+  resetLocalPrefsStore();
   document.documentElement.className = '';
   document.documentElement.removeAttribute('style');
   for (const key of Object.keys(document.documentElement.dataset)) {

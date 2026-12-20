@@ -125,7 +125,7 @@ export function solidifyOptionalVisibility(options: {
 /**
  * 删除分类时的纯领域固化决策：
  * - 子分类上移到被删分类的父级：若被删分类原本有效私有且新父级不私有，子分类须固化为显式私有。
- * - 直属书签转入未分类或软删进回收站（目标均无私有保护）：若被删分类原本有效私有，书签须固化为显式私有。
+ * - 直属书签转入未分类（目标无私有保护）：若被删分类原本有效私有，书签须固化为显式私有。
  */
 export function resolveCategoryDeleteSolidification(
   deletedCategoryEffectiveVisibility: Visibility,

@@ -73,7 +73,7 @@ export async function smokeTest(siteUrl, fetcher = fetch) {
       'SITE_URL must be the public site origin without credentials, path, query or fragment.',
     );
   }
-  for (const path of ['/health', '/api/v1/bookmarks?limit=1']) {
+  for (const path of ['/health', '/api/v1/snapshot']) {
     const response = await fetcher(new URL(path, base), {
       headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' },
       credentials: 'omit',
@@ -87,12 +87,13 @@ export async function smokeTest(siteUrl, fetcher = fetch) {
     if (path === '/health') {
       if (data?.ok !== true) throw new Error('Smoke check failed: invalid health response.');
     } else if (
-      !Array.isArray(data?.items) ||
-      data.items.length > 1 ||
-      !(data.nextCursor === null || typeof data.nextCursor === 'string') ||
-      data.items.some((item) => item?.effectiveVisibility !== 'public')
+      data?.authed !== false ||
+      !Array.isArray(data?.categories) ||
+      !Array.isArray(data?.bookmarks) ||
+      data.categories.some((item) => item?.effectiveVisibility !== 'public') ||
+      data.bookmarks.some((item) => item?.effectiveVisibility !== 'public')
     ) {
-      throw new Error('Smoke check failed: invalid public D1 bookmark response.');
+      throw new Error('Smoke check failed: invalid public D1 snapshot response.');
     }
   }
 }
@@ -147,7 +148,7 @@ async function main() {
   } else if (action === 'smoke') {
     if (!process.env.SITE_URL) {
       summary(
-        '\n## Public smoke check\n\n**Pending manual verification:** SITE_URL is not configured. Verify /health and /api/v1/bookmarks?limit=1 after deployment.',
+        '\n## Public smoke check\n\n**Pending manual verification:** SITE_URL is not configured. Verify /health and /api/v1/snapshot after deployment.',
       );
       process.stdout.write(
         'SITE_URL is not configured; public smoke checks require manual verification.\n',
@@ -157,7 +158,7 @@ async function main() {
     try {
       await smokeTest(process.env.SITE_URL);
       summary(
-        '\n## Public smoke check\n\nPassed: /health and unauthenticated /api/v1/bookmarks?limit=1 (D1 read).',
+        '\n## Public smoke check\n\nPassed: /health and unauthenticated /api/v1/snapshot (D1 read).',
       );
     } catch (error) {
       summary(

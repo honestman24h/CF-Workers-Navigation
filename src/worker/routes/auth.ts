@@ -6,10 +6,12 @@ import { z } from 'zod';
 import {
   clearSessionCookies,
   createSession,
+  formatSessionLocation,
   getAdminPassword,
   isSecureRequest,
   limitAuthAttempts,
   listSessions,
+  revokeOtherSessions,
   revokeSession,
   sessionCookie,
   timingSafeEqual,
@@ -19,6 +21,7 @@ import { parseJson } from '../http';
 
 const loginSchema = z.object({
   password: z.string().min(1).max(256),
+  persistent: z.boolean().optional(),
 });
 
 const authRoutes = new Hono<AppEnv>();
@@ -41,10 +44,14 @@ authRoutes.post('/login', async (c) => {
     return jsonError(c, 401, 'unauthorized', 'Invalid password');
   }
 
+  const persistent = input.persistent === true;
   const session = await createSession(c.env, {
     userAgent: c.req.header('User-Agent'),
+    ip: c.req.header('CF-Connecting-IP') ?? 'local',
+    location: formatSessionLocation((c.req.raw as Request & { cf?: unknown }).cf),
+    persistent,
   });
-  c.header('Set-Cookie', sessionCookie(session.token, isSecureRequest(c.req.url)));
+  c.header('Set-Cookie', sessionCookie(session.token, isSecureRequest(c.req.url), persistent));
   return c.json({ ok: true });
 });
 
@@ -61,6 +68,11 @@ authRoutes.get('/me', (c) => c.json({ ok: true }));
 
 authRoutes.get('/sessions', async (c) => c.json(await listSessions(c.env, c.get('sessionId'))));
 
+authRoutes.delete('/sessions', async (c) => {
+  await revokeOtherSessions(c.env, c.get('sessionId'));
+  return c.body(null, 204);
+});
+
 authRoutes.delete('/sessions/:id', async (c) => {
   const id = c.req.param('id');
   await revokeSession(c.env, id);
@@ -68,6 +80,7 @@ authRoutes.delete('/sessions/:id', async (c) => {
     for (const cookie of clearSessionCookies(isSecureRequest(c.req.url))) {
       c.header('Set-Cookie', cookie, { append: true });
     }
+    c.header('Clear-Site-Data', '"cookies"');
   }
   return c.body(null, 204);
 });

@@ -1,12 +1,12 @@
 import type { Settings } from '@shared/api/types';
 
-import { createStore, Provider } from 'jotai';
+import { DEFAULT_SETTINGS } from '@shared';
 import { act, useEffect, useState } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
 import { api } from '@/api/client';
 import {
-  clearVisibilityDefaultsCacheAtom,
+  clearVisibilityDefaultsCache,
   useVisibilityDefaults,
 } from '@/features/visibility/useVisibilityDefaults';
 
@@ -21,14 +21,9 @@ vi.mock('@/api/client', async () => {
 });
 
 const sampleSettings: Settings = {
+  ...DEFAULT_SETTINGS,
   defaultCategoryVisibility: 'private',
   defaultBookmarkVisibility: 'private',
-  faviconProxyUrl: 'https://icon.horse/icon/{domain}',
-  faviconProxyEnabled: true,
-  searchEngines: [],
-  defaultEngineId: 'google',
-  backgroundImageUrl: '',
-  backgroundImageEnabled: false,
 };
 
 beforeEach(() => {
@@ -45,7 +40,6 @@ function Probe({ onReady }: { onReady: (visibility?: string) => void }) {
 
 it('跨弹窗复用默认权限缓存，仅在清空缓存后重新请求', async () => {
   vi.mocked(api.getSettings).mockResolvedValue(sampleSettings);
-  const store = createStore();
   const first = vi.fn();
   const second = vi.fn();
   let remountProbe!: () => void;
@@ -54,10 +48,10 @@ it('跨弹窗复用默认权限缓存，仅在清空缓存后重新请求', asyn
     const [tick, setTick] = useState(0);
     remountProbe = () => setTick((v) => v + 1);
     return (
-      <Provider store={store}>
+      <>
         <Probe key={tick} onReady={first} />
         {tick === 0 ? <Probe onReady={second} /> : null}
-      </Provider>
+      </>
     );
   }
 
@@ -68,7 +62,7 @@ it('跨弹窗复用默认权限缓存，仅在清空缓存后重新请求', asyn
   expect(second).toHaveBeenLastCalledWith('private');
 
   await act(async () => {
-    store.set(clearVisibilityDefaultsCacheAtom);
+    clearVisibilityDefaultsCache();
     remountProbe();
   });
 

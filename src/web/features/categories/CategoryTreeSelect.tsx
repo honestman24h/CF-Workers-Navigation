@@ -169,8 +169,8 @@ function resolveSelectedKey(rows: TreeRow[], selected?: CategoryTreeTarget): str
 }
 
 /**
- * 直接消费分类领域列表的单一深层两层分类树选择面板：
- * 同时支撑表单分类选择、后台分类筛选及带快捷入口与权限提示的「复制到分类」。
+ * 直接消费分类领域列表的单一深层两层分类树选择原语：
+ * 统一支撑书签表单分类归属与分类表单父级选择。
  */
 export function CategoryTreeSelect({
   categories,

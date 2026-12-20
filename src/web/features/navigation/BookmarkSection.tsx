@@ -2,19 +2,14 @@ import type { ViewDensity } from '@shared';
 import type { CSSProperties } from 'react';
 
 import type { CategoryNode } from '@/features/categories/tree';
-import type { Bookmark, Category, Tag } from '@shared/api/types';
+import type { Bookmark } from '@shared/api/types';
 
-import type { BookmarkFeedCache } from './bookmarkFeedCache';
-import type { BookmarkFeed } from './useBookmarkFeed';
-
-import { Popover } from '@base-ui/react/popover';
 import {
   ArrowUpDown,
   ChevronLeft,
   ChevronRight,
   Folder,
   GripVertical,
-  Hash,
   Inbox,
   LockKeyhole,
   Plus,
@@ -29,8 +24,7 @@ import { categoryIcon } from '@/features/categories/icons';
 import { bookmarkIconSrc, firstGlyph } from '@/lib/iconCache';
 import { useSortableList } from '@/lib/sortable';
 import { cn } from '@/lib/utils';
-import { domainOf } from '@shared/search';
-import { findTagMatch, isSameTag } from '@shared/tags';
+import { domainOf } from '@shared/bookmarks';
 
 import { BookmarkCardMenu } from './BookmarkCardMenu';
 import { categorySectionId } from './categoryBrowse';
@@ -40,17 +34,14 @@ export type BookmarkActions = {
   authed: boolean;
   density?: ViewDensity;
   pendingIds: ReadonlySet<number>;
-  categories: Category[];
-  tags?: Tag[];
-  activeTag?: string;
-  cache: BookmarkFeedCache;
   onCreate?: (categoryId: number | null) => void;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
-  onCopy: (bookmark: Bookmark, categoryId: number | null) => Promise<boolean> | void;
+  onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
-  onSelectTag?: (tag: string) => void;
   onSelectCategory?: (slug: string) => void;
+  onReorder?: (categoryId: number | null, orderedIds: number[]) => void;
+  onReorderCommitted?: () => void;
   onNotice?: (message: string) => void;
   onUnauthorized?: () => void;
 };
@@ -80,70 +71,6 @@ export function CategoryAddButton({
   );
 }
 
-function isTagSelected(tagName: string, activeTag?: string, allTags?: Tag[]): boolean {
-  if (!activeTag) return false;
-  if (isSameTag(tagName, activeTag)) return true;
-  const matched = findTagMatch(allTags, activeTag);
-  return matched ? isSameTag(matched.name, tagName) || isSameTag(matched.slug, tagName) : false;
-}
-
-function ExtraTagsPopover({
-  bookmarkTitle,
-  extraTags,
-  activeTag,
-  allTags,
-  onSelectTag,
-}: {
-  bookmarkTitle: string;
-  extraTags: string[];
-  activeTag?: string;
-  allTags?: Tag[];
-  onSelectTag?: (tag: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-
-  return (
-    <Popover.Root open={open} onOpenChange={setOpen}>
-      <Popover.Trigger
-        aria-label={`查看其余 ${extraTags.length} 个标签：${bookmarkTitle}`}
-        title={`查看其余 ${extraTags.length} 个标签`}
-        render={<button type="button" />}
-        className="inline-flex min-h-6 cursor-pointer items-center rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 hover-capable:hover:bg-secondary hover-capable:hover:text-foreground"
-      >
-        +{extraTags.length}
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner align="start" sideOffset={6} className="z-50 max-w-[calc(100vw-2rem)]">
-          <Popover.Popup
-            aria-label={`更多标签：${bookmarkTitle}`}
-            className="front-surface glass-surface overlay-popup flex max-h-(--available-height) max-w-[min(18rem,calc(100vw-2rem))] origin-(--transform-origin) flex-wrap gap-1.5 overflow-y-auto rounded-2xl border border-border bg-popover p-2.5 text-popover-foreground shadow-xl outline-none"
-          >
-            {extraTags.map((tag) => {
-              const active = isTagSelected(tag, activeTag, allTags);
-              return (
-                <button
-                  key={tag}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setOpen(false);
-                    onSelectTag?.(tag);
-                  }}
-                  title={active ? `点击取消标签筛选：${tag}` : `按标签筛选：${tag}`}
-                  className="inline-flex max-w-40 cursor-pointer items-center gap-0.5 rounded-md border border-border/80 bg-background/80 px-2 py-1 text-xs text-muted-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 aria-pressed:border-primary/45 aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-primary hover-capable:hover:border-primary/40 hover-capable:hover:bg-accent hover-capable:hover:text-primary"
-                >
-                  <Hash aria-hidden="true" className="size-3 shrink-0 opacity-70" />
-                  <span className="truncate">{tag}</span>
-                </button>
-              );
-            })}
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
-
 export function SortModeToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
   return (
     <FrontButton
@@ -159,7 +86,9 @@ export function SortModeToggle({ active, onToggle }: { active: boolean; onToggle
 }
 
 export function FeedContent({
-  feed,
+  items,
+  scopeKey,
+  categoryId = null,
   actions,
   highlighted = -1,
   showCategoryBadge = true,
@@ -169,7 +98,9 @@ export function FeedContent({
   emptyMessage = '这里还没有网站',
   emptyAction,
 }: {
-  feed: BookmarkFeed;
+  items: Bookmark[];
+  scopeKey: string;
+  categoryId?: number | null;
   actions: BookmarkActions;
   highlighted?: number;
   showCategoryBadge?: boolean;
@@ -180,7 +111,7 @@ export function FeedContent({
   emptyAction?: { label: string; onClick: () => void; onPreload?: () => void };
 }) {
   const compact = actions.density === 'compact';
-  const canReorder = Boolean(reorderable && actions.authed && feed.items.length > 1);
+  const canReorder = Boolean(reorderable && actions.authed && items.length > 1);
   const sortingActive = Boolean(canReorder && sortMode);
   const iconOnly = compact && !sortingActive;
   const gridClass = iconOnly
@@ -191,19 +122,23 @@ export function FeedContent({
     : compact
       ? 'grid grid-cols-[repeat(auto-fill,minmax(7.5rem,1fr))] gap-2.5 pointer-coarse:grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))]'
       : 'grid grid-cols-1 gap-3.5 @lg:grid-cols-2 @3xl:grid-cols-3 @6xl:grid-cols-4';
+
   const reorder = useBookmarkReorder({
-    items: feed.items,
-    scopeKey: feed.key,
-    applyOrder: feed.setOrder,
-    onSuccess: () => actions.onNotice?.('排序已保存'),
+    items,
+    scopeKey,
+    applyOrder: (orderedIds) => actions.onReorder?.(categoryId, orderedIds),
+    onSuccess: () => {
+      actions.onReorderCommitted?.();
+      actions.onNotice?.('排序已保存');
+    },
     onError: (message) => actions.onNotice?.(message),
     onUnauthorized: actions.onUnauthorized,
     fallbackErrorMessage: '排序保存失败',
   });
 
   const sortable = useSortableList({
-    items: feed.items,
-    enabled: sortingActive && !reorder.saving && !feed.loadingMore,
+    items,
+    enabled: sortingActive && !reorder.saving,
     layout: 'grid',
     getLabel: (item) => item.title,
     onCommitOrder: (nextIds) => {
@@ -212,13 +147,13 @@ export function FeedContent({
   });
 
   function applyPreset(preset: 'name' | 'createdAsc' | 'createdDesc') {
-    if (!sortingActive || reorder.saving || feed.loadingMore) return;
+    if (!sortingActive || reorder.saving) return;
     const sorted =
       preset === 'name'
-        ? feed.items.toSorted((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN') || a.id - b.id)
+        ? items.toSorted((a, b) => a.title.localeCompare(b.title, 'zh-Hans-CN') || a.id - b.id)
         : preset === 'createdAsc'
-          ? feed.items.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)
-          : feed.items.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
+          ? items.toSorted((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id - b.id)
+          : items.toSorted((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id - a.id);
     const label =
       preset === 'name'
         ? '已按名称排序'
@@ -243,61 +178,38 @@ export function FeedContent({
       {sortingActive ? (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-secondary/55 px-3 py-2 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
-            {feed.nextCursor ? (
-              <span className="text-muted-foreground">
-                {feed.error
-                  ? `还有未加载项，请先点击下方「重试」后再一键排序（当前已加载 ${feed.items.length} 项）`
-                  : `正在加载全部书签（已加载 ${feed.items.length} 项）…`}
-              </span>
-            ) : (
-              <>
-                <span className="mr-1 text-muted-foreground">一键排序：</span>
-                <FrontButton
-                  tone="subtle"
-                  disabled={reorder.saving || feed.loadingMore}
-                  onClick={() => applyPreset('name')}
-                  className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
-                >
-                  按名称
-                </FrontButton>
-                <FrontButton
-                  tone="subtle"
-                  disabled={reorder.saving || feed.loadingMore}
-                  onClick={() => applyPreset('createdAsc')}
-                  className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
-                >
-                  按添加顺序
-                </FrontButton>
-                <FrontButton
-                  tone="subtle"
-                  disabled={reorder.saving || feed.loadingMore}
-                  onClick={() => applyPreset('createdDesc')}
-                  className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
-                >
-                  按最新添加
-                </FrontButton>
-              </>
-            )}
+            <span className="mr-1 text-muted-foreground">一键排序：</span>
+            <FrontButton
+              tone="subtle"
+              disabled={reorder.saving}
+              onClick={() => applyPreset('name')}
+              className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
+            >
+              按名称
+            </FrontButton>
+            <FrontButton
+              tone="subtle"
+              disabled={reorder.saving}
+              onClick={() => applyPreset('createdAsc')}
+              className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
+            >
+              按添加顺序
+            </FrontButton>
+            <FrontButton
+              tone="subtle"
+              disabled={reorder.saving}
+              onClick={() => applyPreset('createdDesc')}
+              className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
+            >
+              按最新添加
+            </FrontButton>
           </div>
           <span className="text-muted-foreground">
             {reorder.saving ? '保存排序中…' : '拖拽手柄或按空格使用方向键排序'}
           </span>
         </div>
       ) : null}
-      {feed.loading ? (
-        <div role="status" aria-label="正在加载网站" className={gridClass}>
-          {Array.from({ length: compact ? 12 : 4 }, (_, index) => (
-            <div
-              key={index}
-              className={cn(
-                'rounded-2xl border border-border bg-secondary/60 motion-safe:animate-pulse',
-                compact ? 'aspect-square' : 'h-[98px]',
-              )}
-            />
-          ))}
-        </div>
-      ) : null}
-      {feed.items.length > 0 ? (
+      {items.length > 0 ? (
         <TooltipProvider delay={180} closeDelay={0}>
           <ListTag
             role={canReorder ? 'list' : undefined}
@@ -306,19 +218,12 @@ export function FeedContent({
             className={cn(gridClass, canReorder && 'bookmark-sort-list relative')}
           >
             {sortable.orderedItems.map((bookmark, index) => {
-              const tags = bookmark.tags ?? [];
-              const visibleTags = tags.slice(0, 3);
-              const extraTags = tags.slice(3);
               const isPrivate = bookmark.effectiveVisibility === 'private';
               const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
               const secondaryText = bookmark.description || domainOf(bookmark.url);
-              const metaSummary = [
-                ...(showCategoryBadge && bookmark.categoryName ? [bookmark.categoryName] : []),
-                ...visibleTags.map((tag) => `#${tag}`),
-                ...(extraTags.length > 0 ? [`+${extraTags.length}`] : []),
-              ];
-              const hasMetaRow =
-                isPrivate || Boolean(bookmark.categoryName) || visibleTags.length > 0;
+              const metaSummary =
+                showCategoryBadge && bookmark.categoryName ? [bookmark.categoryName] : [];
+              const hasMetaRow = isPrivate || Boolean(bookmark.categoryName);
               const itemProps = canReorder ? sortable.getItemProps(bookmark.id) : undefined;
               const handleProps = sortingActive
                 ? sortable.getHandleProps(bookmark, index)
@@ -345,7 +250,7 @@ export function FeedContent({
                     );
                   }}
                   className={cn(
-                    'bookmark-card card-stagger-enter group relative flex min-w-0 flex-col rounded-2xl border border-border bg-background/75 shadow-2xs hover:border-primary/40 hover:bg-card hover:shadow-md dark:bg-secondary/55 dark:hover:bg-card',
+                    'bookmark-card card-stagger-enter group relative flex min-w-0 flex-col rounded-2xl border border-border/80 bg-background/58 shadow-2xs hover:border-primary/45 hover:bg-card hover:shadow-md dark:bg-secondary/42 dark:hover:bg-card',
                     canReorder && 'sortable-item',
                     iconOnly
                       ? 'aspect-square items-center justify-center'
@@ -429,12 +334,11 @@ export function FeedContent({
                       {actions.authed ? (
                         <BookmarkCardMenu
                           bookmark={bookmark}
-                          categories={actions.categories}
                           disabled={actions.pendingIds.has(bookmark.id)}
                           variant="icon"
                           onPreloadEditor={actions.onPreloadEditor}
                           onEdit={actions.onEdit}
-                          onCopy={actions.onCopy}
+                          onToggleVisibility={actions.onToggleVisibility}
                           onDelete={actions.onDelete}
                         />
                       ) : null}
@@ -534,12 +438,11 @@ export function FeedContent({
                         {actions.authed && !sortingActive ? (
                           <BookmarkCardMenu
                             bookmark={bookmark}
-                            categories={actions.categories}
                             disabled={actions.pendingIds.has(bookmark.id)}
                             variant="card"
                             onPreloadEditor={actions.onPreloadEditor}
                             onEdit={actions.onEdit}
-                            onCopy={actions.onCopy}
+                            onToggleVisibility={actions.onToggleVisibility}
                             onDelete={actions.onDelete}
                           />
                         ) : null}
@@ -583,31 +486,6 @@ export function FeedContent({
                               </span>
                             )
                           ) : null}
-                          {visibleTags.map((tag) => {
-                            const active = isTagSelected(tag, actions.activeTag, actions.tags);
-                            return (
-                              <button
-                                key={tag}
-                                type="button"
-                                aria-pressed={active}
-                                onClick={() => actions.onSelectTag?.(tag)}
-                                title={active ? `点击取消标签筛选：${tag}` : `按标签筛选：${tag}`}
-                                className="inline-flex max-w-28 cursor-pointer items-center gap-0.5 rounded-md border border-border/80 bg-background/70 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors outline-none hover:border-primary/40 hover:bg-accent hover:text-primary focus-visible:ring-2 focus-visible:ring-ring/45 aria-pressed:border-primary/45 aria-pressed:bg-accent aria-pressed:font-medium aria-pressed:text-primary"
-                              >
-                                <Hash aria-hidden="true" className="size-2.5 shrink-0 opacity-70" />
-                                <span className="truncate">{tag}</span>
-                              </button>
-                            );
-                          })}
-                          {extraTags.length > 0 ? (
-                            <ExtraTagsPopover
-                              bookmarkTitle={bookmark.title}
-                              extraTags={extraTags}
-                              activeTag={actions.activeTag}
-                              allTags={actions.tags}
-                              onSelectTag={actions.onSelectTag}
-                            />
-                          ) : null}
                         </div>
                       ) : null}
                     </>
@@ -634,7 +512,7 @@ export function FeedContent({
                         className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
                         aria-label={`前移：${bookmark.title}`}
                         title="前移一位"
-                        disabled={index === 0 || reorder.saving || feed.loadingMore}
+                        disabled={index === 0 || reorder.saving}
                         onClick={() => sortable.moveBy(bookmark.id, -1)}
                       >
                         <ChevronLeft aria-hidden="true" className="size-3.5" />
@@ -644,11 +522,7 @@ export function FeedContent({
                         className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
                         aria-label={`后移：${bookmark.title}`}
                         title="后移一位"
-                        disabled={
-                          index === sortable.orderedItems.length - 1 ||
-                          reorder.saving ||
-                          feed.loadingMore
-                        }
+                        disabled={index === sortable.orderedItems.length - 1 || reorder.saving}
                         onClick={() => sortable.moveBy(bookmark.id, 1)}
                       >
                         <ChevronRight aria-hidden="true" className="size-3.5" />
@@ -672,8 +546,7 @@ export function FeedContent({
             })}
           </ListTag>
         </TooltipProvider>
-      ) : null}
-      {feed.loaded && feed.items.length === 0 ? (
+      ) : (
         <div className="flex flex-wrap items-center gap-3 py-3">
           <p className="text-sm text-muted-foreground">{emptyMessage}</p>
           {emptyAction ? (
@@ -689,28 +562,7 @@ export function FeedContent({
             </FrontButton>
           ) : null}
         </div>
-      ) : null}
-      {feed.error ? (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 py-3 text-sm text-destructive"
-        >
-          <span>{feed.error}</span>
-          <FrontButton onClick={feed.retry}>重试</FrontButton>
-        </div>
-      ) : null}
-      {feed.loadingMore && !feed.error ? (
-        <p role="status" className="mt-4 text-center text-xs text-muted-foreground">
-          正在加载更多网站…
-        </p>
-      ) : null}
-      {feed.nextCursor && !feed.loadingMore && !feed.error ? (
-        <div className="mt-4 flex justify-center">
-          <FrontButton tone="subtle" onClick={feed.loadMore}>
-            加载更多网站
-          </FrontButton>
-        </div>
-      ) : null}
+      )}
     </div>
   );
 }
@@ -718,54 +570,45 @@ export function FeedContent({
 export function BookmarkSection({
   root,
   selectedSlug,
+  items,
   actions,
-  feed,
   searching = false,
   reorderable = false,
   highlighted,
   activeQuery,
-  activeTagLabel,
-  activeUntagged = false,
   onRemoveQuery,
-  onRemoveTag,
   onRemoveCategory,
   onClear,
 }: {
   root?: CategoryNode;
   selectedSlug?: string;
+  items: Bookmark[];
   actions: BookmarkActions;
-  feed: BookmarkFeed;
   searching?: boolean;
   reorderable?: boolean;
   highlighted?: number;
   activeQuery?: string;
-  activeTagLabel?: string;
-  activeUntagged?: boolean;
   onRemoveQuery?: () => void;
-  onRemoveTag?: () => void;
   onRemoveCategory?: () => void;
   onClear: () => void;
 }) {
   const [sortMode, setSortMode] = useState(false);
-  const canReorder = reorderable && actions.authed && feed.items.length > 1;
-  const title = root?.name ?? (selectedSlug === 'uncategorized' ? '未分类' : '全部书签');
+  const canReorder = reorderable && actions.authed && items.length > 1;
+  const title = searching
+    ? '站内搜索结果'
+    : (root?.name ?? (selectedSlug === 'uncategorized' ? '未分类' : '全部书签'));
   const Icon = root ? categoryIcon(root.icon) : Inbox;
   const hasCategoryFilter = Boolean(root || selectedSlug === 'uncategorized');
   const showActiveChips =
-    searching &&
-    Boolean(
-      (hasCategoryFilter && onRemoveCategory) ||
-      (activeQuery && onRemoveQuery) ||
-      (activeTagLabel && onRemoveTag) ||
-      (activeUntagged && onRemoveTag),
-    );
+    searching && Boolean((hasCategoryFilter && onRemoveCategory) || (activeQuery && onRemoveQuery));
+
   return (
     <section
       id={categorySectionId(
         root?.slug ?? (selectedSlug === 'uncategorized' ? selectedSlug : undefined),
       )}
       aria-label={searching ? '站内搜索结果' : title}
-      className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6"
+      className="glass-panel rounded-3xl border p-4 sm:p-6"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">
@@ -782,11 +625,14 @@ export function BookmarkSection({
               私有
             </span>
           ) : null}
+          <span className="shrink-0 rounded-md bg-secondary/80 px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+            {items.length} 项
+          </span>
         </div>
         <div className="flex items-center gap-2.5">
           {searching ? (
             <FrontButton tone="subtle" className="min-h-9 px-3 text-xs" onClick={onClear}>
-              清除搜索与筛选
+              清除搜索
             </FrontButton>
           ) : null}
           {!searching && selectedSlug === 'uncategorized' && actions.authed && actions.onCreate ? (
@@ -799,87 +645,44 @@ export function BookmarkSection({
           {canReorder ? (
             <SortModeToggle active={sortMode} onToggle={() => setSortMode((prev) => !prev)} />
           ) : null}
-          {feed.loaded ? (
-            <span className="rounded-lg bg-secondary/80 px-2.5 py-1 text-xs font-medium text-muted-foreground tabular-nums">
-              {feed.items.length}
-              {feed.nextCursor ? '+' : ''} 项
-            </span>
-          ) : null}
         </div>
       </div>
+
       {showActiveChips ? (
-        <div
-          role="group"
-          aria-label="当前筛选条件"
-          className="mb-4 flex flex-wrap items-center gap-2"
-        >
+        <div className="mb-4 flex flex-wrap items-center gap-2">
           {hasCategoryFilter && onRemoveCategory ? (
-            <button
-              type="button"
+            <FrontButton
+              tone="subtle"
+              className="min-h-8 gap-1.5 rounded-lg px-2.5 text-xs"
               onClick={onRemoveCategory}
-              aria-label="在全部书签中搜索"
-              className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-2.5 text-xs text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 pointer-coarse:min-h-9 hover-capable:hover:border-primary/40 hover-capable:hover:bg-accent"
             >
-              <Folder aria-hidden="true" className="size-3 text-muted-foreground" />
-              <span className="max-w-40 truncate">范围：{title}</span>
-              <X aria-hidden="true" className="size-3 text-muted-foreground" />
-            </button>
+              <span>分类：{root?.name ?? '未分类'}</span>
+              <X aria-hidden="true" className="size-3" />
+            </FrontButton>
           ) : null}
           {activeQuery && onRemoveQuery ? (
-            <button
-              type="button"
+            <FrontButton
+              tone="subtle"
+              className="min-h-8 gap-1.5 rounded-lg px-2.5 text-xs"
               onClick={onRemoveQuery}
-              aria-label="移除关键词筛选"
-              className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-secondary/80 px-2.5 text-xs text-foreground transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 pointer-coarse:min-h-9 hover-capable:hover:border-primary/40 hover-capable:hover:bg-accent"
             >
-              <span className="max-w-48 truncate">关键词：{activeQuery}</span>
-              <X aria-hidden="true" className="size-3 text-muted-foreground" />
-            </button>
-          ) : null}
-          {activeTagLabel && onRemoveTag ? (
-            <button
-              type="button"
-              onClick={onRemoveTag}
-              aria-label={`移除标签筛选：${activeTagLabel}`}
-              className="inline-flex min-h-7 cursor-pointer items-center gap-1 rounded-full border border-primary/35 bg-accent px-2.5 text-xs font-medium text-primary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 pointer-coarse:min-h-9 hover-capable:hover:border-primary/60"
-            >
-              <Hash aria-hidden="true" className="size-3 shrink-0" />
-              <span className="max-w-40 truncate">{activeTagLabel}</span>
-              <X aria-hidden="true" className="size-3 shrink-0" />
-            </button>
-          ) : null}
-          {activeUntagged && onRemoveTag ? (
-            <button
-              type="button"
-              onClick={onRemoveTag}
-              aria-label="移除无标签筛选"
-              className="inline-flex min-h-7 cursor-pointer items-center gap-1.5 rounded-full border border-primary/35 bg-accent px-2.5 text-xs font-medium text-primary transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring/45 pointer-coarse:min-h-9 hover-capable:hover:border-primary/60"
-            >
-              <span>无标签</span>
-              <X aria-hidden="true" className="size-3 shrink-0" />
-            </button>
+              <span>关键词：{activeQuery}</span>
+              <X aria-hidden="true" className="size-3" />
+            </FrontButton>
           ) : null}
         </div>
       ) : null}
+
       <FeedContent
-        feed={feed}
+        items={items}
+        scopeKey={searching ? `search:${activeQuery ?? ''}` : `cat:${selectedSlug ?? 'all'}`}
+        categoryId={selectedSlug === 'uncategorized' ? null : (root?.id ?? null)}
         actions={actions}
-        highlighted={searching ? highlighted : undefined}
-        showCategoryBadge
+        highlighted={highlighted}
+        showCategoryBadge={searching || selectedSlug === 'uncategorized'}
         reorderable={reorderable}
         sortMode={sortMode && canReorder}
-        emptyMessage={
-          searching ? '没有找到匹配的网站，请调整关键词或筛选。' : '这个分类还没有网站。'
-        }
-        emptyAction={
-          !searching && selectedSlug === 'uncategorized' && actions.authed && actions.onCreate
-            ? {
-                label: '添加到未分类',
-                onPreload: actions.onPreloadEditor,
-                onClick: () => actions.onCreate?.(null),
-              }
-            : undefined
-        }
+        emptyMessage={searching ? '没有找到匹配的书签' : '这里还没有网站'}
       />
     </section>
   );

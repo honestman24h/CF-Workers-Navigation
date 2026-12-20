@@ -36,15 +36,12 @@ export const privateCategoryIds = sql`(
   WHERE p.visibility = 'private'
 )`;
 
-/** 自包含公开活动书签过滤条件：由调用方显式指定书签表别名。 */
+/** 自包含公开书签过滤条件：由调用方显式指定书签表别名。 */
 export function publicBookmarkCondition(bookmarkAlias: string): SQL {
   const visibility = col(bookmarkAlias, 'visibility');
   const categoryId = col(bookmarkAlias, 'category_id');
-  const archivedAt = col(bookmarkAlias, 'archived_at');
-  const deletedAt = col(bookmarkAlias, 'deleted_at');
   return sql`${visibility} = 'public'
-  AND (${categoryId} IS NULL OR ${categoryId} NOT IN ${privateCategoryIds})
-  AND ${archivedAt} IS NULL AND ${deletedAt} IS NULL`;
+  AND (${categoryId} IS NULL OR ${categoryId} NOT IN ${privateCategoryIds})`;
 }
 
 /** 基于私有分类集合子查询计算书签有效权限：显式绑定书签表别名。 */

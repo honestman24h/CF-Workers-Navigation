@@ -1,28 +1,83 @@
 import type { DrizzleD1Database } from 'drizzle-orm/d1';
 
-import type { PublicSettings, Settings, Visibility } from '../shared/api/types';
-import type { SearchEngine } from '../shared/search';
+import type { Settings, Visibility } from '../shared/api/types';
 
-import type { IconProxySigner } from './icon-proxy';
 import type { FaviconOpts } from './metadata/types';
 
 import { eq, inArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
-import { DEFAULT_SEARCH_ENGINES } from '../shared/search';
-import { toPublicSettings } from '../shared/settings';
-import { attachEngineIconProxies } from './icon-proxy';
+import {
+  DEFAULT_SETTINGS,
+  MAX_SITE_SUBTITLE_LENGTH,
+  MAX_SITE_TITLE_LENGTH,
+} from '../shared/settings';
+import {
+  clampBgBlur,
+  clampBgOverlayOpacity,
+  isGlassStrength,
+  isPalette,
+  isValidHexColor,
+  MAX_BG_BLUR,
+  MAX_BG_OVERLAY_OPACITY,
+  MIN_BG_BLUR,
+  MIN_BG_OVERLAY_OPACITY,
+  normalizeHexColor,
+  parseBgBlur,
+  parseBgOverlayOpacity,
+} from '../shared/theme';
 import { settings } from './schema';
-import { ServiceError } from './services/errors';
+import { isHttpUrl } from './validation';
+
+export const settingsFieldsSchema = z.object({
+  siteTitle: z.string().trim().min(1).max(MAX_SITE_TITLE_LENGTH).optional(),
+  siteSubtitle: z.string().trim().max(MAX_SITE_SUBTITLE_LENGTH).optional(),
+  defaultPalette: z.enum(['indigo', 'emerald', 'amber', 'rose', 'custom']).optional(),
+  customPaletteColor: z
+    .string()
+    .trim()
+    .refine((value) => isValidHexColor(value), 'Custom palette color must be a valid hex color')
+    .transform((value) => normalizeHexColor(value))
+    .optional(),
+  backgroundImageUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined || value === '') return;
+      if (!isHttpUrl(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Background image URL must be a valid http(s) URL',
+        });
+      }
+    }),
+  backgroundImageEnabled: z.boolean().optional(),
+  bgBlur: z.number().int().min(MIN_BG_BLUR).max(MAX_BG_BLUR).optional(),
+  bgOverlayOpacity: z.number().min(MIN_BG_OVERLAY_OPACITY).max(MAX_BG_OVERLAY_OPACITY).optional(),
+  glassStrength: z.enum(['clear', 'balanced', 'frosted']).optional(),
+  defaultCategoryVisibility: z.enum(['public', 'private']).optional(),
+  defaultBookmarkVisibility: z.enum(['public', 'private']).optional(),
+  faviconProxyEnabled: z.boolean().optional(),
+});
+
+/** 内置默认图标代理上游模板（不再对前端暴露编辑配置）。 */
+export const DEFAULT_FAVICON_PROXY_URL = 'https://www.google.com/s2/favicons?domain={domain}&sz=64';
 
 const DEFAULTS = {
-  default_category_visibility: 'public',
-  default_bookmark_visibility: 'public',
-  favicon_proxy_url: 'https://www.google.com/s2/favicons?domain={domain}&sz=64',
-  favicon_proxy_enabled: 'true',
-  search_engines: JSON.stringify(DEFAULT_SEARCH_ENGINES),
-  default_engine_id: 'google',
-  background_image_url: '',
-  background_image_enabled: 'false',
+  site_title: DEFAULT_SETTINGS.siteTitle,
+  site_subtitle: DEFAULT_SETTINGS.siteSubtitle,
+  default_palette: DEFAULT_SETTINGS.defaultPalette,
+  custom_palette_color: DEFAULT_SETTINGS.customPaletteColor,
+  background_image_url: DEFAULT_SETTINGS.backgroundImageUrl,
+  background_image_enabled: DEFAULT_SETTINGS.backgroundImageEnabled ? 'true' : 'false',
+  bg_blur: String(DEFAULT_SETTINGS.bgBlur),
+  bg_overlay_opacity: String(DEFAULT_SETTINGS.bgOverlayOpacity),
+  glass_strength: DEFAULT_SETTINGS.glassStrength,
+  default_category_visibility: DEFAULT_SETTINGS.defaultCategoryVisibility,
+  default_bookmark_visibility: DEFAULT_SETTINGS.defaultBookmarkVisibility,
+  favicon_proxy_enabled: DEFAULT_SETTINGS.faviconProxyEnabled ? 'true' : 'false',
 } as const;
 
 export type SettingKey = keyof typeof DEFAULTS;
@@ -30,87 +85,77 @@ export type SettingKey = keyof typeof DEFAULTS;
 export type SettingsConfig = Settings;
 
 const KEY_MAP: Record<keyof SettingsConfig, SettingKey> = {
-  defaultCategoryVisibility: 'default_category_visibility',
-  defaultBookmarkVisibility: 'default_bookmark_visibility',
-  faviconProxyUrl: 'favicon_proxy_url',
-  faviconProxyEnabled: 'favicon_proxy_enabled',
-  searchEngines: 'search_engines',
-  defaultEngineId: 'default_engine_id',
+  siteTitle: 'site_title',
+  siteSubtitle: 'site_subtitle',
+  defaultPalette: 'default_palette',
+  customPaletteColor: 'custom_palette_color',
   backgroundImageUrl: 'background_image_url',
   backgroundImageEnabled: 'background_image_enabled',
+  bgBlur: 'bg_blur',
+  bgOverlayOpacity: 'bg_overlay_opacity',
+  glassStrength: 'glass_strength',
+  defaultCategoryVisibility: 'default_category_visibility',
+  defaultBookmarkVisibility: 'default_bookmark_visibility',
+  faviconProxyEnabled: 'favicon_proxy_enabled',
 };
 
 const REVERSE_MAP: Record<SettingKey, keyof SettingsConfig> = {
-  default_category_visibility: 'defaultCategoryVisibility',
-  default_bookmark_visibility: 'defaultBookmarkVisibility',
-  favicon_proxy_url: 'faviconProxyUrl',
-  favicon_proxy_enabled: 'faviconProxyEnabled',
-  search_engines: 'searchEngines',
-  default_engine_id: 'defaultEngineId',
+  site_title: 'siteTitle',
+  site_subtitle: 'siteSubtitle',
+  default_palette: 'defaultPalette',
+  custom_palette_color: 'customPaletteColor',
   background_image_url: 'backgroundImageUrl',
   background_image_enabled: 'backgroundImageEnabled',
+  bg_blur: 'bgBlur',
+  bg_overlay_opacity: 'bgOverlayOpacity',
+  glass_strength: 'glassStrength',
+  default_category_visibility: 'defaultCategoryVisibility',
+  default_bookmark_visibility: 'defaultBookmarkVisibility',
+  favicon_proxy_enabled: 'faviconProxyEnabled',
 };
 
-const BUILTIN_ENGINE_IDS = new Set(DEFAULT_SEARCH_ENGINES.map((engine) => engine.id));
-
-type SettingValue = string | boolean | SearchEngine[];
-
-function parseSearchEngines(raw: string): SearchEngine[] {
-  try {
-    const parsed = JSON.parse(raw) as unknown;
-    if (
-      Array.isArray(parsed) &&
-      parsed.length > 0 &&
-      parsed.every(
-        (item) =>
-          typeof item === 'object' &&
-          item !== null &&
-          typeof (item as SearchEngine).id === 'string' &&
-          typeof (item as SearchEngine).name === 'string' &&
-          typeof (item as SearchEngine).url === 'string' &&
-          typeof (item as SearchEngine).builtin === 'boolean',
-      )
-    ) {
-      return parsed as SearchEngine[];
-    }
-  } catch {
-    /* 损坏的 JSON 回退默认值 */
-  }
-  return DEFAULT_SEARCH_ENGINES;
-}
-
-export const MAX_SEARCH_ENGINES = 20;
-
-/** 内置引擎不可删除且 builtin 标记不可被篡改：写入前补回缺失的内置项。 */
-export function withBuiltinEngines(engines: SearchEngine[]): SearchEngine[] {
-  const merged = engines.map((engine) =>
-    BUILTIN_ENGINE_IDS.has(engine.id) ? { ...engine, builtin: true } : engine,
-  );
-  for (const builtin of DEFAULT_SEARCH_ENGINES) {
-    if (!merged.some((engine) => engine.id === builtin.id)) {
-      merged.push(builtin);
-    }
-  }
-  return merged;
-}
+type SettingValue = string | boolean | number;
 
 function parseValue(key: SettingKey, raw: string): SettingValue {
-  if (key === 'default_category_visibility' || key === 'default_bookmark_visibility')
+  if (key === 'default_category_visibility' || key === 'default_bookmark_visibility') {
     return raw === 'public' ? 'public' : 'private';
+  }
   if (key === 'favicon_proxy_enabled' || key === 'background_image_enabled') {
     return raw === 'true';
   }
-  if (key === 'search_engines') return parseSearchEngines(raw);
+  if (key === 'default_palette') {
+    return isPalette(raw) ? raw : DEFAULT_SETTINGS.defaultPalette;
+  }
+  if (key === 'custom_palette_color') {
+    return normalizeHexColor(raw);
+  }
+  if (key === 'bg_blur') {
+    return parseBgBlur(raw);
+  }
+  if (key === 'bg_overlay_opacity') {
+    return parseBgOverlayOpacity(raw);
+  }
+  if (key === 'glass_strength') {
+    return isGlassStrength(raw) ? raw : DEFAULT_SETTINGS.glassStrength;
+  }
   return raw;
 }
 
 function toDbValue(key: SettingKey, value: SettingValue): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  if (key === 'search_engines') return JSON.stringify(value);
-  return value as string;
+  if (key === 'custom_palette_color' && typeof value === 'string') {
+    return normalizeHexColor(value);
+  }
+  if (key === 'bg_blur' && typeof value === 'number') {
+    return String(clampBgBlur(value));
+  }
+  if (key === 'bg_overlay_opacity' && typeof value === 'number') {
+    return String(clampBgOverlayOpacity(value));
+  }
+  return String(value);
 }
 
-/** 轻量读取单个默认权限键，避免新建书签/分类时扫描并反序列化整张设置表。 */
+/** 轻量读取单个默认权限键，避免新建分类时扫描整张设置表。 */
 export async function getDefaultVisibility(
   db: DrizzleD1Database,
   key: 'default_category_visibility' | 'default_bookmark_visibility',
@@ -124,48 +169,40 @@ export async function getDefaultVisibility(
   return raw === 'public' ? 'public' : 'private';
 }
 
-/** 轻量读取图标代理配置，供书签列表与图标代理端点并发复用。 */
+/** 轻量读取图标代理开关，供图标代理端点与元数据预览复用。 */
 export async function getFaviconSettings(db: DrizzleD1Database): Promise<FaviconOpts> {
-  const rows = await db
-    .select({ key: settings.key, value: settings.value })
+  const [row] = await db
+    .select({ value: settings.value })
     .from(settings)
-    .where(inArray(settings.key, ['favicon_proxy_url', 'favicon_proxy_enabled']));
-  const map = new Map(rows.map((row) => [row.key, row.value]));
+    .where(eq(settings.key, 'favicon_proxy_enabled'))
+    .limit(1);
   return {
-    faviconProxyUrl: map.get('favicon_proxy_url') ?? DEFAULTS.favicon_proxy_url,
-    faviconProxyEnabled:
-      (map.get('favicon_proxy_enabled') ?? DEFAULTS.favicon_proxy_enabled) === 'true',
+    faviconProxyUrl: DEFAULT_FAVICON_PROXY_URL,
+    faviconProxyEnabled: (row?.value ?? DEFAULTS.favicon_proxy_enabled) === 'true',
   };
 }
 
-/** 单次轻量读取新建书签所需的图标代理与默认可见性配置，避免全表反序列化搜索引擎列表。 */
+/** 单次轻量读取新建书签所需的图标代理开关与默认可见性配置。 */
 export async function getBookmarkCreateSettings(
   db: DrizzleD1Database,
 ): Promise<FaviconOpts & { defaultBookmarkVisibility: Visibility }> {
   const rows = await db
     .select({ key: settings.key, value: settings.value })
     .from(settings)
-    .where(
-      inArray(settings.key, [
-        'favicon_proxy_url',
-        'favicon_proxy_enabled',
-        'default_bookmark_visibility',
-      ]),
-    );
+    .where(inArray(settings.key, ['favicon_proxy_enabled', 'default_bookmark_visibility']));
   const map = new Map(rows.map((row) => [row.key, row.value]));
   const rawVisibility =
     map.get('default_bookmark_visibility') ?? DEFAULTS.default_bookmark_visibility;
   return {
-    faviconProxyUrl: map.get('favicon_proxy_url') ?? DEFAULTS.favicon_proxy_url,
+    faviconProxyUrl: DEFAULT_FAVICON_PROXY_URL,
     faviconProxyEnabled:
       (map.get('favicon_proxy_enabled') ?? DEFAULTS.favicon_proxy_enabled) === 'true',
     defaultBookmarkVisibility: rawVisibility === 'public' ? 'public' : 'private',
   };
 }
 
-async function readRawSettings(db: DrizzleD1Database): Promise<SettingsConfig> {
+export async function getSettings(db: DrizzleD1Database): Promise<SettingsConfig> {
   const rows = await db.select().from(settings);
-
   const map = new Map<string, string>();
   for (const row of rows) {
     map.set(row.key, row.value);
@@ -180,57 +217,11 @@ async function readRawSettings(db: DrizzleD1Database): Promise<SettingsConfig> {
   return result as unknown as SettingsConfig;
 }
 
-export async function getSettings(
-  db: DrizzleD1Database,
-  iconSigner: IconProxySigner,
-): Promise<SettingsConfig> {
-  const config = await readRawSettings(db);
-  return {
-    ...config,
-    searchEngines: await attachEngineIconProxies(iconSigner, config.searchEngines, config),
-  };
-}
-
-export async function getPublicSettings(
-  db: DrizzleD1Database,
-  iconSigner: IconProxySigner,
-): Promise<PublicSettings> {
-  return toPublicSettings(await getSettings(db, iconSigner));
-}
-
 export async function updateSettings(
   db: DrizzleD1Database,
   partial: Partial<SettingsConfig>,
-  iconSigner: IconProxySigner,
 ): Promise<SettingsConfig> {
-  const input: Partial<SettingsConfig> =
-    partial.searchEngines !== undefined
-      ? { ...partial, searchEngines: withBuiltinEngines(partial.searchEngines) }
-      : { ...partial };
-
-  if (input.searchEngines !== undefined && input.searchEngines.length > MAX_SEARCH_ENGINES) {
-    throw new ServiceError(
-      400,
-      'validation_error',
-      `searchEngines must contain at most ${MAX_SEARCH_ENGINES} engines including built-ins`,
-    );
-  }
-
-  if (input.searchEngines !== undefined || input.defaultEngineId !== undefined) {
-    const current = await readRawSettings(db);
-    const nextEngines = input.searchEngines ?? current.searchEngines;
-    const nextDefaultId = input.defaultEngineId ?? current.defaultEngineId;
-    if (!nextEngines.some((engine) => engine.id === nextDefaultId)) {
-      throw new ServiceError(
-        400,
-        'validation_error',
-        'defaultEngineId must exist in searchEngines',
-      );
-    }
-  }
-
-  const entries = Object.entries(input) as [keyof SettingsConfig, SettingValue][];
-
+  const entries = Object.entries(partial) as [keyof SettingsConfig, SettingValue][];
   const [first, ...rest] = entries.map(([configKey, value]) => {
     const dbKey = KEY_MAP[configKey];
     const dbValue = toDbValue(dbKey, value);
@@ -247,5 +238,5 @@ export async function updateSettings(
     await db.batch([first, ...rest]);
   }
 
-  return getSettings(db, iconSigner);
+  return getSettings(db);
 }

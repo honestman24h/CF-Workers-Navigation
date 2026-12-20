@@ -317,13 +317,12 @@ describe('GET /api/v1/bookmarks/metadata HTTP integration', () => {
     }
   });
 
-  it('integrates with configured favicon proxy settings when the page has no explicit icon link', async () => {
+  it('integrates with built-in favicon proxy settings when the page has no explicit icon link', async () => {
     await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
         faviconProxyEnabled: true,
-        faviconProxyUrl: 'https://custom-proxy.example.com/{domain}.png',
       }),
     });
 
@@ -332,7 +331,9 @@ describe('GET /api/v1/bookmarks/metadata HTTP integration', () => {
       '/bookmarks/metadata?url=https%3A%2F%2Fno-icon.example.com%2F',
       { headers: authOnlyHeaders },
     );
-    expect(withProxy.iconUrl).toBe('https://custom-proxy.example.com/no-icon.example.com.png');
+    expect(withProxy.iconUrl).toBe(
+      'https://www.google.com/s2/favicons?domain=no-icon.example.com&sz=64',
+    );
     expect(withProxy.iconProxyUrl).toContain('scope=private');
     expect(withProxy.iconProxyUrl).toContain('d=no-icon.example.com');
 

@@ -1,18 +1,16 @@
-/** 跨端 API DTO：Worker 与 Web 的唯一契约。 */
+import type { GlassStrength, Palette } from '../theme';
 
-import type { SearchEngine } from '../search';
+/** 跨端 API DTO：Worker 与 Web 的唯一契约。 */
 
 /** 保留的「未分类」筛选值：任何分类 slug 不得与之相同。 */
 export const UNCATEGORIZED_SLUG = 'uncategorized';
 
 export type Visibility = 'public' | 'private';
 
-export type CategorySystemKey = 'common';
-
 export type Bookmark = {
+  id: number;
   visibility: Visibility;
   effectiveVisibility: Visibility;
-  id: number;
   title: string;
   url: string;
   description: string | null;
@@ -23,9 +21,6 @@ export type Bookmark = {
   categoryId: number | null;
   categorySlug: string | null;
   categoryName: string | null;
-  tags: string[];
-  archivedAt: string | null;
-  deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -37,45 +32,18 @@ export type BookmarkInput = {
   description?: string | null;
   iconUrl?: string | null;
   categoryId?: number | null;
-  tags?: string[];
 };
-
-export type BookmarkView = 'active' | 'archive' | 'trash' | 'all';
-
-export type BookmarkListOptions = {
-  view?: BookmarkView;
-  category?: string;
-  /** 分类仅匹配直属书签，默认仍包含后代。 */
-  categoryOnly?: boolean;
-  tag?: string;
-  /** 仅返回没有任何标签的书签。 */
-  untagged?: boolean;
-  cursor?: string;
-  limit?: number;
-  /** 分页模式：提供 offset 时按「页码 + 总数」返回（total 字段），否则维持游标分页。 */
-  offset?: number;
-};
-
-export type BookmarkPage = {
-  items: Bookmark[];
-  nextCursor: string | null;
-  /** 仅分页模式（携带 offset）返回：符合当前筛选条件的记录总数。 */
-  total?: number;
-};
-
-export type Tag = { id: number; name: string; slug: string; bookmarkCount: number };
 
 export type Category = {
+  id: number;
   visibility: Visibility;
   effectiveVisibility: Visibility;
-  id: number;
   parentId: number | null;
-  systemKey: CategorySystemKey | null;
   name: string;
   slug: string;
   icon: string | null;
   sortOrder: number;
-  /** 该分类下直属活动书签数。 */
+  /** 该分类下直属书签数。 */
   bookmarkCount: number;
 };
 
@@ -112,30 +80,30 @@ export type FaviconPreview = {
 };
 
 export type Settings = {
-  defaultCategoryVisibility: Visibility;
-  defaultBookmarkVisibility: Visibility;
-  faviconProxyUrl: string;
-  faviconProxyEnabled: boolean;
-  /** 搜索引擎列表（导航首页网页模式使用）。 */
-  searchEngines: SearchEngine[];
-  /** 默认搜索引擎 id，须存在于 searchEngines。 */
-  defaultEngineId: string;
-  /** 导航首页背景图片（空串表示不启用）。 */
+  /** 站点名片标题（1–60 字符）。 */
+  siteTitle: string;
+  /** 站点名片一句话简介（0–140 字符）。 */
+  siteSubtitle: string;
+  /** 站点默认主题色预设或 custom。 */
+  defaultPalette: Palette;
+  /** 自定义主题主色（6 位小写 Hex）。 */
+  customPaletteColor: string;
+  /** 导航首页背景图片（空串表示使用默认柔光渐变）。 */
   backgroundImageUrl: string;
   /** 是否启用背景图片。 */
   backgroundImageEnabled: boolean;
-};
-
-/** 管理后台概览统计。 */
-export type AdminStats = {
-  bookmarks: {
-    total: number;
-    active: number;
-    archived: number;
-    trash: number;
-  };
-  categories: number;
-  tags: number;
+  /** 壁纸高斯模糊度（0–32px）。 */
+  bgBlur: number;
+  /** 壁纸遮罩浓度（0.25–0.95）。 */
+  bgOverlayOpacity: number;
+  /** 液态玻璃通透度档位。 */
+  glassStrength: GlassStrength;
+  /** 新建分类默认可见性。 */
+  defaultCategoryVisibility: Visibility;
+  /** 新建书签默认可见性。 */
+  defaultBookmarkVisibility: Visibility;
+  /** 自动获取网站图标总开关。 */
+  faviconProxyEnabled: boolean;
 };
 
 export type TransferFormat = 'html' | 'json';
@@ -146,36 +114,40 @@ export type ImportSummary = {
   bookmarksCreated: number;
   bookmarksSkipped: number;
   bookmarksUpdated: number;
+  settingsUpdated?: boolean;
   errors: string[];
 };
 
 export type PublicSettings = Pick<
   Settings,
-  'searchEngines' | 'defaultEngineId' | 'backgroundImageUrl' | 'backgroundImageEnabled'
+  | 'siteTitle'
+  | 'siteSubtitle'
+  | 'defaultPalette'
+  | 'customPaletteColor'
+  | 'backgroundImageUrl'
+  | 'backgroundImageEnabled'
+  | 'bgBlur'
+  | 'bgOverlayOpacity'
+  | 'glassStrength'
 >;
 
-export type BootstrapOptions = {
-  category?: string;
-  q?: string;
-  tag?: string;
-  untagged?: boolean;
-  mode?: 'site' | 'web';
-};
-
-export type BootstrapFeedEntry = {
-  category?: string;
-  categoryOnly?: boolean;
-  tag?: string;
-  untagged?: boolean;
-  query?: string;
-  page: BookmarkPage;
-};
-
-export type BootstrapPayload = {
+export type SnapshotPayload = {
   authed: boolean;
+  persistent: boolean;
   settings: PublicSettings;
   categories: Category[];
-  tags: Tag[];
-  initialFeeds: BootstrapFeedEntry[];
+  bookmarks: Bookmark[];
   visibilityDefaults?: Pick<Settings, 'defaultCategoryVisibility' | 'defaultBookmarkVisibility'>;
+};
+
+export type AuthSession = {
+  id: string;
+  userAgent: string;
+  ip: string;
+  location: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  persistent: boolean;
+  current: boolean;
 };

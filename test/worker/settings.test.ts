@@ -2,39 +2,56 @@ import type { Settings } from '../../src/shared/api/types';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 import { adminHeaders, apiFetch, apiJson, resetDatabase } from './_helpers';
 
 describe('settings api', () => {
   beforeEach(() => resetDatabase());
 
-  it('returns default settings', async () => {
+  it('returns all 12 default settings without obsolete faviconProxyUrl', async () => {
     const json = await apiJson<Settings>('/settings', { headers: adminHeaders });
 
-    expect(json.faviconProxyUrl).toContain('{domain}');
-    expect(json.faviconProxyEnabled).toBe(true);
-    expect(json.searchEngines.length).toBe(5);
-    expect(json.searchEngines.every((engine) => engine.builtin)).toBe(true);
-    expect(json.defaultEngineId).toBe('google');
-    expect(json.backgroundImageUrl).toBe('');
-    expect(json.backgroundImageEnabled).toBe(false);
+    expect(json).toEqual(DEFAULT_SETTINGS);
+    expect(json).not.toHaveProperty('faviconProxyUrl');
   });
 
-  it('updates and persists favicon proxy settings across requests', async () => {
+  it('updates and persists site card, appearance, glass strength and default policies', async () => {
     const updated = await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
-        faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico',
+        siteTitle: '我的液态玻璃导航',
+        siteSubtitle: '简洁、高速、私人与公开兼备',
+        defaultPalette: 'custom',
+        customPaletteColor: '#0284C7',
+        backgroundImageUrl: 'https://example.com/wallpaper.jpg',
+        backgroundImageEnabled: true,
+        bgBlur: 20,
+        bgOverlayOpacity: 0.62,
+        glassStrength: 'frosted',
+        defaultCategoryVisibility: 'private',
+        defaultBookmarkVisibility: 'private',
         faviconProxyEnabled: false,
       }),
     });
 
-    expect(updated.faviconProxyUrl).toBe('https://icons.duckduckgo.com/ip3/{domain}.ico');
-    expect(updated.faviconProxyEnabled).toBe(false);
+    expect(updated).toEqual({
+      siteTitle: '我的液态玻璃导航',
+      siteSubtitle: '简洁、高速、私人与公开兼备',
+      defaultPalette: 'custom',
+      customPaletteColor: '#0284c7',
+      backgroundImageUrl: 'https://example.com/wallpaper.jpg',
+      backgroundImageEnabled: true,
+      bgBlur: 20,
+      bgOverlayOpacity: 0.62,
+      glassStrength: 'frosted',
+      defaultCategoryVisibility: 'private',
+      defaultBookmarkVisibility: 'private',
+      faviconProxyEnabled: false,
+    });
 
     const persisted = await apiJson<Settings>('/settings', { headers: adminHeaders });
-    expect(persisted.faviconProxyUrl).toBe('https://icons.duckduckgo.com/ip3/{domain}.ico');
-    expect(persisted.faviconProxyEnabled).toBe(false);
+    expect(persisted).toEqual(updated);
   });
 
   it('persists and clears background image settings', async () => {
@@ -62,148 +79,37 @@ describe('settings api', () => {
     expect(cleared.backgroundImageEnabled).toBe(false);
   });
 
-  it('rejects invalid background image url', async () => {
-    const malformed = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ backgroundImageUrl: 'not-a-url' }),
-    });
-    expect(malformed.status).toBe(400);
+  it('rejects invalid site card, appearance, policy fields and empty/obsolete-only updates', async () => {
+    const badPayloads: unknown[] = [
+      {},
+      { faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico' },
+      { siteTitle: '' },
+      { siteTitle: '   ' },
+      { siteTitle: 'a'.repeat(61) },
+      { siteSubtitle: 'b'.repeat(141) },
+      { defaultPalette: 'violet' },
+      { customPaletteColor: 'not-a-hex' },
+      { bgBlur: -1 },
+      { bgBlur: 33 },
+      { bgBlur: 12.5 },
+      { bgOverlayOpacity: 0.1 },
+      { bgOverlayOpacity: 0.99 },
+      { glassStrength: 'opaque' },
+      { backgroundImageUrl: 'not-a-url' },
+      { backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' },
+    ];
 
-    const notHttps = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' }),
-    });
-    expect(notHttps.status).toBe(400);
+    for (const payload of badPayloads) {
+      const response = await apiFetch('/settings', {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify(payload),
+      });
+      expect(response.status, `payload ${JSON.stringify(payload)} should be 400`).toBe(400);
+    }
   });
 
-  it('persists search engines, default engine, and protects builtin flags', async () => {
-    const json = await apiJson<Settings>('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          {
-            id: 'google',
-            name: 'Google',
-            url: 'https://www.google.com/search?q={query}',
-            builtin: false,
-          },
-          {
-            id: 'zhihu',
-            name: '知乎',
-            url: 'https://www.zhihu.com/search?type=content&q={query}',
-            builtin: false,
-          },
-        ],
-        defaultEngineId: 'zhihu',
-      }),
-    });
-
-    expect(json.defaultEngineId).toBe('zhihu');
-    const idSet = new Set(json.searchEngines.map((engine) => engine.id));
-    expect(idSet.has('zhihu')).toBe(true);
-    // 内置引擎不可删除且不可被篡改 builtin 标志：5 内置 + 1 自定义
-    expect(json.searchEngines.length).toBe(6);
-    expect(json.searchEngines.find((engine) => engine.id === 'google')?.builtin).toBe(true);
-  });
-
-  it('rejects invalid search engine configurations, unsafe protocols, and empty updates', async () => {
-    const invalidWithList = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          {
-            id: 'google',
-            name: 'Google',
-            url: 'https://www.google.com/search?q={query}',
-            builtin: true,
-          },
-        ],
-        defaultEngineId: 'missing',
-      }),
-    });
-    expect(invalidWithList.status).toBe(400);
-
-    const standaloneInvalidDefault = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ defaultEngineId: 'missing-engine' }),
-    });
-    expect(standaloneInvalidDefault.status).toBe(400);
-
-    const missingPlaceholder = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          { id: 'google', name: 'Google', url: 'https://www.google.com/', builtin: true },
-        ],
-        defaultEngineId: 'google',
-      }),
-    });
-    expect(missingPlaceholder.status).toBe(400);
-
-    const unsafeEngine = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: [
-          { id: 'evil', name: 'Evil', url: 'javascript:alert({query})', builtin: false },
-        ],
-        defaultEngineId: 'evil',
-      }),
-    });
-    expect(unsafeEngine.status).toBe(400);
-
-    const tooManyEngines = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        searchEngines: Array.from({ length: 18 }, (_, i) => ({
-          id: `custom-${i}`,
-          name: `Custom ${i}`,
-          url: `https://search-${i}.example.com/?q={query}`,
-          builtin: false,
-        })),
-      }),
-    });
-    expect(tooManyEngines.status).toBe(400);
-
-    const missingDomainPlaceholder = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ faviconProxyUrl: 'https://example.com/favicon.ico' }),
-    });
-    expect(missingDomainPlaceholder.status).toBe(400);
-
-    const unsafeFavicon = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ faviconProxyUrl: 'javascript:alert({domain})' }),
-    });
-    expect(unsafeFavicon.status).toBe(400);
-
-    const emptyUpdate = await apiFetch('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({}),
-    });
-    expect(emptyUpdate.status).toBe(400);
-  });
-
-  it('uses the configured tool for standalone favicon requests', async () => {
-    await apiJson<Settings>('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico',
-        faviconProxyEnabled: true,
-      }),
-    });
-
+  it('uses built-in favicon source for standalone favicon requests and honors faviconProxyEnabled', async () => {
     const preview = await apiJson(
       '/bookmarks/favicon?url=https%3A%2F%2Fdevelopers.cloudflare.com%2Fworkers',
       { headers: adminHeaders },
@@ -211,11 +117,28 @@ describe('settings api', () => {
 
     expect(preview).toEqual({
       url: 'https://developers.cloudflare.com/workers',
-      iconUrl: 'https://icons.duckduckgo.com/ip3/developers.cloudflare.com.ico',
+      iconUrl: 'https://www.google.com/s2/favicons?domain=developers.cloudflare.com&sz=64',
       iconProxyUrl: expect.stringMatching(
         /^\/api\/v1\/icons\/proxy\?scope=private&d=developers\.cloudflare\.com&pv=[0-9a-f]{8}&sig=/,
       ),
       source: 'proxy',
+    });
+
+    await apiJson<Settings>('/settings', {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ faviconProxyEnabled: false }),
+    });
+
+    const disabled = await apiJson(
+      '/bookmarks/favicon?url=https%3A%2F%2Fdevelopers.cloudflare.com%2Fworkers',
+      { headers: adminHeaders },
+    );
+    expect(disabled).toEqual({
+      url: 'https://developers.cloudflare.com/workers',
+      iconUrl: '',
+      iconProxyUrl: null,
+      source: 'none',
     });
   });
 });

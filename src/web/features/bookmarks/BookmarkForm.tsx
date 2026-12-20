@@ -1,6 +1,6 @@
-import type { Bookmark, BookmarkInput, Category, Tag } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
 
-import { ChevronDown, Image, RefreshCw, Sparkles, X } from 'lucide-react';
+import { ChevronDown, Image, RefreshCw, Sparkles } from 'lucide-react';
 
 import { DialogPanel } from '@/components/DialogPanel';
 import { ImageWithFallback } from '@/components/ImageWithFallback';
@@ -9,17 +9,16 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/component
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
-import { CategoryPicker } from '@/features/categories/CategoryPicker';
+import { CategoryTreeSelect } from '@/features/categories/CategoryTreeSelect';
 import { VisibilityField, useVisibilityDefaults } from '@/features/visibility/VisibilityField';
-import { isComposingKey } from '@/lib/keyboard';
-import { isSameTag } from '@shared/tags';
 
 import { useBookmarkEditor } from './useBookmarkEditor';
+
+const UNCATEGORIZED_ITEM = [{ id: 'uncategorized', label: '未分类', position: 'top' }] as const;
 
 export function BookmarkForm({
   open,
   bookmark,
-  availableTags = [],
   availableCategories = [],
   defaultCategoryId = null,
   onClose,
@@ -27,7 +26,6 @@ export function BookmarkForm({
 }: {
   open: boolean;
   bookmark?: Bookmark;
-  availableTags?: Tag[];
   availableCategories?: Category[];
   defaultCategoryId?: number | null;
   onClose: () => void;
@@ -37,11 +35,7 @@ export function BookmarkForm({
   const {
     form,
     setForm,
-    tagDraft,
-    setTagDraft,
-    selectedTags,
-    addTag,
-    removeTag,
+    setVisibility,
     error,
     loading,
     fetching,
@@ -60,18 +54,6 @@ export function BookmarkForm({
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: fine)').matches;
 
-  const suggestedTags = availableTags
-    .filter(
-      (item) =>
-        !selectedTags.some(
-          (selected) => isSameTag(selected, item.slug) || isSameTag(selected, item.name),
-        ) &&
-        (!tagDraft.trim() ||
-          item.name.toLocaleLowerCase().includes(tagDraft.trim().toLocaleLowerCase()) ||
-          item.slug.toLocaleLowerCase().includes(tagDraft.trim().toLocaleLowerCase())),
-    )
-    .slice(0, 8);
-
   return (
     <DialogPanel
       open={open}
@@ -79,7 +61,7 @@ export function BookmarkForm({
       size="md"
       scrollable={false}
       title={bookmark ? '编辑书签' : '添加书签'}
-      description="网址会自动查重。回车添加标签，也可以点选已有标签。"
+      description="输入网址后可自动抓取标题、简介与图标，同分类内自动查重。"
       dismissible={!loading}
     >
       <form
@@ -164,79 +146,27 @@ export function BookmarkForm({
               <div className="min-w-0">
                 <Label htmlFor="bookmark-category">分类</Label>
                 <div>
-                  <CategoryPicker
+                  <CategoryTreeSelect
                     id="bookmark-category"
                     disabled={loading}
                     categories={availableCategories}
-                    value={form.categoryId}
-                    onChange={(categoryId) => setForm((current) => ({ ...current, categoryId }))}
-                  />
-                </div>
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center justify-between gap-3">
-                  <Label htmlFor="bookmark-tags">标签</Label>
-                  <span className="text-xs text-muted-foreground">回车确认</span>
-                </div>
-                <div className="mt-1.5 rounded-md border border-input bg-transparent px-2 py-1.5 focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/50">
-                  {selectedTags.length > 0 ? (
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                      {selectedTags.map((item) => (
-                        <span
-                          key={item}
-                          className="inline-flex items-center gap-1 rounded-md bg-primary/10 px-2 py-1 text-xs font-medium text-primary"
-                        >
-                          #{item}
-                          <button
-                            type="button"
-                            className="rounded-sm text-primary/70 hover:text-primary"
-                            onClick={() => removeTag(item)}
-                            aria-label={`移除标签 ${item}`}
-                          >
-                            <X className="size-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  ) : null}
-                  <Input
-                    id="bookmark-tags"
-                    value={tagDraft}
-                    onChange={(event) => setTagDraft(event.target.value)}
-                    onKeyDown={(event) => {
-                      if (isComposingKey(event.nativeEvent)) return;
-                      if (event.key === 'Enter' || event.key === ',') {
-                        event.preventDefault();
-                        addTag(tagDraft);
-                      } else if (
-                        event.key === 'Backspace' &&
-                        !tagDraft &&
-                        selectedTags.length > 0
-                      ) {
-                        removeTag(selectedTags[selectedTags.length - 1]);
-                      }
-                    }}
-                    placeholder={
-                      selectedTags.length > 0 ? '继续添加标签' : '例如：开发、阅读、工具'
+                    selected={
+                      form.categoryId !== null
+                        ? { kind: 'categoryId', id: form.categoryId }
+                        : { kind: 'virtual', id: 'uncategorized' }
                     }
-                    className="h-8 border-0 px-1 shadow-none focus-visible:ring-0"
+                    virtualItems={UNCATEGORIZED_ITEM}
+                    onSelect={(selection) =>
+                      setForm((current) => ({
+                        ...current,
+                        categoryId: selection.kind === 'category' ? selection.category.id : null,
+                      }))
+                    }
+                    label="选择分类"
+                    placeholder="搜索分类或上级名称"
+                    className="mt-2 w-full"
                   />
                 </div>
-                {suggestedTags.length > 0 ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted-foreground">已有标签</span>
-                    {suggestedTags.map((item) => (
-                      <button
-                        key={item.slug}
-                        type="button"
-                        className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground transition hover:border-primary/45 hover:bg-primary/5 hover:text-primary"
-                        onClick={() => addTag(item.name)}
-                      >
-                        + {item.name}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
               </div>
               <div className="min-w-0">
                 <Label htmlFor="bookmark-description">描述</Label>
@@ -250,7 +180,7 @@ export function BookmarkForm({
               </div>
               <VisibilityField
                 value={form.visibility ?? defaults.data?.defaultBookmarkVisibility}
-                onChange={(visibility) => setForm((current) => ({ ...current, visibility }))}
+                onChange={setVisibility}
                 inherited={
                   availableCategories.find((item) => item.id === form.categoryId)
                     ?.effectiveVisibility === 'private'
@@ -268,7 +198,7 @@ export function BookmarkForm({
               bookmark.visibility === 'public' &&
               bookmark.categoryId !== form.categoryId ? (
                 <p className="text-sm text-muted-foreground">
-                  移动会重新计算权限；移出私有分类后，此书签可能公开。
+                  移出私有分类时将自动固化为私有，防止意外公开。
                 </p>
               ) : null}
               <Collapsible open={iconOpen} onOpenChange={setIconOpen}>

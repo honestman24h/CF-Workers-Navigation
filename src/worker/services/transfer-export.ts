@@ -1,11 +1,11 @@
-import type { CategorySystemKey, Visibility } from '../../shared/api/types';
+import type { Settings, Visibility } from '../../shared/api/types';
 import type { TransferLog } from '../observability';
 import type { ExportFormat, TransferBookmark, TransferCategory } from '../transfer/types';
 import type { Db } from '../types';
 
 import { sql } from 'drizzle-orm';
 
-import { decodeListCursor, encodeListCursor } from '../cursor';
+import { getSettings } from '../settings';
 import {
   HTML_EXPORT_HEADER,
   serializeHtmlBookmark,
@@ -18,11 +18,11 @@ const EXPORT_PAGE_SIZE = 300;
 type ExportCategory = {
   id: number;
   parentId: number | null;
-  systemKey: CategorySystemKey | null;
   name: string;
   slug: string;
   icon: string | null;
   visibility: Visibility;
+  sortOrder: number;
 };
 
 type ExportBookmarkRow = {
@@ -36,19 +36,17 @@ type ExportBookmarkRow = {
   sort_order: number;
   category_id: number | null;
   category_slug: string | null;
-  archived_at: string | null;
-  deleted_at: string | null;
-  tag_names: string;
 };
 
 function readExportCategories(db: Db): Promise<ExportCategory[]> {
   return db.all<ExportCategory>(sql`
-    SELECT id, parent_id AS parentId, system_key AS systemKey, name, slug, icon, visibility FROM categories
+    SELECT id, parent_id AS parentId, name, slug, icon, visibility, sort_order AS sortOrder
+    FROM categories
     ORDER BY sort_order, name COLLATE NOCASE, id
   `);
 }
 
-/** 启动前确认分类可读；不预扫描书签分页，也不保证后续下载成功。 */
+/** 启动前确认分类可读。 */
 export async function prepareTransferExport(db: Db, log?: TransferLog): Promise<void> {
   log?.phase('categories');
   try {
@@ -62,9 +60,6 @@ export async function prepareTransferExport(db: Db, log?: TransferLog): Promise<
 }
 
 function toTransferBookmark(row: ExportBookmarkRow): TransferBookmark {
-  // SQLite's json_group_array always produces JSON; the null entry of an
-  // untagged bookmark must not escape into the backup's tag list.
-  const names: unknown = JSON.parse(row.tag_names);
   return {
     title: row.title,
     visibility: row.visibility,
@@ -73,46 +68,27 @@ function toTransferBookmark(row: ExportBookmarkRow): TransferBookmark {
     iconUrl: row.icon_url,
     sortOrder: row.sort_order,
     categorySlug: row.category_slug,
-    tags: Array.isArray(names)
-      ? names.filter((name): name is string => typeof name === 'string')
-      : [],
-    archivedAt: row.archived_at,
-    deletedAt: row.deleted_at,
     addedAt: row.created_at,
   };
 }
 
-/** 全状态有界读取，避免按分类 N+1 查询突破 D1 Free 单次调用查询预算。 */
+/** 按主键递增游标有界分页读取，避免 N+1 查询。 */
 async function readExportPage(
   db: Db,
-  cursorValue?: string,
+  lastId = 0,
   log?: TransferLog,
 ): Promise<{
   rows: Array<{ id: number; categoryId: number | null; bookmark: TransferBookmark }>;
-  nextCursor: string | null;
+  nextLastId: number | null;
 }> {
-  const cursor = decodeListCursor(cursorValue);
-  const cursorCondition = cursor
-    ? sql`WHERE (b.created_at < ${cursor.createdAt} OR (b.created_at = ${cursor.createdAt} AND b.id < ${cursor.id}))`
-    : sql``;
-  const orderBy = sql`ORDER BY b.created_at DESC, b.id DESC`;
   const rows = await db.all<ExportBookmarkRow>(sql`
-    WITH bookmark_page AS MATERIALIZED (
-      SELECT b.id FROM bookmarks b
-      ${cursorCondition}
-      ${orderBy}
-      LIMIT ${EXPORT_PAGE_SIZE + 1}
-    )
     SELECT b.id, b.created_at, b.title, b.visibility, b.url, b.description,
-      b.icon_url, b.sort_order, b.category_id, c.slug AS category_slug, b.archived_at, b.deleted_at,
-      COALESCE(json_group_array(CASE WHEN t.id IS NULL THEN NULL ELSE t.name END), '[]') AS tag_names
+      b.icon_url, b.sort_order, b.category_id, c.slug AS category_slug
     FROM bookmarks b
-    INNER JOIN bookmark_page page ON page.id = b.id
-    LEFT JOIN bookmark_tags bt ON bt.bookmark_id = b.id
-    LEFT JOIN tags t ON t.id = bt.tag_id
     LEFT JOIN categories c ON c.id = b.category_id
-    GROUP BY b.id
-    ${orderBy}
+    WHERE b.id > ${lastId}
+    ORDER BY b.id ASC
+    LIMIT ${EXPORT_PAGE_SIZE + 1}
   `);
   const hasMore = rows.length > EXPORT_PAGE_SIZE;
   const slice = hasMore ? rows.slice(0, EXPORT_PAGE_SIZE) : rows;
@@ -124,8 +100,7 @@ async function readExportPage(
       categoryId: row.category_id,
       bookmark: toTransferBookmark(row),
     })),
-    nextCursor:
-      hasMore && last ? encodeListCursor({ createdAt: last.created_at, id: last.id }) : null,
+    nextLastId: hasMore && last ? last.id : null,
   };
 }
 
@@ -158,28 +133,29 @@ function streamText(chunks: AsyncGenerator<string>, log?: TransferLog): Readable
 async function* jsonExport(
   db: Db,
   categoriesList: ExportCategory[],
+  siteSettings: Settings,
   log?: TransferLog,
 ): AsyncGenerator<string> {
   const idToSlug = new Map(categoriesList.map((category) => [category.id, category.slug]));
   const exportedCategories: TransferCategory[] = categoriesList.map((category) => ({
     name: category.name,
     visibility: category.visibility,
-    ...(category.systemKey ? { systemKey: category.systemKey } : {}),
     slug: category.slug,
     icon: category.icon,
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
+    sortOrder: category.sortOrder,
   }));
-  yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
-  let cursor: string | undefined;
+  yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(siteSettings)},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
+  let lastId: number | null = 0;
   let first = true;
-  do {
-    const page = await readExportPage(db, cursor, log);
+  while (lastId !== null) {
+    const page = await readExportPage(db, lastId, log);
     if (page.rows.length > 0) {
       yield `${first ? '' : ','}${page.rows.map((entry) => JSON.stringify(entry.bookmark)).join(',')}`;
       first = false;
     }
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
+    lastId = page.nextLastId;
+  }
   yield ']}\n';
 }
 
@@ -188,18 +164,17 @@ async function* htmlExport(
   categoriesList: ExportCategory[],
   log?: TransferLog,
 ): AsyncGenerator<string> {
-  // 全表按固定页宽读取后在内存按分类分桶并按 (sortOrder, id) 正序排列，彻底消除按分类 N+1 查询。
   const byCategory = new Map<number | null, Array<{ id: number; bookmark: TransferBookmark }>>();
-  let cursor: string | undefined;
-  do {
-    const page = await readExportPage(db, cursor, log);
+  let lastId: number | null = 0;
+  while (lastId !== null) {
+    const page = await readExportPage(db, lastId, log);
     for (const entry of page.rows) {
       const bucket = byCategory.get(entry.categoryId);
       if (bucket) bucket.push({ id: entry.id, bookmark: entry.bookmark });
       else byCategory.set(entry.categoryId, [{ id: entry.id, bookmark: entry.bookmark }]);
     }
-    cursor = page.nextCursor ?? undefined;
-  } while (cursor);
+    lastId = page.nextLastId;
+  }
 
   const sortBucket = (items: Array<{ id: number; bookmark: TransferBookmark }>) =>
     items.sort((a, b) => (a.bookmark.sortOrder ?? 0) - (b.bookmark.sortOrder ?? 0) || a.id - b.id);
@@ -250,9 +225,12 @@ export async function exportTransferStream(
   try {
     const categoriesList = await readExportCategories(db);
     log?.count('categoriesRead', categoriesList.length);
+    const siteSettings = format === 'json' ? await getSettings(db) : null;
     log?.phase('stream');
     return streamText(
-      format === 'json' ? jsonExport(db, categoriesList, log) : htmlExport(db, categoriesList, log),
+      format === 'json'
+        ? jsonExport(db, categoriesList, siteSettings!, log)
+        : htmlExport(db, categoriesList, log),
       log,
     );
   } catch (error) {

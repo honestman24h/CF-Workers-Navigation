@@ -1,10 +1,4 @@
-import type {
-  Bookmark,
-  BootstrapPayload,
-  FaviconPreview,
-  PublicSettings,
-  Settings,
-} from '../../src/shared/api/types';
+import type { FaviconPreview, Settings, SnapshotPayload } from '../../src/shared/api/types';
 
 import { exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -82,13 +76,12 @@ describe('icon proxy & caching', () => {
     expect(authedPrivate.headers.get('Content-Security-Policy')).toContain('sandbox');
   });
 
-  it('falls back from failed direct icon to configured favicon proxy, caches public hits, and negative-caches 404s', async () => {
+  it('falls back from failed direct icon to built-in favicon proxy, caches public hits, and negative-caches 404s', async () => {
     await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
         faviconProxyEnabled: true,
-        faviconProxyUrl: 'https://icons-cdn.example.com/{domain}.png',
       }),
     });
 
@@ -102,7 +95,7 @@ describe('icon proxy & caching', () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const target = String(input);
       if (target.includes('broken.png')) return new Response('nope', { status: 404 });
-      if (target === 'https://icons-cdn.example.com/fallback-site.example.com.png') {
+      if (target === 'https://www.google.com/s2/favicons?domain=fallback-site.example.com&sz=64') {
         return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
       }
       return new Response(null, { status: 404 });
@@ -272,45 +265,37 @@ describe('icon proxy & caching', () => {
     expect(noIcon.iconProxyUrl).toBeNull();
   });
 
-  it('rotates pv digest immediately across public settings, bootstrap, bookmark detail, and favicon preview when faviconProxyUrl changes', async () => {
+  it('rotates pv digest immediately across snapshot and favicon preview when faviconProxyEnabled toggles', async () => {
     const bookmark = await createBookmark({
-      title: 'Template Rotation Site',
+      title: 'Proxy Toggle Site',
       url: 'https://rotate-pv.example.com',
+      iconUrl: 'https://rotate-pv.example.com/logo.png',
       visibility: 'public',
     });
-    const beforePublic = await apiJson<PublicSettings>('/settings/public');
     const pvOf = (proxyUrl: string | null | undefined) =>
       new URL(`https://example.com${proxyUrl ?? ''}`).searchParams.get('pv');
 
     const oldBookmarkPv = pvOf(bookmark.iconProxyUrl);
-    const oldEnginePv = pvOf(beforePublic.searchEngines[0]?.iconProxyUrl);
     expect(oldBookmarkPv).toMatch(/^[0-9a-f]{8}$/);
-    expect(oldEnginePv).toBe(oldBookmarkPv);
 
-    const saved = await apiJson<Settings>('/settings', {
+    await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
-        faviconProxyUrl: 'https://rotated-icons.example.com/v2/{domain}.png',
+        faviconProxyEnabled: false,
       }),
     });
-    const newEnginePv = pvOf(saved.searchEngines[0]?.iconProxyUrl);
-    expect(newEnginePv).toMatch(/^[0-9a-f]{8}$/);
-    expect(newEnginePv).not.toBe(oldEnginePv);
 
-    const [afterPublic, afterBookmark, afterBootstrap, afterPreview] = await Promise.all([
-      apiJson<PublicSettings>('/settings/public'),
-      apiJson<Bookmark>(`/bookmarks/${bookmark.id}`, { headers: authOnlyHeaders }),
-      apiJson<BootstrapPayload>('/bootstrap?category=uncategorized', { headers: authOnlyHeaders }),
+    const [afterSnapshot, afterPreview] = await Promise.all([
+      apiJson<SnapshotPayload>('/snapshot', { headers: authOnlyHeaders }),
       apiJson<FaviconPreview>('/bookmarks/favicon?url=https%3A%2F%2Frotate-pv.example.com', {
         headers: authOnlyHeaders,
       }),
     ]);
 
-    expect(pvOf(afterPublic.searchEngines[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBookmark.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBootstrap.settings.searchEngines[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterBootstrap.initialFeeds[0]?.page.items[0]?.iconProxyUrl)).toBe(newEnginePv);
-    expect(pvOf(afterPreview.iconProxyUrl)).toBe(newEnginePv);
+    const newPv = pvOf(afterSnapshot.bookmarks.find((b) => b.id === bookmark.id)?.iconProxyUrl);
+    expect(newPv).toBe('off');
+    expect(newPv).not.toBe(oldBookmarkPv);
+    expect(afterPreview.iconProxyUrl).toBeNull();
   });
 });

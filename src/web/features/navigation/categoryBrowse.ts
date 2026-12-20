@@ -21,7 +21,7 @@ export function flattenCategoryTree(nodes: readonly CategoryNode[]): CategoryNod
   return flat;
 }
 
-/** 解析首页默认入口分类：优先内置「常用」，否则退回首个可见一级分类。 */
+/** 解析首页默认入口分类：返回首个可见一级分类。 */
 export function findDefaultRoot(roots: CategoryNode[]): CategoryNode | undefined {
   return findDefaultRootCategory(roots);
 }

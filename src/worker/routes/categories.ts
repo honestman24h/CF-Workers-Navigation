@@ -7,7 +7,6 @@ import { handleServiceError, idParamSchema, parseJson } from '../http';
 import {
   createCategory,
   deleteCategory,
-  listCategories,
   reorderCategories,
   updateCategory,
 } from '../services/categories';
@@ -30,8 +29,6 @@ const reorderSchema = z.object({
 });
 
 const categoriesRoutes = new Hono<AppEnv>();
-
-categoriesRoutes.get('/', async (c) => c.json(await listCategories(c.get('db'), c.get('authed'))));
 
 categoriesRoutes.post('/', async (c) => {
   const body = await parseJson(c);

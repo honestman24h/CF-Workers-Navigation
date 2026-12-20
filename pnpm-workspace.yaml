@@ -6,4 +6,4 @@ allowBuilds:
 
 # GHSA-jp82-f5mq-hwhp: keep Router's transitive deserializer on a patched version.
 overrides:
-  seroval: 1.6.9
+  seroval: '>=1.6.9'

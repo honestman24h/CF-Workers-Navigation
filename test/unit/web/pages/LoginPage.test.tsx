@@ -70,7 +70,7 @@ it('提交中禁用登录按钮，接口报错后展示错误并重新聚焦密�
   await fill(input, 'wrong-password');
   await click(submit);
 
-  expect(onSubmit).toHaveBeenCalledWith('wrong-password');
+  expect(onSubmit).toHaveBeenCalledWith('wrong-password', false);
   expect(submit.disabled).toBe(true);
   expect(submit.textContent?.trim()).toBe('登录中…');
 
@@ -83,13 +83,20 @@ it('提交中禁用登录按钮，接口报错后展示错误并重新聚焦密�
   expect(document.activeElement).toBe(input);
 });
 
-it('登录固定保留 7 天，表单只需输入密码', async () => {
+it('默认不勾选信任此设备，勾选后以 persistent=true 提交', async () => {
   const onSubmit = vi.fn().mockResolvedValue(undefined);
   app = await mount(<LoginPage onSubmit={onSubmit} />);
-  expect(app.container.querySelector('input[type="checkbox"]')).toBeNull();
-  expect(app.container.querySelector('select')).toBeNull();
-  expect(app.container.textContent).toContain('登录状态保留 7 天');
+  const checkbox = app.container.querySelector<HTMLInputElement>('#cabinet-persistent')!;
+  expect(checkbox).not.toBeNull();
+  expect(checkbox.type).toBe('checkbox');
+  expect(checkbox.checked).toBe(false);
+  expect(app.container.textContent).toContain('信任此设备（保持登录 7 天）');
   await fill(app.container.querySelector<HTMLInputElement>('#cabinet-password')!, 'password');
   await click(buttonWithText(app.container, '登录'));
-  expect(onSubmit).toHaveBeenCalledExactlyOnceWith('password');
+  expect(onSubmit).toHaveBeenCalledWith('password', false);
+
+  await click(checkbox);
+  expect(checkbox.checked).toBe(true);
+  await click(buttonWithText(app.container, '登录'));
+  expect(onSubmit).toHaveBeenLastCalledWith('password', true);
 });

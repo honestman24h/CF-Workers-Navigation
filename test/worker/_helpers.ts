@@ -1,38 +1,72 @@
-import type { Bookmark, BookmarkPage, Category, Tag } from '../../src/shared/api/types';
+import type { Bookmark, Category, SnapshotPayload } from '../../src/shared/api/types';
 
 import { env, exports } from 'cloudflare:workers';
 import { expect } from 'vitest';
 
 export const API = 'https://example.com/api/v1';
 
-export const adminHeaders = {
-  Authorization: 'Bearer dev-password',
+export const adminHeaders: Record<string, string> = {
+  Origin: 'https://example.com',
   'Content-Type': 'application/json',
 };
 
-export const authOnlyHeaders = {
-  Authorization: 'Bearer dev-password',
+export const authOnlyHeaders: Record<string, string> = {
+  Origin: 'https://example.com',
 };
 
-export async function resetDatabase(db: D1Database = env.DB) {
+let loginIpCounter = 0;
+
+function nextLoginIp(): string {
+  loginIpCounter += 1;
+  const hi = Math.floor(loginIpCounter / 250) % 250;
+  const lo = (loginIpCounter % 250) + 1;
+  return `198.51.${hi}.${lo}`;
+}
+
+export async function loginAdminCookie(options?: {
+  persistent?: boolean;
+  userAgent?: string;
+  ip?: string;
+}): Promise<string> {
+  const res = await apiFetch('/auth/login', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://example.com',
+      'CF-Connecting-IP': options?.ip ?? nextLoginIp(),
+      ...(options?.userAgent ? { 'User-Agent': options.userAgent } : {}),
+    },
+    body: JSON.stringify({
+      password: 'dev-password',
+      persistent: options?.persistent ?? true,
+    }),
+  });
+  expect(res.status).toBe(200);
+  const setCookie = res.headers.get('Set-Cookie');
+  expect(setCookie).toBeTruthy();
+  return setCookie!.split(';')[0];
+}
+
+export async function resetDatabase(options: { authenticate?: boolean; db?: D1Database } = {}) {
+  const db = options.db ?? env.DB;
   await db.batch([
     db.prepare('DELETE FROM auth_sessions'),
-    db.prepare('DELETE FROM bookmark_tags'),
     db.prepare('DELETE FROM bookmarks'),
-    db.prepare('DELETE FROM tags'),
     db.prepare('DELETE FROM settings'),
-    db.prepare('DELETE FROM categories WHERE system_key IS NULL'),
+    db.prepare('DELETE FROM categories'),
     db.prepare(
-      `UPDATE categories
-       SET name = '常用',
-           slug = 'common',
-           icon = 'Star',
-           parent_id = NULL,
-           sort_order = 0,
-           visibility = 'public'
-       WHERE system_key = 'common'`,
+      `INSERT INTO categories (name, slug, icon, parent_id, sort_order, visibility)
+       VALUES ('常用', 'common', 'Star', NULL, 0, 'public')`,
     ),
   ]);
+  if (options.authenticate === false) {
+    delete adminHeaders.Cookie;
+    delete authOnlyHeaders.Cookie;
+  } else {
+    const cookie = await loginAdminCookie({ persistent: true, userAgent: 'WorkerTest/1.0' });
+    adminHeaders.Cookie = cookie;
+    authOnlyHeaders.Cookie = cookie;
+  }
 }
 
 export function apiFetch(path: string, init?: RequestInit) {
@@ -51,6 +85,10 @@ export async function apiJson<T>(
     expect(res.status, `Unexpected status for ${path}: ${body}`).toBe(expectedStatus);
   }
   return res.json<T>();
+}
+
+export async function getSnapshot(headers?: HeadersInit): Promise<SnapshotPayload> {
+  return apiJson<SnapshotPayload>('/snapshot', { headers });
 }
 
 export async function createCategory(
@@ -81,7 +119,6 @@ export async function createBookmark(
     iconUrl?: string | null;
     categoryId?: number | null;
     visibility?: 'public' | 'private';
-    tags?: string[];
   },
   headers: HeadersInit = adminHeaders,
 ) {
@@ -94,44 +131,4 @@ export async function createBookmark(
     },
     201,
   );
-}
-
-export async function createTag(name: string, headers: HeadersInit = adminHeaders) {
-  return apiJson<Tag>(
-    '/tags',
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ name }),
-    },
-    201,
-  );
-}
-
-export async function listCategories(headers: HeadersInit = adminHeaders): Promise<Category[]> {
-  return apiJson<Category[]>('/categories', { headers });
-}
-
-export async function listTags(headers: HeadersInit = adminHeaders): Promise<Tag[]> {
-  return apiJson<Tag[]>('/tags', { headers });
-}
-
-export async function listBookmarks(
-  query = '',
-  headers: HeadersInit = adminHeaders,
-): Promise<{ response: Response; page: BookmarkPage }> {
-  const response = await apiFetch(`/bookmarks${query}`, { headers });
-  return { response, page: await response.json<BookmarkPage>() };
-}
-
-export async function searchBookmarks(
-  query: string,
-  options: Record<string, string> = {},
-  headers: HeadersInit = adminHeaders,
-): Promise<{ response: Response; page: BookmarkPage | null }> {
-  const endpoint = new URL(`${API}/bookmarks/search`);
-  endpoint.searchParams.set('q', query);
-  for (const [key, value] of Object.entries(options)) endpoint.searchParams.set(key, value);
-  const response = await exports.default.fetch(endpoint, { headers });
-  return { response, page: response.ok ? await response.json<BookmarkPage>() : null };
 }

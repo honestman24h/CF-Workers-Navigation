@@ -1,9 +1,8 @@
-import type { CategorySystemKey } from '../../shared/api/types';
+import type { Settings } from '../../shared/api/types';
 
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
-import { COMMON_CATEGORY_SYSTEM_KEY } from '../../shared/category-rules';
-import { dedupeTagNames } from '../../shared/tags';
+import { settingsFieldsSchema } from '../settings';
 import { slugify } from '../slug';
 import { isHttpUrl } from '../validation';
 import { normalizeSqliteTimestamp } from './time';
@@ -11,7 +10,6 @@ import { normalizeSqliteTimestamp } from './time';
 const MAX_TITLE_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 2000;
 const MAX_CATEGORY_NAME_LENGTH = 40;
-const MAX_TAG_NAME_LENGTH = 40;
 const MAX_URL_LENGTH = 2048;
 
 function visibility(value: unknown): 'public' | 'private' | undefined {
@@ -47,12 +45,6 @@ function normalizeIconUrl(value: unknown): string | null {
   return isHttpUrl(trimmed) ? trimmed : null;
 }
 
-function normalizeTags(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  const rawNames = value.filter((raw): raw is string => typeof raw === 'string');
-  return dedupeTagNames(rawNames, { maxLength: MAX_TAG_NAME_LENGTH, limit: 30 });
-}
-
 function normalizeCategorySlug(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const slug = slugify(value.trim()).slice(0, 64);
@@ -74,18 +66,22 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
     return null;
   }
   const slug = normalizeCategorySlug(record.slug) ?? '';
-  const systemKey: CategorySystemKey | undefined =
-    record.systemKey === COMMON_CATEGORY_SYSTEM_KEY ? COMMON_CATEGORY_SYSTEM_KEY : undefined;
+  const sortOrder =
+    typeof record.sortOrder === 'number' &&
+    Number.isInteger(record.sortOrder) &&
+    record.sortOrder >= 0
+      ? record.sortOrder
+      : undefined;
   return {
     name,
     slug,
     visibility: visibility(record.visibility),
-    ...(systemKey ? { systemKey } : {}),
     icon:
       typeof record.icon === 'string' && record.icon.trim()
         ? record.icon.trim().slice(0, 40)
         : null,
     parentSlug: normalizeCategorySlug(record.parentSlug),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
   };
 }
 
@@ -111,7 +107,6 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
         ? null
         : undefined;
   const iconUrl = normalizeIconUrl(record.iconUrl);
-  const isPinned = typeof record.isPinned === 'boolean' ? record.isPinned : undefined;
   const sortOrder =
     typeof record.sortOrder === 'number' &&
     Number.isInteger(record.sortOrder) &&
@@ -119,8 +114,6 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
       ? record.sortOrder
       : undefined;
   const addedAt = normalizeSqliteTimestamp(record.addedAt);
-  const archivedAt = normalizeSqliteTimestamp(record.archivedAt);
-  const deletedAt = normalizeSqliteTimestamp(record.deletedAt);
 
   return {
     title,
@@ -128,12 +121,8 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
     visibility: visibility(record.visibility),
     description,
     iconUrl,
-    isPinned,
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     categorySlug: normalizeCategorySlug(record.categorySlug),
-    tags: normalizeTags(record.tags),
-    archivedAt,
-    deletedAt,
     addedAt,
   };
 }
@@ -141,11 +130,10 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
 /** 从已反序列化的 JSON 对象构建 TransferData，避免 format=auto 时重复全量 JSON.parse。 */
 export function parseJsonObject(parsed: unknown): TransferData {
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('旧分类格式已不再支持，请使用包含 bookmarks 的标签备份');
+    throw new Error('旧分类格式已不再支持，请使用包含 bookmarks 的 JSON 备份');
   }
 
   const record = parsed as Record<string, unknown>;
-  // 旧分类树：分类节点带 children / bookmarks 数组；新分类是扁平的 name/slug/parentSlug。
   const isLegacyTree =
     Array.isArray(record.categories) &&
     record.categories.some(
@@ -156,7 +144,7 @@ export function parseJsonObject(parsed: unknown): TransferData {
           Array.isArray((item as Record<string, unknown>).bookmarks)),
     );
   if (isLegacyTree) {
-    throw new Error('旧分类格式已不再支持，请使用包含 bookmarks 的标签备份');
+    throw new Error('旧分类格式已不再支持，请使用包含 bookmarks 的 JSON 备份');
   }
   if (record.categories !== undefined && !Array.isArray(record.categories)) {
     throw new Error('分类字段格式有误');
@@ -177,11 +165,33 @@ export function parseJsonObject(parsed: unknown): TransferData {
     .filter((bookmark): bookmark is TransferBookmark => bookmark !== null);
   if (bookmarks.length === 0 && errors.length > 0) throw new Error(errors[0]);
 
+  let settings: Partial<Settings> | undefined;
+  if (record.settings !== undefined) {
+    if (
+      record.settings === null ||
+      typeof record.settings !== 'object' ||
+      Array.isArray(record.settings)
+    ) {
+      throw new Error('站点设置字段格式有误');
+    }
+    const parsedSettings = settingsFieldsSchema.safeParse(record.settings);
+    if (!parsedSettings.success) {
+      const firstIssue = parsedSettings.error.issues[0];
+      throw new Error(
+        firstIssue ? `站点设置字段有误：${firstIssue.message}` : '站点设置字段格式有误',
+      );
+    }
+    if (Object.keys(parsedSettings.data).length > 0) {
+      settings = parsedSettings.data;
+    }
+  }
+
   return {
     version: record.version === 2 ? 2 : 1,
     sourceFormat: 'json',
     exportedAt:
       typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
+    ...(settings ? { settings } : {}),
     categories,
     bookmarks,
   };

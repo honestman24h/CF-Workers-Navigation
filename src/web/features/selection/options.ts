@@ -1,6 +1,4 @@
-import type { Tag } from '@shared/api/types';
-
-/** 平级单选搜索选项数据与匹配规则（用于标签等扁平列表，与两层分类树解耦）。 */
+/** 平级单选搜索选项数据与匹配规则。 */
 export type SelectOption = {
   value: string;
   label: string;
@@ -18,25 +16,6 @@ export type SearchSelectProps = {
   id?: string;
   className?: string;
 };
-
-/** 按关联书签数降序排列标签，计数相同时按名称和 id 稳定排序。 */
-export function sortTagsByPopularity(tags: Tag[]): Tag[] {
-  return tags.toSorted(
-    (a, b) =>
-      b.bookmarkCount - a.bookmarkCount ||
-      a.name.localeCompare(b.name, 'zh-Hans-CN') ||
-      a.id - b.id,
-  );
-}
-
-export function tagOptions(tags: Tag[], includeCounts = false): SelectOption[] {
-  return tags.map((tag) => ({
-    value: tag.slug,
-    label: tag.name,
-    keywords: tag.slug !== tag.name ? tag.slug : undefined,
-    hint: includeCounts ? String(tag.bookmarkCount) : undefined,
-  }));
-}
 
 export function optionLabel(option: SelectOption): string {
   return option.label;

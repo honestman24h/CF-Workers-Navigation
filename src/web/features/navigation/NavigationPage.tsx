@@ -1,14 +1,12 @@
-import type { Bookmark, BookmarkInput } from '@shared/api/types';
+import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
 
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useStore } from 'jotai';
 import {
   ArrowRight,
-  Command,
-  Globe,
+  FolderPlus,
   Grid3x3,
-  LayoutDashboard,
   LayoutGrid,
+  LockKeyhole,
   LogIn,
   LogOut,
   Menu as MenuIcon,
@@ -16,20 +14,12 @@ import {
   PanelLeftOpen,
   Plus,
   Search,
+  Settings,
+  WifiOff,
   X,
 } from 'lucide-react';
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { api } from '@/api/client';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { pushToast } from '@/components/ui/toast';
 import {
@@ -41,48 +31,31 @@ import {
 } from '@/components/ui/tooltip';
 import { useAuthContext } from '@/features/auth/useAuthContext';
 import { useBookmarkMutations } from '@/features/bookmarks/useBookmarkMutations';
-import { consumeBootstrapSnapshot, readBootstrapSnapshot } from '@/features/bootstrap/store';
 import { buildCategoryTree, descendantTotals } from '@/features/categories/tree';
+import { useCategoryMutations } from '@/features/categories/useCategoryMutations';
 import { BrandIcon } from '@/features/layout/BrandIcon';
-import { AppearancePopover } from '@/features/settings/ThemePaletteControls';
-import { useApiData } from '@/hooks/useApiData';
-import { useAppearance, useTheme } from '@/hooks/useAppearance';
-import { useSettings } from '@/hooks/useSettings';
-import {
-  canFocusSearch,
-  isCommandPaletteShortcut,
-  isComposingKey,
-  isSidebarToggleShortcut,
-} from '@/lib/keyboard';
+import { ThemeModePopover } from '@/features/settings/ThemePaletteControls';
+import { useSnapshot } from '@/features/snapshot/useSnapshot';
+import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/useAppearance';
+import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
-import { canUseViewTransition, ensureValidFocus, runViewTransition } from '@/lib/viewTransition';
-import {
-  buildSearchUrl,
-  DEFAULT_SEARCH_ENGINES,
-  looksLikeUrl,
-  normalizeNavigateUrl,
-  parseBangQuery,
-} from '@shared/search';
-import { findTagMatch, isSameTag, resolveTagFilterSlug } from '@shared/tags';
+import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
+import { filterSnapshotBookmarks } from '@shared/bookmarks';
 
-import { createBookmarkFeedCache } from './bookmarkFeedCache';
 import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
-import { CategoryGroups } from './CategoryGroups';
+import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
 import { CategoryNavTree } from './CategoryNavTree';
 import { FrontButton } from './controls';
-import { FrontTagFilterBar } from './FrontTagFilterBar';
 import { NavigationMenu } from './NavigationMenu';
-import { type SearchMode } from './search';
-import { useBookmarkFeed } from './useBookmarkFeed';
 import { useCategoryBrowse } from './useCategoryBrowse';
 
 const loadBookmarkForm = () => import('@/features/bookmarks/BookmarkForm');
 const BookmarkForm = lazy(() =>
   loadBookmarkForm().then((module) => ({ default: module.BookmarkForm })),
 );
-const loadCommandPalette = () => import('./CommandPalette');
-const CommandPalette = lazy(() =>
-  loadCommandPalette().then((module) => ({ default: module.CommandPalette })),
+const loadCategoryFormDialog = () => import('@/features/categories/CategoryFormDialog');
+const CategoryFormDialog = lazy(() =>
+  loadCategoryFormDialog().then((module) => ({ default: module.CategoryFormDialog })),
 );
 const loadFrontCategoryDrawer = () => import('./FrontCategoryDrawer');
 const FrontCategoryDrawer = lazy(() =>
@@ -95,7 +68,12 @@ type EditorState =
   | { kind: 'edit'; bookmark: Bookmark }
   | null;
 
-/** 认证身份变化时立即卸载全部列表、索引与编辑草稿。 */
+type CategoryEditorState =
+  | { kind: 'new'; parentId: number | null }
+  | { kind: 'edit'; category: Category }
+  | null;
+
+/** 认证身份变化时立即卸载全部列表与编辑草稿。 */
 export function NavigationPage() {
   const auth = useAuthContext();
   return <NavigationSurface key={auth.authed ? 'admin' : 'public'} />;
@@ -104,52 +82,33 @@ export function NavigationPage() {
 function NavigationSurface() {
   const auth = useAuthContext();
   const { theme, resolvedTheme, setTheme } = useTheme();
-  const {
-    palette,
-    setPalette,
-    customPaletteColor,
-    setCustomPaletteColor,
-    density,
-    setDensity,
-    frontSidebarOpen: sidebarOpen,
-    setFrontSidebarOpen: setSidebarOpen,
-  } = useAppearance();
+  const { density, setDensity, sidebarOpen, setSidebarOpen } = useAppearance();
+  const effectiveSite = useEffectiveSiteAppearance();
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => !prev);
   }, [setSidebarOpen]);
   const navigate = useNavigate();
-  const store = useStore();
-  const [initialBootstrap] = useState(() => readBootstrapSnapshot(store, auth.authed));
+
   const [composing, setComposing] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMounted, setDrawerMounted] = useState(false);
-  const [commandOpen, setCommandOpen] = useState(false);
-  const [commandMounted, setCommandMounted] = useState(false);
-  const [version, setVersion] = useState(0);
-  const [feedCache] = useState(() => {
-    const cache = createBookmarkFeedCache();
-    if (initialBootstrap) {
-      cache.hydrateEntries(initialBootstrap.initialFeeds);
-    }
-    return cache;
-  });
   const [editor, setEditor] = useState<EditorState>(null);
-  const [pendingTrash, setPendingTrash] = useState<Bookmark | null>(null);
+  const [categoryEditor, setCategoryEditor] = useState<CategoryEditorState>(null);
+  const [pendingDelete, setPendingDelete] = useState<Bookmark | null>(null);
+  const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const [highlighted, setHighlighted] = useState(-1);
   const alive = useRef(true);
+
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (!initialBootstrap) return;
-    consumeBootstrapSnapshot(store, initialBootstrap);
-  }, [store, initialBootstrap]);
+
   useEffect(() => {
     if (!auth.authed) return;
     const preload = () => {
@@ -162,12 +121,10 @@ function NavigationSurface() {
     const id = window.setTimeout(preload, 300);
     return () => window.clearTimeout(id);
   }, [auth.authed]);
+
   useEffect(() => {
     if (drawerOpen) setDrawerMounted(true);
   }, [drawerOpen]);
-  useEffect(() => {
-    if (commandOpen) setCommandMounted(true);
-  }, [commandOpen]);
 
   const logout = useCallback(async () => {
     if (logoutPending.current) return;
@@ -182,104 +139,104 @@ function NavigationSurface() {
       if (alive.current) setLoggingOut(false);
     }
   }, [auth]);
+
   const unauthorized = useCallback(() => {
     void logout();
   }, [logout]);
-  const {
-    settings,
-    loading: settingsLoading,
-    error: settingsError,
-    retry: retrySettings,
-  } = useSettings(unauthorized);
-  const loadCategories = useCallback((signal: AbortSignal) => api.getCategories(signal), []);
-  const loadTags = useCallback((signal: AbortSignal) => api.getTags(signal), []);
-  const categories = useApiData(loadCategories, {
-    initialData: initialBootstrap?.categories,
+
+  const snapshot = useSnapshot({
+    authed: auth.authed,
+    allowPrivateFallback: Boolean(auth.offline),
     onUnauthorized: unauthorized,
   });
-  const tags = useApiData(loadTags, {
-    initialData: initialBootstrap?.tags,
-    onUnauthorized: unauthorized,
-  });
-  const roots = useMemo(() => buildCategoryTree(categories.data ?? []), [categories.data]);
-  const totals = useMemo(() => descendantTotals(categories.data ?? []), [categories.data]);
-  const browse = useCategoryBrowse(roots, Boolean(categories.data));
-  const { search, mode, searching, update, fallbackUncategorized } = browse;
+  const roots = useMemo(() => buildCategoryTree(snapshot.categories), [snapshot.categories]);
+  const totals = useMemo(() => descendantTotals(snapshot.categories), [snapshot.categories]);
+  const browse = useCategoryBrowse(roots, snapshot.data !== null);
+  const { search, update, fallbackUncategorized } = browse;
+
   const [draft, setDraft] = useState(search.q ?? '');
-  const engines = settings?.searchEngines.length ? settings.searchEngines : DEFAULT_SEARCH_ENGINES;
-  const engineId = search.engine ?? settings?.defaultEngineId ?? engines[0]?.id;
-  const bang = parseBangQuery(draft, engines);
-  const engine = engines.find((item) => item.id === (bang.engineId ?? engineId));
-  const results = useBookmarkFeed({
-    coordinator: feedCache,
-    query: searching ? search.q : undefined,
-    tag: searching ? search.tag : undefined,
-    untagged: searching ? search.untagged : undefined,
-    category: search.category ?? (fallbackUncategorized ? 'uncategorized' : undefined),
-    cacheVisited: true,
-    enabled:
-      (searching || search.category === 'uncategorized' || fallbackUncategorized) &&
-      (!search.category || search.category === 'uncategorized' || Boolean(categories.data)) &&
-      !browse.invalidCategory,
-    version,
-    onUnauthorized: unauthorized,
-  });
+  const activeQuery = draft.trim() || undefined;
+  const searching = Boolean(activeQuery);
 
-  const snapshotVersion = useSyncExternalStore(
-    feedCache.subscribeSnapshots,
-    feedCache.getSnapshotVersion,
-  );
+  // 本地毫秒级过滤整站快照（支持两层分类范围与关键词匹配标题、简介与网址）
+  const filteredBookmarks = useMemo(() => {
+    if (searching) {
+      return filterSnapshotBookmarks(snapshot.bookmarks, { query: activeQuery });
+    }
+    if (search.category === 'uncategorized' || fallbackUncategorized) {
+      return filterSnapshotBookmarks(snapshot.bookmarks, { uncategorized: true });
+    }
+    return snapshot.bookmarks;
+  }, [snapshot.bookmarks, searching, activeQuery, search.category, fallbackUncategorized]);
 
-  // 汇总当前已加载/缓存的书签，供命令面板默认展示（订阅快照版本号保证始终最新）。
-  const recentBookmarks = useMemo(() => {
-    void snapshotVersion;
-    return feedCache.collectRecentBookmarks(results.items);
-  }, [results.items, feedCache, snapshotVersion]);
+  const siteTitle = snapshot.settings?.siteTitle || effectiveSite.siteTitle || '书签柜';
+  const siteSubtitle =
+    snapshot.settings?.siteSubtitle ?? effectiveSite.siteSubtitle ?? '精选个人与公开分享网站导航';
+  const isAllPrivateGuestEmpty =
+    !auth.authed &&
+    snapshot.data !== null &&
+    snapshot.categories.length === 0 &&
+    snapshot.bookmarks.length === 0 &&
+    !searching;
 
   const effectiveResolvedTheme = resolvedTheme ?? (theme === 'dark' ? 'dark' : 'light');
-
-  const currentScopeLabel =
-    browse.root?.name ??
-    (search.category === 'uncategorized' || fallbackUncategorized ? '未分类' : '书签柜');
+  const currentScopeLabel = isAllPrivateGuestEmpty
+    ? siteTitle
+    : (browse.root?.name ??
+      (search.category === 'uncategorized' || fallbackUncategorized ? '未分类' : siteTitle));
 
   useEffect(() => {
-    document.title = searching
-      ? '站内搜索 · 书签柜'
-      : !search.category && browse.root
-        ? '书签柜'
-        : currentScopeLabel !== '书签柜'
-          ? `${currentScopeLabel} · 书签柜`
-          : '书签柜';
-  }, [searching, search.category, browse.root, currentScopeLabel]);
+    document.title = isAllPrivateGuestEmpty
+      ? siteTitle
+      : searching
+        ? `站内搜索 · ${siteTitle}`
+        : !search.category && browse.root
+          ? siteTitle
+          : currentScopeLabel !== siteTitle
+            ? `${currentScopeLabel} · ${siteTitle}`
+            : siteTitle;
+  }, [
+    isAllPrivateGuestEmpty,
+    searching,
+    search.category,
+    browse.root,
+    currentScopeLabel,
+    siteTitle,
+  ]);
+
   useEffect(() => {
     setDraft(search.q ?? '');
     setHighlighted(-1);
-  }, [search.q, search.tag, search.untagged, search.category, mode]);
+  }, [search.q, search.category]);
+
   useEffect(() => {
     if (composing || draft.trim() === (search.q ?? '')) return;
     const timer = window.setTimeout(() => {
-      void update((prev) => ({ ...prev, mode, q: draft.trim() || undefined }), true);
-    }, 250);
+      void update((prev) => ({ ...prev, q: draft.trim() || undefined }), true);
+    }, 200);
     return () => window.clearTimeout(timer);
-  }, [draft, search.q, mode, update, composing]);
+  }, [draft, search.q, update, composing]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (isCommandPaletteShortcut(event)) {
-        if (editor !== null || pendingTrash !== null) return;
-        event.preventDefault();
-        setCommandOpen((prev) => !prev);
-        return;
-      }
       if (isSidebarToggleShortcut(event)) {
-        if (editor !== null || pendingTrash !== null || commandOpen || drawerOpen) return;
+        if (
+          editor !== null ||
+          categoryEditor !== null ||
+          pendingDelete !== null ||
+          pendingCategoryDelete !== null ||
+          drawerOpen
+        )
+          return;
         event.preventDefault();
         toggleSidebar();
         return;
       }
       if (
         editor === null &&
-        pendingTrash === null &&
-        !commandOpen &&
+        categoryEditor === null &&
+        pendingDelete === null &&
+        pendingCategoryDelete === null &&
         !drawerOpen &&
         canFocusSearch(event)
       ) {
@@ -289,97 +246,97 @@ function NavigationSurface() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editor, pendingTrash, commandOpen, drawerOpen, toggleSidebar]);
-
-  const previousModeRef = useRef(mode);
-  useEffect(() => {
-    if (previousModeRef.current === mode) return;
-    previousModeRef.current = mode;
-    ensureValidFocus();
-  }, [mode]);
+  }, [editor, categoryEditor, pendingDelete, pendingCategoryDelete, drawerOpen, toggleSidebar]);
 
   function selectCategory(category?: string) {
     void browse.selectCategory(category, draft);
   }
-  function selectMode(next: SearchMode, trigger?: HTMLElement | null) {
-    void update({ ...search, mode: next, q: draft.trim() || undefined }, false, {
-      viewTransition: true,
-      focusFallback: trigger,
-    });
-  }
   function clearSearch() {
     setDraft('');
-    update({ ...search, mode, q: undefined, tag: undefined, untagged: undefined }, true);
+    void update({ ...search, q: undefined }, true);
   }
-  function selectTagFilter(next: { tag?: string; untagged?: boolean }) {
-    void update({
-      ...search,
-      mode: 'site',
-      q: draft.trim() || undefined,
-      tag: next.tag,
-      untagged: next.untagged,
-    });
-  }
-  function selectTagByName(tagName: string) {
-    const nextTag = resolveTagFilterSlug(tagName, tags.data);
-    const activeMatched =
-      search.tag !== undefined &&
-      (isSameTag(search.tag, nextTag) || isSameTag(search.tag, tagName));
-    selectTagFilter({ tag: activeMatched ? undefined : nextTag, untagged: undefined });
-  }
-  const activeTagLabel = useMemo(() => {
-    if (!search.tag) return undefined;
-    return findTagMatch(tags.data, search.tag)?.name ?? search.tag;
-  }, [tags.data, search.tag]);
 
   const mutations = useBookmarkMutations({
-    onContentChange(change) {
-      if (change.kind === 'created' || change.kind === 'updated') {
-        feedCache.apply(change.bookmark);
-        setVersion((value) => value + 1);
-      } else if (
-        change.kind === 'copied' ||
-        change.kind === 'trashed' ||
-        change.kind === 'deleted'
-      ) {
-        setVersion((value) => value + 1);
-      }
+    onContentChange() {
+      snapshot.refresh();
     },
-    invalidateTags: tags.refresh,
-    invalidateCategories: categories.refresh,
     onSuccess(change) {
       if (!alive.current) return;
-      if (change.kind === 'copied') {
-        pushToast(`已复制到「${change.bookmark.categoryName ?? '未分类'}」`, 'success');
-      } else if (change.kind === 'created' || change.kind === 'updated') {
+      if (change.kind === 'created' || change.kind === 'updated') {
         setEditor(null);
         pushToast('书签已保存', 'success');
-      } else if (change.kind === 'trashed') {
-        setPendingTrash(null);
-        pushToast('已移入回收站，可在后台恢复', 'success');
+      } else if (change.kind === 'deleted') {
+        setPendingDelete(null);
+        pushToast('书签已删除', 'success');
       }
     },
     onError(message) {
       if (alive.current) pushToast(message, 'error');
     },
   });
+
+  const categoryMutations = useCategoryMutations({
+    onRefresh: snapshot.refresh,
+    onSuccess: (message) => {
+      if (alive.current) pushToast(message, 'success');
+    },
+    onError: (message) => {
+      if (alive.current) pushToast(message, 'error');
+    },
+    onUnauthorized: unauthorized,
+  });
+
+  const categoryActions: CategoryManageActions = useMemo(
+    () => ({
+      busy: categoryMutations.busy,
+      onCreate: (parentId) => setCategoryEditor({ kind: 'new', parentId }),
+      onEdit: (category) => setCategoryEditor({ kind: 'edit', category }),
+      onToggleVisibility: (category) => void categoryMutations.toggleVisibility(category),
+      onDelete: (category) => setPendingCategoryDelete(category),
+      onReorder: (parentId, orderedIds, rollbackIds) => {
+        void categoryMutations.reorder(orderedIds, rollbackIds, (ids) =>
+          snapshot.applyCategoriesOrder(parentId, ids),
+        );
+      },
+    }),
+    [categoryMutations, snapshot.applyCategoriesOrder],
+  );
+
+  async function confirmDeleteCategory() {
+    if (!pendingCategoryDelete) return;
+    const target = pendingCategoryDelete;
+    const ok = await categoryMutations.remove(target);
+    if (ok && alive.current) {
+      setPendingCategoryDelete(null);
+      if (search.category === target.slug) {
+        void update({ ...search, category: undefined }, true);
+      }
+    }
+  }
+
+  const pendingCategoryDeleteMeta = useMemo(() => {
+    if (!pendingCategoryDelete) return null;
+    const childCount = snapshot.categories.filter(
+      (item) => item.parentId === pendingCategoryDelete.id,
+    ).length;
+    return { childCount, bookmarkCount: pendingCategoryDelete.bookmarkCount };
+  }, [pendingCategoryDelete, snapshot.categories]);
+
   const currentDefaultCategoryId = useMemo(() => {
     if (search.category === 'uncategorized' || fallbackUncategorized) return null;
     if (search.category) {
-      const matched = categories.data?.find((item) => item.slug === search.category);
+      const matched = snapshot.categories.find((item) => item.slug === search.category);
       if (matched) return matched.id;
     }
     return browse.root?.id ?? null;
-  }, [search.category, fallbackUncategorized, categories.data, browse.root]);
+  }, [search.category, fallbackUncategorized, snapshot.categories, browse.root]);
 
   const preloadEditor = useCallback(() => {
     void loadBookmarkForm();
   }, []);
-
   const openCreateBookmark = useCallback((categoryId: number | null) => {
     setEditor({ kind: 'new', categoryId });
   }, []);
-
   const notifyMessage = useCallback((message: string) => {
     pushToast(message, message.includes('失败') || message.includes('异常') ? 'error' : 'info');
   }, []);
@@ -387,52 +344,34 @@ function NavigationSurface() {
   async function saveBookmark(value: BookmarkInput) {
     await mutations.save(value, editor?.kind === 'edit' ? editor.bookmark.id : undefined);
   }
-  async function confirmTrashBookmark() {
-    if (!pendingTrash) return;
-    await mutations.changeState(pendingTrash.id, 'trash');
+  async function confirmDeleteBookmark() {
+    if (!pendingDelete) return;
+    await mutations.remove(pendingDelete.id);
   }
+
   const actions: BookmarkActions = {
     authed: auth.authed,
     density,
     pendingIds: mutations.pendingIds,
-    categories: categories.data ?? [],
-    tags: tags.data ?? [],
-    activeTag: search.tag,
-    cache: feedCache,
     onCreate: openCreateBookmark,
     onPreloadEditor: preloadEditor,
     onEdit: (bookmark) => setEditor({ kind: 'edit', bookmark }),
-    onCopy: (bookmark, categoryId) => mutations.copyToCategory(bookmark, categoryId),
-    onDelete: (bookmark) => setPendingTrash(bookmark),
-    onSelectTag: selectTagByName,
+    onToggleVisibility: (bookmark) => void mutations.toggleVisibility(bookmark),
+    onDelete: (bookmark) => setPendingDelete(bookmark),
     onSelectCategory: (slug) => selectCategory(slug),
+    onReorder: snapshot.applyBookmarksOrder,
+    onReorderCommitted: snapshot.refresh,
     onNotice: notifyMessage,
     onUnauthorized: unauthorized,
   };
-  const targetAvailable =
-    mode === 'site'
-      ? Boolean(draft.trim() || search.tag || search.untagged)
-      : Boolean(bang.query && (engine || (!bang.engineId && looksLikeUrl(draft))));
+
   function submitSearch() {
     if (composing) return;
-    if (mode === 'site') {
-      if (
-        searching &&
-        draft.trim() === (search.q ?? '') &&
-        highlighted >= 0 &&
-        results.items[highlighted]
-      ) {
-        openLink(results.items[highlighted].url);
-        return;
-      }
-      update({ ...search, mode, q: draft.trim() || undefined }, true);
+    if (searching && highlighted >= 0 && filteredBookmarks[highlighted]) {
+      openLink(filteredBookmarks[highlighted].url);
       return;
     }
-    if (!bang.engineId && looksLikeUrl(draft)) {
-      openLink(normalizeNavigateUrl(draft));
-      return;
-    }
-    if (bang.query && engine) openLink(buildSearchUrl(engine, bang.query));
+    void update({ ...search, q: activeQuery }, true);
   }
 
   const goLogin = useCallback(() => {
@@ -442,9 +381,86 @@ function NavigationSurface() {
       viewTransition: canUseViewTransition(),
     });
   }, [navigate]);
-  const goAdmin = useCallback(() => {
-    void navigate({ to: '/admin', viewTransition: canUseViewTransition() });
+  const goSettings = useCallback(() => {
+    void navigate({ to: '/settings', viewTransition: canUseViewTransition() });
   }, [navigate]);
+
+  if (isAllPrivateGuestEmpty) {
+    return (
+      <div className="front-surface flex min-h-dvh flex-col text-foreground">
+        <a href="#front-main" className="skip-link">
+          跳至主内容
+        </a>
+        <header className="glass-surface sticky top-0 z-30 border-b">
+          <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+            <Link
+              to="/"
+              search={{}}
+              className="flex min-w-0 items-center gap-2.5 rounded-xl text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+            >
+              <BrandIcon className="size-8 shrink-0" />
+              <strong className="truncate font-display text-sm font-semibold sm:text-base">
+                {siteTitle}
+              </strong>
+            </Link>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ThemeModePopover
+                theme={theme}
+                resolvedTheme={effectiveResolvedTheme}
+                setTheme={setTheme}
+                side="bottom"
+                align="end"
+                sideOffset={8}
+                triggerClassName="size-9 min-h-9 rounded-xl"
+              />
+              <FrontButton
+                tone="subtle"
+                aria-label="管理员登录"
+                onClick={goLogin}
+                className="min-h-9 gap-1.5 rounded-xl px-3 text-xs"
+              >
+                <LogIn aria-hidden="true" className="size-3.5" />
+                <span>登录</span>
+              </FrontButton>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center px-4 py-12 sm:px-6">
+          <section
+            aria-label={siteTitle}
+            className="glass-panel flex w-full flex-col items-center rounded-3xl border px-7 py-12 text-center sm:px-10"
+          >
+            <BrandIcon className="mb-5 size-14 rounded-2xl shadow-sm" />
+            <h1
+              id="front-main"
+              tabIndex={-1}
+              className="font-display text-2xl font-semibold tracking-tight text-foreground outline-none sm:text-3xl"
+            >
+              {siteTitle}
+            </h1>
+            {siteSubtitle ? (
+              <p className="mt-2.5 text-sm leading-6 text-muted-foreground sm:text-base">
+                {siteSubtitle}
+              </p>
+            ) : null}
+            <div className="mt-6 flex items-center gap-2 rounded-full border border-border/80 bg-background/55 px-3.5 py-1.5 text-xs text-muted-foreground">
+              <LockKeyhole aria-hidden="true" className="size-3.5 text-primary" />
+              <span>当前为纯个人空间，暂无公开分享的书签</span>
+            </div>
+            <FrontButton tone="primary" onClick={goLogin} className="mt-7 min-h-11 px-6">
+              <LogIn aria-hidden="true" className="size-4" />
+              <span>管理员登录</span>
+            </FrontButton>
+          </section>
+        </main>
+
+        <footer className="mx-auto flex w-full max-w-5xl items-center justify-center border-t border-border/70 px-4 py-4 text-xs text-muted-foreground sm:px-6">
+          <span>{siteTitle}</span>
+        </footer>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -458,8 +474,9 @@ function NavigationSurface() {
       <a href="#front-main" className="skip-link">
         跳至主内容
       </a>
-      {/* 移动端 / 平板端吸顶顶栏（< lg）：左侧打开分类抽屉，替代原横向滚动分类条 */}
-      <header className="glass-surface sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-5 lg:hidden">
+
+      {/* 移动端 / 平板端吸顶顶栏 */}
+      <header className="glass-surface sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b px-3 sm:px-5 lg:hidden">
         <div className="flex min-w-0 items-center gap-2">
           <FrontButton
             aria-label="打开分类导航"
@@ -478,7 +495,9 @@ function NavigationSurface() {
           >
             <BrandIcon className="size-8 shrink-0" />
             <div className="min-w-0">
-              <strong className="block truncate font-display text-sm font-semibold">书签柜</strong>
+              <strong className="block truncate font-display text-sm font-semibold">
+                {siteTitle}
+              </strong>
               <span className="block truncate text-[0.6875rem] text-muted-foreground">
                 {currentScopeLabel}
               </span>
@@ -486,16 +505,6 @@ function NavigationSurface() {
           </Link>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <FrontButton
-            aria-label="打开命令面板"
-            title="命令面板 (Cmd/Ctrl + K)"
-            onPointerEnter={() => void loadCommandPalette()}
-            onFocus={() => void loadCommandPalette()}
-            onClick={() => setCommandOpen(true)}
-            className="size-10 p-0"
-          >
-            <Command aria-hidden="true" className="size-4" />
-          </FrontButton>
           {auth.authed ? (
             <FrontButton
               tone="subtle"
@@ -513,26 +522,22 @@ function NavigationSurface() {
             theme={theme}
             resolvedTheme={effectiveResolvedTheme}
             setTheme={setTheme}
-            palette={palette}
-            setPalette={setPalette}
-            customPaletteColor={customPaletteColor}
-            setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
             onLogout={() => void logout()}
-            onAdmin={goAdmin}
+            onSettings={goSettings}
             onLogin={goLogin}
           />
         </div>
       </header>
 
-      {/* 桌面端可折叠左侧边栏（>= lg）：支持展开完整两级树与折叠紧凑图标栏（Icon Rail） */}
+      {/* 桌面端可折叠左侧边栏 */}
       <TooltipProvider delay={220} closeDelay={0}>
         <aside
           id="front-sidebar"
           data-state={sidebarOpen ? 'expanded' : 'collapsed'}
           className={cn(
-            'glass-surface hidden border-r border-border bg-sidebar lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between motion-safe:lg:transition-[width,padding] motion-safe:lg:duration-200',
+            'glass-surface hidden border-r lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between motion-safe:lg:transition-[width,padding] motion-safe:lg:duration-200',
             sidebarOpen
               ? 'lg:w-[264px] lg:px-4 lg:py-5'
               : 'lg:w-[72px] lg:items-center lg:px-2 lg:py-4',
@@ -560,10 +565,10 @@ function NavigationSurface() {
                   <BrandIcon className="size-9 shrink-0" />
                   <div className="min-w-0">
                     <strong className="block truncate font-display text-base font-semibold">
-                      书签柜
+                      {siteTitle}
                     </strong>
                     <span className="block truncate text-xs text-muted-foreground">
-                      网站导航与整理
+                      {siteSubtitle || '网站导航'}
                     </span>
                   </div>
                 </Link>
@@ -596,12 +601,6 @@ function NavigationSurface() {
                         aria-hidden="true"
                         className="pointer-events-none absolute size-4.5 scale-90 text-foreground opacity-0 group-focus-visible:scale-100 group-focus-visible:opacity-100 motion-safe:transition-[opacity,transform] motion-safe:duration-150 hover-capable:group-hover:scale-100 hover-capable:group-hover:opacity-100"
                       />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute right-0.5 bottom-0.5 grid size-4 place-items-center rounded-full border border-border bg-popover text-foreground shadow-2xs hover-capable:hidden"
-                      >
-                        <PanelLeftOpen className="size-2.5" />
-                      </span>
                     </>
                   )}
                 </TooltipTrigger>
@@ -613,38 +612,6 @@ function NavigationSurface() {
               </Tooltip>
             </div>
 
-            {sidebarOpen ? (
-              <button
-                type="button"
-                onPointerEnter={() => void loadCommandPalette()}
-                onFocus={() => void loadCommandPalette()}
-                onClick={() => setCommandOpen(true)}
-                aria-label="打开命令面板"
-                className="flex min-h-10 w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-border bg-background/70 px-3 text-xs text-muted-foreground shadow-2xs transition-colors hover:border-border-strong hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
-              >
-                <span className="flex items-center gap-2">
-                  <Search aria-hidden="true" className="size-3.5" />
-                  <span>快速跳转或命令…</span>
-                </span>
-                <kbd className="rounded-md border border-border bg-secondary px-1.5 py-0.5 font-mono text-[0.6875rem] text-muted-foreground">
-                  ⌘K
-                </kbd>
-              </button>
-            ) : (
-              <TooltipHint content="命令面板 (⌘K / Ctrl+K)">
-                <FrontButton
-                  tone="subtle"
-                  onPointerEnter={() => void loadCommandPalette()}
-                  onFocus={() => void loadCommandPalette()}
-                  onClick={() => setCommandOpen(true)}
-                  aria-label="打开命令面板"
-                  className="size-11 rounded-xl p-0"
-                >
-                  <Search aria-hidden="true" className="size-4" />
-                </FrontButton>
-              </TooltipHint>
-            )}
-
             <CategoryNavTree
               roots={roots}
               totals={totals}
@@ -652,6 +619,8 @@ function NavigationSurface() {
               defaultRootSlug={browse.defaultRoot?.slug}
               selectedCategory={search.category}
               collapsed={!sidebarOpen}
+              authed={auth.authed}
+              categoryActions={categoryActions}
               onSelectCategory={selectCategory}
             />
           </div>
@@ -661,12 +630,12 @@ function NavigationSurface() {
               {auth.authed ? (
                 <FrontButton
                   tone="quiet"
-                  onClick={goAdmin}
-                  aria-label="管理后台"
+                  onClick={goSettings}
+                  aria-label="设置"
                   className="min-h-9 gap-2 rounded-xl px-2.5 text-xs font-medium pointer-coarse:min-h-11"
                 >
-                  <LayoutDashboard aria-hidden="true" className="size-4 shrink-0" />
-                  <span>后台</span>
+                  <Settings aria-hidden="true" className="size-4 shrink-0" />
+                  <span>设置</span>
                 </FrontButton>
               ) : (
                 <FrontButton
@@ -681,14 +650,10 @@ function NavigationSurface() {
               )}
 
               <div className="flex items-center gap-0.5">
-                <AppearancePopover
+                <ThemeModePopover
                   theme={theme}
                   resolvedTheme={effectiveResolvedTheme}
                   setTheme={setTheme}
-                  palette={palette}
-                  setPalette={setPalette}
-                  customPaletteColor={customPaletteColor}
-                  setCustomPaletteColor={setCustomPaletteColor}
                   side="top"
                   align="end"
                   showTooltip
@@ -718,14 +683,10 @@ function NavigationSurface() {
             </div>
           ) : (
             <div className="flex w-full flex-col items-center gap-1.5 border-t border-border/70 pt-2.5">
-              <AppearancePopover
+              <ThemeModePopover
                 theme={theme}
                 resolvedTheme={effectiveResolvedTheme}
                 setTheme={setTheme}
-                palette={palette}
-                setPalette={setPalette}
-                customPaletteColor={customPaletteColor}
-                setCustomPaletteColor={setCustomPaletteColor}
                 side="right"
                 align="end"
                 showTooltip
@@ -733,14 +694,14 @@ function NavigationSurface() {
               />
               {auth.authed ? (
                 <>
-                  <TooltipHint content="管理后台">
+                  <TooltipHint content="设置">
                     <FrontButton
                       tone="quiet"
-                      aria-label="管理后台"
-                      onClick={goAdmin}
+                      aria-label="设置"
+                      onClick={goSettings}
                       className="size-11 rounded-xl p-0"
                     >
-                      <LayoutDashboard aria-hidden="true" className="size-4" />
+                      <Settings aria-hidden="true" className="size-4" />
                     </FrontButton>
                   </TooltipHint>
                   <TooltipHint content={loggingOut ? '退出中…' : '退出登录'}>
@@ -774,25 +735,30 @@ function NavigationSurface() {
 
       <div className="flex min-w-0 flex-1 flex-col justify-between px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <main className="mx-auto w-full max-w-[90rem] min-w-0 flex-1">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1
-                id="front-main"
-                tabIndex={-1}
-                className="text-xl font-semibold tracking-tight text-foreground outline-none sm:text-2xl"
-              >
-                书签柜网站导航
-              </h1>
-              <p className="mt-1 text-xs text-muted-foreground tabular-nums sm:text-sm">
-                常用直达与两层分类工作台 · {roots.length} 个一级分类 · {tags.data?.length ?? 0}{' '}
-                个标签
-              </p>
+          <div className="glass-panel mb-5 flex flex-wrap items-center justify-between gap-3 rounded-3xl border px-5 py-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <BrandIcon className="hidden size-11 shrink-0 rounded-2xl shadow-xs sm:block" />
+              <div className="min-w-0">
+                <h1
+                  id="front-main"
+                  tabIndex={-1}
+                  className="truncate font-display text-xl font-semibold tracking-tight text-foreground outline-none sm:text-2xl"
+                >
+                  {siteTitle}
+                </h1>
+                <p className="mt-0.5 truncate text-xs text-muted-foreground sm:text-sm">
+                  {siteSubtitle ? `${siteSubtitle} · ` : ''}
+                  <span className="tabular-nums">
+                    {roots.length} 个分类 · {snapshot.bookmarks.length} 个书签
+                  </span>
+                </p>
+              </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <div
                 role="group"
                 aria-label="书签视图模式"
-                className="inline-flex rounded-xl border border-border bg-secondary/80 p-0.5"
+                className="inline-flex rounded-xl border border-border/75 bg-background/50 p-0.5"
               >
                 <FrontButton
                   aria-label="卡片视图"
@@ -850,70 +816,16 @@ function NavigationSurface() {
             </div>
           </div>
 
-          {settingsError ? (
-            <div
-              role="alert"
-              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm"
-            >
-              <span className="text-destructive">设置加载失败：{settingsError}</span>
-              <FrontButton tone="subtle" disabled={settingsLoading} onClick={retrySettings}>
-                {settingsLoading ? '正在重试…' : '重试设置'}
-              </FrontButton>
-            </div>
-          ) : settingsLoading && !settings ? (
-            <p className="mb-5 py-2 text-sm text-muted-foreground">正在加载设置…</p>
-          ) : null}
-
           <search
-            aria-label="搜索书签或网页"
-            className="mb-6 block rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6"
+            aria-label="站内搜索书签"
+            className="glass-panel mb-6 block rounded-2xl border p-3 sm:p-3.5"
           >
-            <div className="mb-3.5 flex flex-wrap items-center justify-between gap-3">
-              <div
-                role="group"
-                aria-label="搜索模式"
-                className="inline-flex rounded-xl bg-secondary p-1"
-              >
-                {(
-                  [
-                    { value: 'site', label: '站内', icon: Search },
-                    { value: 'web', label: '网页', icon: Globe },
-                  ] as const
-                ).map(({ value, label, icon: Icon }) => (
-                  <FrontButton
-                    key={value}
-                    aria-pressed={mode === value}
-                    onClick={(event) => selectMode(value, event.currentTarget)}
-                    className={cn(
-                      'min-h-9 rounded-lg px-4 text-xs sm:text-sm',
-                      mode === value
-                        ? 'bg-card font-semibold text-foreground shadow-2xs'
-                        : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
-                    )}
-                  >
-                    <Icon aria-hidden="true" className="size-4" />
-                    {label}
-                  </FrontButton>
-                ))}
-              </div>
-              <span className="hidden items-center gap-1.5 text-xs text-muted-foreground sm:inline-flex">
-                <span>按</span>
-                <kbd className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[0.6875rem] text-foreground">
-                  /
-                </kbd>
-                <span>
-                  {mode === 'site'
-                    ? '检索书签，或按 ⌘K 唤起全局命令面板'
-                    : '搜索网页、!bang 或直达网址'}
-                </span>
-              </span>
-            </div>
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 submitSearch();
               }}
-              className="flex min-h-13 items-center gap-2 rounded-xl border border-input bg-background/85 px-3.5 py-1.5 shadow-2xs transition-[border-color,box-shadow,background-color] focus-within:border-primary focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25 sm:min-h-14 sm:px-4"
+              className="flex min-h-12 items-center gap-2 rounded-xl border border-input bg-background/65 px-3.5 py-1 shadow-2xs transition-[border-color,box-shadow,background-color] focus-within:border-primary focus-within:bg-background/90 focus-within:ring-2 focus-within:ring-ring/25 sm:min-h-13 sm:px-4"
             >
               <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
               <input
@@ -928,13 +840,13 @@ function NavigationSurface() {
                 onCompositionStart={() => setComposing(true)}
                 onCompositionEnd={() => setComposing(false)}
                 aria-describedby="search-keyboard-help"
-                maxLength={mode === 'site' ? 100 : undefined}
+                maxLength={100}
                 onChange={(event) => {
                   setDraft(event.target.value);
                   setHighlighted(-1);
                 }}
-                aria-label={mode === 'site' ? '搜索站内书签' : '搜索网页或输入网址'}
-                placeholder={mode === 'site' ? '寻找一个收藏的网站' : '搜索网页，或直接输入网址'}
+                aria-label="搜索站内书签"
+                placeholder="即时搜索标题、简介或网址…（按 / 聚焦）"
                 className="min-w-0 flex-1 bg-transparent px-1.5 text-base outline-none placeholder:text-muted-foreground"
                 onKeyDown={(event) => {
                   if (isComposingKey(event.nativeEvent)) {
@@ -947,15 +859,15 @@ function NavigationSurface() {
                   }
                   if (
                     searching &&
-                    results.items.length &&
+                    filteredBookmarks.length &&
                     (event.key === 'ArrowDown' || event.key === 'ArrowUp')
                   ) {
                     event.preventDefault();
                     setHighlighted((prev) =>
                       event.key === 'ArrowDown'
-                        ? (prev + 1) % results.items.length
+                        ? (prev + 1) % filteredBookmarks.length
                         : prev <= 0
-                          ? results.items.length - 1
+                          ? filteredBookmarks.length - 1
                           : prev - 1,
                     );
                   }
@@ -963,7 +875,7 @@ function NavigationSurface() {
               />
               {draft ? (
                 <FrontButton
-                  className="control-enter size-10 rounded-lg p-0"
+                  className="control-enter size-9 rounded-lg p-0"
                   aria-label="清除搜索"
                   onClick={clearSearch}
                 >
@@ -973,134 +885,128 @@ function NavigationSurface() {
               <FrontButton
                 type="submit"
                 tone="primary"
-                disabled={!targetAvailable}
-                className="size-10 rounded-lg p-0"
-                aria-label={mode === 'site' ? '搜索站内' : '搜索网页'}
+                disabled={!activeQuery}
+                className="size-9 rounded-lg p-0"
+                aria-label="搜索站内"
               >
-                <ArrowRight aria-hidden="true" className="size-5" />
+                <ArrowRight aria-hidden="true" className="size-4" />
               </FrontButton>
             </form>
             <p id="search-keyboard-help" className="sr-only" role="status">
-              {mode === 'site'
-                ? `上下方向键选择结果，回车打开。${highlighted >= 0 ? `当前选择：${results.items[highlighted]?.title ?? ''}` : ''}`
-                : '回车搜索网页或打开网址。'}
+              {`输入关键词即时过滤，上下方向键选择结果，回车打开。${highlighted >= 0 ? `当前选择：${filteredBookmarks[highlighted]?.title ?? ''}` : ''}`}
             </p>
-            <div className="mt-3 flex min-h-10 flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-              {mode === 'web' ? (
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <label htmlFor="search-engine" className="text-xs font-medium">
-                    搜索引擎
-                  </label>
-                  <select
-                    id="search-engine"
-                    value={engineId}
-                    onChange={(event) =>
-                      update({
-                        ...search,
-                        mode,
-                        engine: event.target.value,
-                        q: draft.trim() || undefined,
-                      })
-                    }
-                    className="min-h-9 max-w-48 rounded-xl border border-input bg-background px-3 text-xs font-medium text-foreground outline-none focus:border-primary focus:ring-2 focus:ring-ring/25 sm:text-sm"
-                  >
-                    {!engines.some((item) => item.id === engineId) ? (
-                      <option value={engineId}>原引擎已不可用，请重新选择</option>
-                    ) : null}
-                    {engines.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.name}
-                      </option>
-                    ))}
-                  </select>
-                  {bang.engineId ? (
-                    <span className="rounded-lg border border-primary/25 bg-accent px-2.5 py-1 text-xs font-medium text-primary">
-                      本次使用 {engine?.name}
-                    </span>
-                  ) : null}
-                </div>
-              ) : (
-                <FrontTagFilterBar
-                  tags={tags.data ?? []}
-                  loading={tags.loading}
-                  error={tags.error}
-                  onRetry={tags.refresh}
-                  selectedTag={search.tag}
-                  untagged={search.untagged}
-                  onChange={selectTagFilter}
-                />
-              )}
-            </div>
           </search>
 
-          {categories.error ? (
+          {snapshot.offline ? (
             <div
-              role="alert"
-              className="mb-4 flex flex-wrap items-center gap-2 text-sm text-destructive"
+              role="status"
+              aria-live="polite"
+              className="glass-surface mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-sm text-foreground"
             >
-              {categories.error}
-              <FrontButton tone="subtle" onClick={categories.refresh}>
-                重试分类
+              <span className="flex items-center gap-2">
+                <WifiOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+                <span>
+                  <strong className="font-semibold">离线模式</strong>
+                  <span className="ml-2 text-muted-foreground">
+                    当前正在浏览本地缓存快照，恢复网络后可刷新获取最新数据。
+                  </span>
+                </span>
+              </span>
+              <FrontButton
+                tone="subtle"
+                disabled={snapshot.refreshing}
+                onClick={snapshot.refresh}
+                className="min-h-8 px-3 text-xs"
+              >
+                {snapshot.refreshing ? '刷新中…' : '重新连接'}
               </FrontButton>
             </div>
           ) : null}
+
+          {snapshot.error ? (
+            <div
+              role="alert"
+              className="mb-4 flex flex-wrap items-center gap-2 rounded-2xl border border-destructive/30 bg-destructive/8 px-4 py-3 text-sm text-destructive"
+            >
+              <span>{snapshot.error}</span>
+              <FrontButton tone="subtle" onClick={snapshot.refresh}>
+                重试加载
+              </FrontButton>
+            </div>
+          ) : null}
+
           {browse.missingCategory ? (
             <p role="status" className="mb-4 text-sm text-muted-foreground">
               分类不存在或无权访问，已返回默认入口。
             </p>
           ) : null}
-          {categories.loading && !categories.data ? (
-            <p className="py-6 text-center text-sm text-muted-foreground">正在加载分类…</p>
+
+          {snapshot.loading && !snapshot.data ? (
+            <p className="py-6 text-center text-sm text-muted-foreground">正在加载导航数据…</p>
           ) : null}
-          {(searching
-            ? !search.category || search.category === 'uncategorized' || Boolean(categories.data)
-            : search.category === 'uncategorized' || Boolean(categories.data)) &&
-          !browse.invalidCategory ? (
+
+          {snapshot.data && !browse.invalidCategory ? (
             browse.root && !searching ? (
               <CategoryGroups
                 root={browse.root}
+                bookmarks={snapshot.bookmarks}
                 selectedSlug={search.category}
                 actions={actions}
-                version={version}
-                onUnauthorized={unauthorized}
+                categoryActions={auth.authed ? categoryActions : undefined}
               />
             ) : (
-              <BookmarkSection
-                root={browse.root}
-                selectedSlug={fallbackUncategorized ? 'uncategorized' : search.category}
-                searching={searching}
-                reorderable={
-                  (search.category === 'uncategorized' || fallbackUncategorized) && !searching
-                }
-                actions={actions}
-                feed={results}
-                highlighted={highlighted}
-                activeQuery={search.q}
-                activeTagLabel={activeTagLabel}
-                activeUntagged={search.untagged}
-                onRemoveQuery={() => {
-                  setDraft('');
-                  void update({ ...search, mode, q: undefined }, true);
-                }}
-                onRemoveTag={() => selectTagFilter({ tag: undefined, untagged: undefined })}
-                onRemoveCategory={() => void update({ ...search, mode, category: undefined })}
-                onClear={clearSearch}
-              />
+              <>
+                {auth.authed && !searching && roots.length === 0 ? (
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-border bg-card/70 px-4 py-3 text-sm">
+                    <span className="text-muted-foreground">
+                      还没有任何分类，可随时新建一级分类来整理书签。
+                    </span>
+                    <FrontButton
+                      tone="subtle"
+                      onClick={() => setCategoryEditor({ kind: 'new', parentId: null })}
+                      className="min-h-9 gap-1.5 px-3 text-xs text-primary"
+                    >
+                      <FolderPlus aria-hidden="true" className="size-3.5" />
+                      <span>新建一级分类</span>
+                    </FrontButton>
+                  </div>
+                ) : null}
+                <BookmarkSection
+                  root={searching ? undefined : browse.root}
+                  selectedSlug={
+                    searching
+                      ? undefined
+                      : fallbackUncategorized
+                        ? 'uncategorized'
+                        : search.category
+                  }
+                  items={filteredBookmarks}
+                  searching={searching}
+                  reorderable={
+                    (search.category === 'uncategorized' || fallbackUncategorized) && !searching
+                  }
+                  actions={actions}
+                  highlighted={highlighted}
+                  activeQuery={activeQuery}
+                  onRemoveQuery={clearSearch}
+                  onClear={clearSearch}
+                />
+              </>
             )
           ) : null}
         </main>
-        <footer className="mx-auto mt-8 flex w-full max-w-[90rem] items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
-          <span>书签柜</span>
-          <span>按 ⌘K / Ctrl+K 快速跳转</span>
+        <footer className="mx-auto mt-8 flex w-full max-w-[90rem] items-center justify-between border-t border-border/70 pt-4 text-xs text-muted-foreground">
+          <span>{siteTitle}</span>
+          <span>按 / 搜索 · ⌘B / Ctrl+B 折叠侧栏</span>
         </footer>
       </div>
 
-      {/* 移动端 / 平板端左侧分类抽屉 */}
       {drawerMounted ? (
         <Suspense fallback={null}>
           <FrontCategoryDrawer
             open={drawerOpen}
             onOpenChange={setDrawerOpen}
+            siteTitle={siteTitle}
             roots={roots}
             totals={totals}
             activeRoot={browse.activeRoot}
@@ -1110,50 +1016,12 @@ function NavigationSurface() {
             theme={theme}
             resolvedTheme={effectiveResolvedTheme}
             setTheme={setTheme}
-            palette={palette}
-            setPalette={setPalette}
-            customPaletteColor={customPaletteColor}
-            setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
-            onAdmin={goAdmin}
+            categoryActions={auth.authed ? categoryActions : undefined}
+            onSettings={goSettings}
             onLogin={goLogin}
             onLogout={() => void logout()}
-          />
-        </Suspense>
-      ) : null}
-
-      {/* 全局命令面板（Cmd/Ctrl + K） */}
-      {commandMounted ? (
-        <Suspense fallback={null}>
-          <CommandPalette
-            open={commandOpen}
-            onOpenChange={setCommandOpen}
-            roots={roots}
-            totals={totals}
-            defaultRootSlug={browse.defaultRoot?.slug}
-            tags={tags.data ?? []}
-            activeTag={search.tag}
-            activeUntagged={search.untagged}
-            recentBookmarks={recentBookmarks}
-            theme={theme}
-            resolvedTheme={effectiveResolvedTheme}
-            setTheme={setTheme}
-            palette={palette}
-            setPalette={setPalette}
-            customPaletteColor={customPaletteColor}
-            density={density}
-            setDensity={setDensity}
-            authed={auth.authed}
-            sidebarOpen={sidebarOpen}
-            onToggleSidebar={toggleSidebar}
-            onSelectCategory={selectCategory}
-            onSelectTag={selectTagFilter}
-            onOpenBookmark={openLink}
-            onCreateBookmark={() => openCreateBookmark(currentDefaultCategoryId)}
-            onAdmin={goAdmin}
-            onLogin={goLogin}
-            onUnauthorized={unauthorized}
           />
         </Suspense>
       ) : null}
@@ -1175,24 +1043,63 @@ function NavigationSurface() {
             defaultCategoryId={editor.kind === 'new' ? editor.categoryId : null}
             onClose={() => setEditor(null)}
             onSubmit={saveBookmark}
-            availableCategories={categories.data ?? []}
-            availableTags={tags.data ?? []}
+            availableCategories={snapshot.categories}
+          />
+        </Suspense>
+      ) : null}
+
+      {auth.authed && categoryEditor ? (
+        <Suspense
+          fallback={
+            <p
+              role="status"
+              className="glass-surface overlay-enter fixed right-4 bottom-4 z-50 rounded-xl border border-border bg-popover p-4 text-sm shadow-lg"
+            >
+              正在打开分类编辑器…
+            </p>
+          }
+        >
+          <CategoryFormDialog
+            open
+            category={categoryEditor.kind === 'edit' ? categoryEditor.category : undefined}
+            defaultParentId={categoryEditor.kind === 'new' ? categoryEditor.parentId : null}
+            categories={snapshot.categories}
+            onClose={() => setCategoryEditor(null)}
+            onSubmit={async (payload, id) => {
+              await categoryMutations.save(payload, id);
+            }}
           />
         </Suspense>
       ) : null}
 
       <ConfirmDialog
-        open={Boolean(auth.authed && pendingTrash)}
+        open={Boolean(auth.authed && pendingDelete)}
         onOpenChange={(nextOpen) => {
-          if (!nextOpen) setPendingTrash(null);
+          if (!nextOpen) setPendingDelete(null);
         }}
-        title={pendingTrash ? `移入回收站「${pendingTrash.title}」？` : ''}
-        description="书签将移入回收站，后续仍可在管理后台恢复或永久删除。"
+        title={pendingDelete ? `删除书签「${pendingDelete.title}」？` : ''}
+        description="删除后无法恢复，请确认是否彻底删除此书签。"
         confirmLabel={
-          pendingTrash && mutations.pendingIds.has(pendingTrash.id) ? '处理中…' : '确认移入回收站'
+          pendingDelete && mutations.pendingIds.has(pendingDelete.id) ? '删除中…' : '确认删除'
         }
-        busy={Boolean(pendingTrash && mutations.pendingIds.has(pendingTrash.id))}
-        onConfirm={() => void confirmTrashBookmark()}
+        busy={Boolean(pendingDelete && mutations.pendingIds.has(pendingDelete.id))}
+        onConfirm={() => void confirmDeleteBookmark()}
+      />
+
+      <ConfirmDialog
+        open={Boolean(auth.authed && pendingCategoryDelete)}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) setPendingCategoryDelete(null);
+        }}
+        title={pendingCategoryDelete ? `删除分类「${pendingCategoryDelete.name}」？` : ''}
+        description={
+          pendingCategoryDeleteMeta
+            ? `将 ${pendingCategoryDeleteMeta.childCount} 个子分类上移一级，${pendingCategoryDeleteMeta.bookmarkCount} 个直属书签转为未分类；私有保护将自动固化，避免内容意外公开。此操作无法撤销。`
+            : undefined
+        }
+        confirmLabel={categoryMutations.busy ? '删除中…' : '确认删除'}
+        busy={categoryMutations.busy}
+        onConfirm={() => void confirmDeleteCategory()}
       />
     </div>
   );

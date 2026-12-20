@@ -40,7 +40,7 @@ type TransferPhase =
   | 'categories'
   | 'insert-bookmarks'
   | 'update-bookmarks'
-  | 'tags'
+  | 'settings'
   | 'stream';
 type Counter =
   | 'matchedRecords'

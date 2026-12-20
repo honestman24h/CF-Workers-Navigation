@@ -3,84 +3,108 @@
 ## 协议、认证与安全
 
 - **前缀与探针**：业务路由统一在 `/api/v1` 下，未知 API 路径返回 JSON 404；`GET /health` 返回 `{ "ok": true }`。
-- **管理员认证**：除公开读取、公开图标代理与登录/登出外均需认证。
-  - 浏览器：`HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`，本地 HTTP 为 `nav_session`），状态变更校验 `Origin` / `Sec-Fetch-Site` 同源 CSRF。
-  - 自动化客户端：`Authorization: Bearer <ADMIN_PASSWORD>`。
-  - 浏览器登录只需密码，统一创建有效期为 7 天的持久 Cookie（`Max-Age=604800`），关闭浏览器后仍保留登录。服务端 JWT 与 D1 会话从登录时起计时 7 天，到期重新登录，不随访问自动延长。`hono/jwt` 签名会话写入 D1，后台展示浏览器、系统、登录时间与到期时间，并支持逐台撤销。设备列表表示有效登录会话，不代表实时在线或地理位置。Worker isolate 内最多缓存 30 秒校验结果，撤销可能延迟至缓存到期生效。
-  - `POST /auth/login` 请求体仅需 `{ "password": "..." }`。旧客户端附带的 `rememberDays` 字段会被忽略，新会话始终为 7 天。
-  - `SESSION_SECRET` 签名会话与图标 URL（未设时回退 `ADMIN_PASSWORD`，生产应分开配置）；未配置有效管理员密码时返回 500。
-- **限流**：登录与错误 Bearer 共享 `AUTH_RATE_LIMITER`（按站点、IP 与 Cloudflare 位置，每 60 秒最多 10 次失败，超限返回 `429 rate_limited` 与 `Retry-After`）。
-- **通用约束**：状态变更需 `Content-Type: application/json`（导入与空请求体除外）；除图标代理外响应头为 `Cache-Control: private, no-store`；仅接受无控制字符的 HTTP/HTTPS URL（≤2048 字符），标题 ≤200 字符，描述 ≤2000 字符。
+- **单一管理员 Cookie 认证**：除 `GET /snapshot`、`GET /icons/proxy`（仅公开签名）、`POST /auth/login` 与 `POST /auth/logout` 外，所有端点均需认证。
+  - 仅接受 `HttpOnly; Path=/; SameSite=Lax` 会话 Cookie（HTTPS 下为 `__Host-nav_session; Secure`，本地 HTTP 为 `nav_session`）。**已彻底移除 `Authorization: Bearer <ADMIN_PASSWORD>` 裸密码认证通道。**
+  - `POST /auth/login` 请求体为 `{ "password": "...", "persistent"?: boolean }`：
+    - `persistent: true`（勾选「信任此设备」）：签发 7 天持久化 Cookie（`Max-Age=604800`），D1 TTL 7 天，允许客户端落盘私有离线快照；
+    - `persistent: false`（默认）：签发浏览器会话 Cookie（无 `Max-Age`），D1 TTL 24 小时，客户端绝不落盘私有离线快照。
+  - 每次携带会话 Cookie 的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 Worker isolate 内存缓存），单台踢出或批量撤销 **0 秒即时生效**；校验通过后若距上次活跃超过 5 分钟则异步更新 `last_seen_at`。
+  - 登录时记录 `User-Agent`、`CF-Connecting-IP`（本地开发回退为 `local`）与 Cloudflare 地理信息（国家/省州/城市）供 `/settings` 审计。登出与踢出当前设备响应附带 `Clear-Site-Data: "cookies"`。
+  - `SESSION_SECRET` 用于签名会话与图标 URL（未设时回退 `ADMIN_PASSWORD`，生产应分开配置）；未配置管理员密码时返回 500。
+- **CSRF 与限流**：所有非安全 HTTP 方法校验 `Origin` / `Sec-Fetch-Site` 同源策略（失败返回 `403 forbidden`）；`POST /auth/login` 受 `AUTH_RATE_LIMITER` 保护（每 60 秒最多 10 次失败，超限返回 `429 rate_limited` 与 `Retry-After`）。
+- **通用约束**：状态变更需 `Content-Type: application/json`（导入与空请求体除外）；除图标代理外响应头为 `Cache-Control: private, no-store` 并附带 `X-Nav-Authenticated`；仅接受无控制字符的 HTTP/HTTPS URL（≤2048 字符），标题 ≤200 字符，描述 ≤2000 字符。
 
 ## 路由总表
 
 以下路径均带 `/api/v1` 前缀：
 
-| 资源 | 路由                                                                                                               | 用途                                       |
-| ---- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| 首屏 | `GET /bootstrap`                                                                                                   | 聚合认证态、公开设置、分类、标签与首屏分组 |
-| 书签 | `GET /bookmarks`、`GET /bookmarks/search`                                                                          | 列表筛选、分页与全文搜索                   |
-| 书签 | `POST /bookmarks`、`GET /bookmarks/:id`、`PUT /bookmarks/:id`                                                      | 创建、详情与更新                           |
-| 书签 | `POST /bookmarks/:id/copy`、`POST /bookmarks/reorder`                                                              | 复制与同分类排序                           |
-| 书签 | `POST /bookmarks/:id/archive`、`POST /bookmarks/:id/restore`                                                       | 归档与恢复                                 |
-| 书签 | `DELETE /bookmarks/:id`、`DELETE /bookmarks/:id/permanent`                                                         | 移入回收站与永久删除                       |
-| 书签 | `GET /bookmarks/metadata`、`GET /bookmarks/favicon`                                                                | 抓取网页元数据与解析图标                   |
-| 图标 | `GET /icons/proxy`                                                                                                 | 签名图标代理                               |
-| 分类 | `GET /categories`、`POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`、`POST /categories/reorder` | 分类维护与同层排序                         |
-| 标签 | `GET /tags`、`POST /tags`、`PUT /tags/:id`、`DELETE /tags/:id`、`POST /tags/:id/merge`                             | 标签维护与合并                             |
-| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`、`GET /auth/sessions`、`DELETE /auth/sessions/:id`         | 登录、登出、会话检查与设备撤销             |
-| 管理 | `GET /admin/stats`                                                                                                 | 管理统计                                   |
-| 设置 | `GET /settings/public`、`GET /settings`、`PUT /settings`                                                           | 公开/完整设置读写                          |
-| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import`                                    | 导入导出检查与执行                         |
+| 资源 | 路由                                                                            | 权限 | 用途                                         |
+| ---- | ------------------------------------------------------------------------------- | ---- | -------------------------------------------- |
+| 快照 | `GET /snapshot`                                                                 | 公开 | 返回当前身份可见的完整分类、书签与公开设置   |
+| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证 | 新增、编辑与硬删除书签                       |
+| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | 认证 | 同分类排序、网页元数据抓取与图标解析         |
+| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证 | 新增、编辑与删除分类（最多两层，无内置锁定） |
+| 分类 | `POST /categories/reorder`                                                      | 认证 | 同层分类排序                                 |
+| 图标 | `GET /icons/proxy`                                                              | 签名 | 同源签名图标代理（私有图标另需管理员认证）   |
+| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 12 项站点设置与默认策略             |
+| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —    | 登录、登出与会话检查（`/auth/me` 需认证）    |
+| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | 认证 | 查看设备审计清单、单台踢出与一键撤销其他设备 |
+| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | 认证 | 导出预检、流式导出与自动识别格式导入         |
 
-## 列表与搜索参数
+## 整站快照与设置契约
 
-适用于 `GET /bookmarks` 与 `GET /bookmarks/search`：
+### `GET /api/v1/snapshot`
 
-| 参数           | 说明                                                                  |
-| -------------- | --------------------------------------------------------------------- |
-| `q`            | 搜索必填（1–100 字符），匹配标题、描述与 URL                          |
-| `view`         | `active`（默认）、`archive`、`trash`、`all`；非 `active` 需管理员认证 |
-| `category`     | 分类 slug（默认含子分类）；`uncategorized` 表示未分类                 |
-| `categoryOnly` | `true`/`1` 时仅查直属书签                                             |
-| `tag`          | 标签 slug，可组合筛选；同时存在时优先于 `untagged`                    |
-| `untagged`     | `true`/`1` 时仅查无标签书签                                           |
-| `limit`        | 每页 1–100，默认 24                                                   |
-| `cursor`       | 不透明游标（未传 `offset` 时启用，返回 `items` + `nextCursor`）       |
-| `offset`       | 0–100000（启用页码分页，额外返回 `total`，关闭游标）                  |
+```json
+{
+  "authed": true,
+  "persistent": true,
+  "settings": {
+    "siteTitle": "书签柜",
+    "siteSubtitle": "精选个人与公开分享网站导航",
+    "defaultPalette": "indigo",
+    "customPaletteColor": "#0369a1",
+    "backgroundImageUrl": "",
+    "backgroundImageEnabled": false,
+    "bgBlur": 12,
+    "bgOverlayOpacity": 0.72,
+    "glassStrength": "balanced"
+  },
+  "categories": [],
+  "bookmarks": [],
+  "visibilityDefaults": {
+    "defaultCategoryVisibility": "private",
+    "defaultBookmarkVisibility": "private"
+  }
+}
+```
 
-单分类直属与未分类列表按手工 `sortOrder` 排序，其余列表按创建时间倒序，搜索按相关度排序。`GET /bootstrap` 另接受 `mode`（`site`/`web`），并返回 `X-Nav-Authenticated` 响应头。
+- 访客态仅返回有效可见性为 `public` 的分类与书签，且不包含 `visibilityDefaults`；
+- 管理员态返回全部数据与 `persistent` 标记，供前端执行离线落盘门控。
+
+### `GET / PUT /api/v1/settings`
+
+完整 `Settings` 对象包含上述 9 项公开字段与 3 项管理策略字段：
+
+- `defaultCategoryVisibility` / `defaultBookmarkVisibility`：`'public' | 'private'`
+- `faviconProxyEnabled`：`boolean`（服务端内置代理模板，不再通过 API 暴露或接受编辑）
+
+约束：`siteTitle` 1–60 字符，`siteSubtitle` 0–140 字符，`defaultPalette` 为 `'indigo' | 'emerald' | 'amber' | 'rose' | 'custom'`，`customPaletteColor` 为有效 Hex（归一化为 6 位小写），`backgroundImageUrl` 为空串或合法 HTTP(S) URL，`bgBlur` 为 0–32 整数，`bgOverlayOpacity` 为 0.25–0.95，`glassStrength` 为 `'clear' | 'balanced' | 'frosted'`。
 
 ## 关键资源约束
 
-- **分类与书签**：分类最多 2 层，内置「常用」不可删或降级；同分类/未分类区内未删除 URL 冲突返回 `409 conflict`；排序单次最多 500 个同父/同分类唯一 ID。
-- **网页元数据抓取**：单次最多 8 秒、5 跳重定向、512 KiB 实际读取（声明 >5 MiB 直接拒收），每跳拦截私网/环回/链路本地/云元数据地址；失败降级返回 `partial: true`。
-- **公开访问与图标代理**：访客仅可见公开且活动内容，无法通过详情接口访问私有或非活动书签；公开图标支持边缘缓存，上游失败以 404 负缓存 1 小时，私有图标需认证且不入共享缓存，SVG 附加 sandbox CSP。
+- **分类与书签**：分类最多 2 层，初始「常用」分类无锁定；同分类/未分类区内 `url_normalized` 冲突返回 `409 conflict`；排序单次最多 500 个同父/同分类唯一 ID；删除分类时子分类级联删除、直属书签置空归入未分类并自动固化必要的私有权限。
+- **网页元数据抓取**：单次最多 8 秒、5 跳重定向、512 KiB 实际读取（声明 >5 MiB 拒收），每跳拦截私网/环回/链路本地/云元数据地址；失败降级返回 `partial: true`。
+- **图标代理**：公开图标享边缘缓存（7 天 + SWR），上游失败负缓存 1 小时；私有图标需认证且 `Cache-Control: private`；SVG 响应附加 sandbox CSP。
 
 ## 导入导出契约
 
-| 格式                   | 保留字段                                           | 适用场景     |
-| ---------------------- | -------------------------------------------------- | ------------ |
-| JSON v2                | 分类、权限、书签、标签、排序、归档与回收站状态     | 完整备份迁移 |
-| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述 | 浏览器互通   |
+| 格式                   | 保留字段                                                             | 适用场景     |
+| ---------------------- | -------------------------------------------------------------------- | ------------ |
+| JSON v2                | 12 项站点设置、分类层级/权限/`sortOrder`、书签（无归档/回收站/标签） | 完整备份迁移 |
+| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述                   | 浏览器互通   |
 
-- **请求限制与解析**：`POST /transfer/import` 支持 `format=json|html|auto`，实际读取上限 10 MiB（超限返回 `413 too_large`）。JSON 兼容 v2/v1（旧嵌套树不支持）；写入前校验全部引用与分类循环（非法返回 400 且零写入）。
-- **分类合并与权限**：按 `slug` 合并已有分类（不覆盖目标已有层级/权限）；内置「常用」按 `systemKey: "common"` 映射；新建 3+ 层分类自动提升到二级并固化必要的私有权限（`ImportSummary.categoriesFlattened` 计数）。无权限字段的旧备份默认导入为私有。
-- **冲突策略**：`skip`（默认）与 `create` 跳过已匹配记录；`update` 更新匹配记录（保留 URL 与添加时间，HTML 更新时保留目标已有标签与归档态）。活动/归档按「目标分类 + 规范化 URL」匹配；回收站按「规范化 URL + 添加时间 + 删除时间」匹配。
-- **写入语义**：按批次写入，非整文件原子事务；中途失败可能残留已提交批次，可用 `skip` 重试补齐。导出文件包含私有数据且响应头带 sandbox CSP。
+- **导出**：`GET /transfer/export?format=json|html`（不支持 `auto`），响应头返回 `Content-Security-Policy: sandbox` 与 `Content-Disposition: attachment; filename="nav-export-YYYYMMDD.<ext>"`。
+- **导入**：`POST /transfer/import?format=auto|json|html&strategy=skip|update|create`
+  - `format` 默认 `auto`，自动识别 JSON 或 Netscape HTML；`strategy` 默认 `skip`；
+  - 实际读取上限 10 MiB（超限返回 `413 too_large`）；
+  - 写入前完成全量校验：JSON 结构与版本（仅支持 v1/v2，拒绝旧嵌套树）、12 项 `settings` 字段校验（自动忽略未知旧字段如 `faviconProxyUrl`）、分类引用完整性与环检测；任一校验失败返回 `400 validation_error` 且**零写入**；
+  - 超深层（3+ 层）浏览器书签夹自动平滑提升至两层并固化必要的私有权限（`categoriesFlattened` 计数）；HTML 及未声明权限的旧备份默认导入为私有；
+  - 同分类或未分类区内重复 `url_normalized` 默认自动跳过；成功返回 `{ categoriesFlattened, bookmarksCreated, bookmarksSkipped, bookmarksUpdated, settingsUpdated, errors }`；
+  - 写入按批次执行（非整文件事务），中断后可用默认 `skip` 策略重试补齐。
 
 ## 错误响应
 
 统一返回 `{ "error": { "code": "...", "message": "..." } }`：
 
-| HTTP | `error.code`       | 含义                             |
-| ---- | ------------------ | -------------------------------- |
-| 400  | `validation_error` | 参数、游标、签名或导入引用非法   |
-| 401  | `unauthorized`     | 未登录或会话/Token 无效          |
-| 403  | `forbidden`        | CSRF 校验失败或无权限            |
-| 404  | `not_found`        | 资源不存在或不可见               |
-| 409  | `conflict`         | URL、分类或标签冲突              |
-| 413  | `too_large`        | 导入正文超过 10 MiB              |
-| 415  | `validation_error` | 缺少 JSON `Content-Type`         |
-| 429  | `rate_limited`     | 触发登录限流（看 `Retry-After`） |
-| 500  | `internal_error`   | 服务端异常或管理员密码未配置     |
+| HTTP | `error.code`       | 含义                                 |
+| ---- | ------------------ | ------------------------------------ |
+| 400  | `validation_error` | 参数、设置、签名、引用或导入数据非法 |
+| 401  | `unauthorized`     | 未登录或会话已失效/被撤销            |
+| 403  | `forbidden`        | CSRF 校验失败或无权限                |
+| 404  | `not_found`        | 资源不存在或不可见                   |
+| 409  | `conflict`         | URL 或分类唯一约束冲突               |
+| 413  | `too_large`        | 导入正文超过 10 MiB                  |
+| 415  | `validation_error` | 缺少 JSON `Content-Type`             |
+| 429  | `rate_limited`     | 触发登录限流（看 `Retry-After`）     |
+| 500  | `internal_error`   | 服务端异常或管理员密码未配置         |

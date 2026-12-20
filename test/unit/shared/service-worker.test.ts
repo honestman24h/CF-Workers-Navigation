@@ -35,11 +35,20 @@ function harness() {
   )
     .replace('__NAV_BUILD__', 'test')
     .replace('__NAV_PRECACHE__', JSON.stringify(['/', '/assets/main-12345678.js']));
+  const deletedCaches: string[] = [];
+  let cacheKeys: string[] = [];
   runInNewContext(source, {
     URL,
     Response,
     fetch,
-    caches: { open: async () => cache, keys: async () => [], delete: async () => true },
+    caches: {
+      open: async () => cache,
+      keys: async () => cacheKeys,
+      delete: async (key: string) => {
+        deletedCaches.push(key);
+        return true;
+      },
+    },
     self: {
       location: { origin },
       skipWaiting: async () => undefined,
@@ -50,9 +59,20 @@ function harness() {
   });
   return {
     fetch,
+    deletedCaches,
     async install() {
       let work: Promise<unknown> | undefined;
       handlers.get('install')!({
+        waitUntil: (promise) => {
+          work = promise;
+        },
+      });
+      await work;
+    },
+    async activate(existingKeys: string[]) {
+      cacheKeys = existingKeys;
+      let work: Promise<unknown> | undefined;
+      handlers.get('activate')!({
         waitUntil: (promise) => {
           work = promise;
         },
@@ -89,12 +109,22 @@ it('哈希资源首次在线读取后从缓存返回，减少重复下载', asyn
   expect(worker.fetch).toHaveBeenCalledTimes(1);
 });
 
-it('API、第三方请求、写操作和无哈希资源不由 Service Worker 缓存', () => {
+it('API（含 /api 与 /api/* 导航请求）、第三方请求、写操作和无哈希资源不由 Service Worker 缓存', () => {
   const worker = harness();
-  expect(worker.read('/api/v1/bootstrap')).toBeUndefined();
+  expect(worker.read('/api')).toBeUndefined();
+  expect(worker.read('/api/v1/snapshot')).toBeUndefined();
+  expect(worker.read('/api/v1/snapshot', 'navigate')).toBeUndefined();
   expect(worker.read('/api/v1/auth/me')).toBeUndefined();
+  expect(worker.read('/api/v1/settings')).toBeUndefined();
+  expect(worker.read('/api/v1/icons/proxy?url=https%3A%2F%2Fexample.com')).toBeUndefined();
   expect(worker.read('/api/v1/bookmarks', undefined, 'POST')).toBeUndefined();
   expect(worker.read('https://other.example/assets/chunk-12345678.js')).toBeUndefined();
   expect(worker.read('/sw.js')).toBeUndefined();
   expect(worker.fetch).not.toHaveBeenCalled();
+});
+
+it('激活时仅清理旧版应用壳缓存，不误删无关缓存', async () => {
+  const worker = harness();
+  await worker.activate(['navigation-shell-old', 'navigation-shell-test', 'other-cache']);
+  expect(worker.deletedCaches).toEqual(['navigation-shell-old']);
 });
