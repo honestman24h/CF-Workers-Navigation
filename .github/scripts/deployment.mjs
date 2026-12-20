@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 const shaPattern = /^[a-f\d]{40}$/i;
 const databaseIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
+const databaseNamePattern = /^[a-z\d][a-z\d_-]{0,62}$/i;
 
 export function deploymentSha({ eventName, event, ref, sha, repository }) {
   let target;
@@ -28,6 +29,14 @@ export function deploymentSha({ eventName, event, ref, sha, repository }) {
     );
   }
   return target;
+}
+
+export function shouldCreateDatabase(databases, name, id = '') {
+  if (!Array.isArray(databases) || typeof name !== 'string' || !databaseNamePattern.test(name)) {
+    throw new Error('Expected a D1 database list and valid NAME.');
+  }
+  if (id) return false;
+  return !databases.some((database) => (database.name ?? database.database_name) === name);
 }
 
 export function resolveDatabase(databases, name, id = '') {
@@ -119,6 +128,15 @@ async function main() {
     if (!process.env.GITHUB_OUTPUT) throw new Error('GITHUB_OUTPUT is required.');
     appendFileSync(process.env.GITHUB_OUTPUT, `commit_sha=${commit}\n`);
     summary(`## Deployment\n\nCommit: \`${commit}\``);
+  } else if (action === 'should-create') {
+    const create = shouldCreateDatabase(
+      JSON.parse(readFileSync(inputPath, 'utf8')),
+      process.env.NAME,
+      process.env.D1_DATABASE_ID,
+    );
+    if (!create) {
+      process.exitCode = 1;
+    }
   } else if (action === 'database') {
     const database = resolveDatabase(
       JSON.parse(readFileSync(inputPath, 'utf8')),
@@ -167,7 +185,9 @@ async function main() {
       throw error;
     }
   } else {
-    throw new Error('Expected target, database, recovery, migrations or smoke action.');
+    throw new Error(
+      'Expected target, should-create, database, recovery, migrations or smoke action.',
+    );
   }
 }
 

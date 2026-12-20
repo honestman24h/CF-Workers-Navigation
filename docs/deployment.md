@@ -15,7 +15,7 @@
 1. **首次部署创建 D1**（升级跳过），并将返回的 `database_id` 填入 `wrangler.jsonc`：
 
 ```bash
-pnpm exec wrangler d1 create nav
+pnpm exec wrangler d1 create nav-db
 ```
 
 2. **检查与打包验证**：
@@ -68,7 +68,7 @@ node .github/scripts/deployment.mjs smoke
 ## GitHub Actions 自动部署
 
 - `.github/workflows/ci.yml` 在 push / PR 运行 `cf:types:check`、`pnpm check`（含单元测试、Worker 集成测试与部署脚本守卫测试）、Web 构建与 `wrangler deploy --dry-run`。
-- `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖，不会自动创建 D1 数据库。
+- `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖。若未显式设置 `D1_DATABASE_ID` 且账户下不存在名为 `NAME`（默认 `nav-db`）的 D1 数据库，流水线会自动创建该数据库并执行初始化迁移；已有数据库则直接复用并记录 Time Travel 恢复点。
 
 必需 Actions **Secrets**：
 
@@ -79,8 +79,8 @@ node .github/scripts/deployment.mjs smoke
 
 可选 Actions **Variables**：
 
-- `NAME`：已有 D1 数据库名（默认 `nav`）
-- `D1_DATABASE_ID`：已有 D1 数据库 ID（建议显式配置，须与 `NAME` 同时命中）
+- `NAME`：D1 数据库名（默认 `nav-db`）
+- `D1_DATABASE_ID`：已有 D1 数据库 ID（显式配置后仅匹配该固定 ID，不再自动创建新库）
 - `SITE_URL`：公开站点地址（如 `https://nav.example`），配置后自动执行线上冒烟（`/health` 与 `/api/v1/snapshot`）
 
 流水线按序执行：固定提交校验 → 全量检查与构建 dry-run → 确认唯一目标 D1 → 记录 Time Travel 恢复点与迁移清单 → 执行迁移 → 发布 Worker → 冒烟测试。

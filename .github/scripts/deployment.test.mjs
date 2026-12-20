@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 
-import { deploymentSha, recoveryBookmark, resolveDatabase, smokeTest } from './deployment.mjs';
+import {
+  deploymentSha,
+  recoveryBookmark,
+  resolveDatabase,
+  shouldCreateDatabase,
+  smokeTest,
+} from './deployment.mjs';
 
 const commit = 'a'.repeat(40);
 const databaseId = 'abcdef12-1234-1234-1234-123456789abc';
@@ -59,6 +65,16 @@ test('manual deployment requires main and pins the dispatch SHA', () => {
   assert.equal(deploymentSha(context), commit);
   assert.throws(() => deploymentSha({ ...context, ref: 'refs/heads/feature' }));
   assert.throws(() => deploymentSha({ ...context, sha: 'main' }));
+});
+
+test('D1 auto-creation only triggers when D1_DATABASE_ID is unset and NAME does not exist', () => {
+  const existing = [{ name: 'nav-db', uuid: databaseId }];
+  assert.equal(shouldCreateDatabase([], 'nav-db'), true);
+  assert.equal(shouldCreateDatabase([{ name: 'other', uuid: databaseId }], 'nav-db'), true);
+  assert.equal(shouldCreateDatabase(existing, 'nav-db'), false);
+  assert.equal(shouldCreateDatabase([], 'nav-db', databaseId), false);
+  assert.throws(() => shouldCreateDatabase([], ''));
+  assert.throws(() => shouldCreateDatabase([], 'bad name'));
 });
 
 test('D1 resolution requires a unique existing target with matching name and optional ID', () => {
