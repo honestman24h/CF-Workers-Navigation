@@ -1,225 +1,177 @@
+import type { PublicSettings } from '@shared/api/types';
+
 import {
-  ADMIN_SIDEBAR_STORAGE_KEY,
-  BG_BLUR_STORAGE_KEY,
-  BG_OVERLAY_OPACITY_STORAGE_KEY,
-  clampBgBlur,
-  clampBgOverlayOpacity,
-  CUSTOM_PALETTE_COLOR_STORAGE_KEY,
-  DEFAULT_ADMIN_SIDEBAR_OPEN,
-  DEFAULT_BG_BLUR,
-  DEFAULT_BG_OVERLAY_OPACITY,
-  DEFAULT_CUSTOM_PALETTE_COLOR,
-  DEFAULT_FRONT_SIDEBAR_OPEN,
-  DEFAULT_PALETTE,
-  DEFAULT_THEME,
-  DEFAULT_VIEW_DENSITY,
-  FRONT_SIDEBAR_STORAGE_KEY,
-  isPalette,
-  isTheme,
-  isViewDensity,
-  LEGACY_THEME_STORAGE_KEY,
-  normalizeHexColor,
-  PALETTE_STORAGE_KEY,
-  parseBgBlur,
-  parseBgOverlayOpacity,
-  parseSidebarOpen,
-  THEME_STORAGE_KEY,
-  VIEW_DENSITY_STORAGE_KEY,
-  type Palette,
+  DEFAULT_LOCAL_PREFERENCES,
+  DEFAULT_SITE_APPEARANCE_CACHE,
+  LOCAL_PREFS_STORAGE_KEY,
+  SITE_APPEARANCE_CACHE_KEY,
+  parseLocalPreferences,
+  parseSiteAppearanceCache,
+  serializeLocalPreferences,
+  serializeSiteAppearanceCache,
+  type LocalPreferences,
+  type SiteAppearanceCache,
   type Theme,
   type ViewDensity,
 } from '@shared';
-import { atomWithStorage } from 'jotai/utils';
+import { useSyncExternalStore } from 'react';
 
-let memoryTheme = DEFAULT_THEME;
-let themePersistenceFailed = false;
+type Listener = () => void;
 
-const themeStorage = {
-  getItem: (key: string): Theme => {
-    if (themePersistenceFailed) return memoryTheme;
-    try {
-      const current = window.localStorage.getItem(key);
-      const legacy = isTheme(current)
-        ? null
-        : window.localStorage.getItem(LEGACY_THEME_STORAGE_KEY);
-      memoryTheme = isTheme(current) ? current : isTheme(legacy) ? legacy : DEFAULT_THEME;
-    } catch {
-      themePersistenceFailed = true;
-      /* Storage may be unavailable; retain the preference for this page session. */
-    }
-    return memoryTheme;
-  },
-  setItem: (key: string, value: Theme) => {
-    memoryTheme = value;
-    try {
-      window.localStorage.setItem(key, value);
-      window.localStorage.removeItem(LEGACY_THEME_STORAGE_KEY);
-      themePersistenceFailed = false;
-    } catch {
-      themePersistenceFailed = true;
-      /* The in-memory preference still applies when persistence is blocked. */
-    }
-  },
-  removeItem: (key: string) => {
-    memoryTheme = DEFAULT_THEME;
-    try {
-      window.localStorage.removeItem(key);
-      themePersistenceFailed = false;
-    } catch {
-      themePersistenceFailed = true;
-      /* optional preference */
-    }
-  },
-  subscribe: (key: string, callback: (value: Theme) => void) => {
-    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
-      return () => {};
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key !== null && event.key !== key && event.key !== LEGACY_THEME_STORAGE_KEY) return;
-      const next = isTheme(event.newValue) ? event.newValue : themeStorage.getItem(key);
-      memoryTheme = next;
-      callback(next);
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  },
-};
+const listeners = new Set<Listener>();
+let memoryPrefs: LocalPreferences = { ...DEFAULT_LOCAL_PREFERENCES };
+let lastRaw: string | null | undefined;
+let persistenceFailed = false;
+let storageListenerBound = false;
 
-function createResilientStorage<T>(
-  fallback: T,
-  parse: (raw: string | null) => T,
-  serialize: (value: T) => string,
-) {
-  let memory = fallback;
-  let failed = false;
-  return {
-    getItem: (key: string): T => {
-      if (failed) return memory;
-      try {
-        memory = parse(window.localStorage.getItem(key));
-      } catch {
-        failed = true;
-      }
-      return memory;
-    },
-    setItem: (key: string, value: T) => {
-      memory = value;
-      try {
-        window.localStorage.setItem(key, serialize(value));
-        failed = false;
-      } catch {
-        failed = true;
-      }
-    },
-    removeItem: (key: string) => {
-      memory = fallback;
-      try {
-        window.localStorage.removeItem(key);
-        failed = false;
-      } catch {
-        failed = true;
-      }
-    },
-    subscribe: (key: string, callback: (value: T) => void) => {
-      if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') {
-        return () => {};
-      }
-      const onStorage = (event: StorageEvent) => {
-        if (event.key !== null && event.key !== key) return;
-        memory = parse(event.newValue);
-        callback(memory);
-      };
-      window.addEventListener('storage', onStorage);
-      return () => window.removeEventListener('storage', onStorage);
-    },
+function emit() {
+  for (const listener of listeners) listener();
+}
+
+function handleStorageEvent(event: StorageEvent) {
+  if (event.key !== null && event.key !== LOCAL_PREFS_STORAGE_KEY) return;
+  try {
+    const nextRaw =
+      event.key === null ? window.localStorage.getItem(LOCAL_PREFS_STORAGE_KEY) : event.newValue;
+    if (nextRaw === lastRaw) return;
+    lastRaw = nextRaw;
+    memoryPrefs = parseLocalPreferences(nextRaw);
+    persistenceFailed = false;
+    emit();
+  } catch {
+    /* ignore storage errors */
+  }
+}
+
+function bindStorageListener() {
+  if (
+    storageListenerBound ||
+    typeof window === 'undefined' ||
+    typeof window.addEventListener !== 'function'
+  ) {
+    return;
+  }
+  window.addEventListener('storage', handleStorageEvent);
+  storageListenerBound = true;
+}
+
+function unbindStorageListener() {
+  if (
+    !storageListenerBound ||
+    typeof window === 'undefined' ||
+    typeof window.removeEventListener !== 'function'
+  ) {
+    return;
+  }
+  window.removeEventListener('storage', handleStorageEvent);
+  storageListenerBound = false;
+}
+
+export function getLocalPreferences(): LocalPreferences {
+  if (persistenceFailed || typeof window === 'undefined') return memoryPrefs;
+  try {
+    const raw = window.localStorage.getItem(LOCAL_PREFS_STORAGE_KEY);
+    if (raw !== lastRaw) {
+      lastRaw = raw;
+      memoryPrefs = parseLocalPreferences(raw);
+    }
+  } catch {
+    persistenceFailed = true;
+  }
+  return memoryPrefs;
+}
+
+function updateLocalPreferences(patch: Partial<LocalPreferences>) {
+  const current = getLocalPreferences();
+  const next: LocalPreferences = {
+    theme: patch.theme ?? current.theme,
+    density: patch.density ?? current.density,
+    sidebarOpen: patch.sidebarOpen ?? current.sidebarOpen,
+  };
+  if (
+    next.theme === current.theme &&
+    next.density === current.density &&
+    next.sidebarOpen === current.sidebarOpen
+  ) {
+    return;
+  }
+  memoryPrefs = next;
+  const serialized = serializeLocalPreferences(next);
+  try {
+    window.localStorage.setItem(LOCAL_PREFS_STORAGE_KEY, serialized);
+    lastRaw = serialized;
+    persistenceFailed = false;
+  } catch {
+    persistenceFailed = true;
+  }
+  emit();
+}
+
+export function subscribeLocalPreferences(listener: Listener): () => void {
+  bindStorageListener();
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size === 0) unbindStorageListener();
   };
 }
 
-/** 主题偏好：持久化到 localStorage（读不到新值时回退旧 key 自动迁移）。 */
-export const themeAtom = atomWithStorage<Theme>(THEME_STORAGE_KEY, DEFAULT_THEME, themeStorage, {
-  getOnInit: true,
-});
+export function setLocalTheme(theme: Theme) {
+  updateLocalPreferences({ theme });
+}
 
-/** 主题色偏好：indigo | emerald | amber | rose | custom。 */
-export const paletteAtom = atomWithStorage<Palette>(
-  PALETTE_STORAGE_KEY,
-  DEFAULT_PALETTE,
-  createResilientStorage<Palette>(
-    DEFAULT_PALETTE,
-    (raw) => (isPalette(raw) ? raw : DEFAULT_PALETTE),
-    (value) => value,
-  ),
-  { getOnInit: true },
-);
+export function setLocalDensity(density: ViewDensity) {
+  updateLocalPreferences({ density });
+}
 
-/** 自定义主题主色（Hex）：持久化到 localStorage，默认 #0284c7。 */
-export const customPaletteColorAtom = atomWithStorage<string>(
-  CUSTOM_PALETTE_COLOR_STORAGE_KEY,
-  DEFAULT_CUSTOM_PALETTE_COLOR,
-  createResilientStorage<string>(
-    DEFAULT_CUSTOM_PALETTE_COLOR,
-    (raw) => normalizeHexColor(raw),
-    (value) => normalizeHexColor(value),
-  ),
-  { getOnInit: true },
-);
+export function setLocalSidebarOpen(next: boolean | ((prev: boolean) => boolean)) {
+  const current = getLocalPreferences().sidebarOpen;
+  const value = typeof next === 'function' ? next(current) : next;
+  updateLocalPreferences({ sidebarOpen: value });
+}
 
-/** 前台书签卡片视图密度偏好：comfortable | compact。 */
-export const viewDensityAtom = atomWithStorage<ViewDensity>(
-  VIEW_DENSITY_STORAGE_KEY,
-  DEFAULT_VIEW_DENSITY,
-  createResilientStorage<ViewDensity>(
-    DEFAULT_VIEW_DENSITY,
-    (raw) => (isViewDensity(raw) ? raw : DEFAULT_VIEW_DENSITY),
-    (value) => value,
-  ),
-  { getOnInit: true },
-);
+export function useLocalPreferences(): LocalPreferences {
+  return useSyncExternalStore(
+    subscribeLocalPreferences,
+    getLocalPreferences,
+    () => DEFAULT_LOCAL_PREFERENCES,
+  );
+}
 
-/** 自定义壁纸遮罩浓度偏好：0.25–0.95（默认 0.72）。 */
-export const bgOverlayOpacityAtom = atomWithStorage<number>(
-  BG_OVERLAY_OPACITY_STORAGE_KEY,
-  DEFAULT_BG_OVERLAY_OPACITY,
-  createResilientStorage<number>(
-    DEFAULT_BG_OVERLAY_OPACITY,
-    (raw) => parseBgOverlayOpacity(raw),
-    (value) => String(clampBgOverlayOpacity(value)),
-  ),
-  { getOnInit: true },
-);
+/** 读取服务端公开外观的首屏只读水合缓存。 */
+export function readSiteAppearanceCache(): SiteAppearanceCache {
+  if (typeof window === 'undefined') return { ...DEFAULT_SITE_APPEARANCE_CACHE };
+  try {
+    return parseSiteAppearanceCache(window.localStorage.getItem(SITE_APPEARANCE_CACHE_KEY));
+  } catch {
+    return { ...DEFAULT_SITE_APPEARANCE_CACHE };
+  }
+}
 
-/** 自定义壁纸模糊程度偏好：0–32px（默认 12px）。 */
-export const bgBlurAtom = atomWithStorage<number>(
-  BG_BLUR_STORAGE_KEY,
-  DEFAULT_BG_BLUR,
-  createResilientStorage<number>(
-    DEFAULT_BG_BLUR,
-    (raw) => parseBgBlur(raw),
-    (value) => String(clampBgBlur(value)),
-  ),
-  { getOnInit: true },
-);
+/** 仅在收到服务端权威公开设置时更新首屏只读水合缓存。 */
+export function writeSiteAppearanceCache(settings: PublicSettings) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      SITE_APPEARANCE_CACHE_KEY,
+      serializeSiteAppearanceCache({
+        defaultPalette: settings.defaultPalette,
+        customPaletteColor: settings.customPaletteColor,
+        bgBlur: settings.bgBlur,
+        bgOverlayOpacity: settings.bgOverlayOpacity,
+        glassStrength: settings.glassStrength,
+      }),
+    );
+  } catch {
+    /* ignore storage failures */
+  }
+}
 
-/** 前台桌面侧边栏展开偏好：true 为完整侧栏，false 为紧凑图标栏（Icon Rail）。 */
-export const frontSidebarOpenAtom = atomWithStorage<boolean>(
-  FRONT_SIDEBAR_STORAGE_KEY,
-  DEFAULT_FRONT_SIDEBAR_OPEN,
-  createResilientStorage<boolean>(
-    DEFAULT_FRONT_SIDEBAR_OPEN,
-    (raw) => parseSidebarOpen(raw, DEFAULT_FRONT_SIDEBAR_OPEN),
-    (value) => String(value),
-  ),
-  { getOnInit: true },
-);
-
-/** 后台桌面侧边栏展开偏好：纳入同一韧性存储体系，存储不可用时回退至当前会话内存。 */
-export const adminSidebarOpenAtom = atomWithStorage<boolean>(
-  ADMIN_SIDEBAR_STORAGE_KEY,
-  DEFAULT_ADMIN_SIDEBAR_OPEN,
-  createResilientStorage<boolean>(
-    DEFAULT_ADMIN_SIDEBAR_OPEN,
-    (raw) => parseSidebarOpen(raw, DEFAULT_ADMIN_SIDEBAR_OPEN),
-    (value) => String(value),
-  ),
-  { getOnInit: true },
-);
+/** 测试隔离用：重置本机偏好内存状态与 storage 监听器。 */
+export function resetLocalPrefsStore() {
+  memoryPrefs = { ...DEFAULT_LOCAL_PREFERENCES };
+  lastRaw = undefined;
+  persistenceFailed = false;
+  listeners.clear();
+  unbindStorageListener();
+}

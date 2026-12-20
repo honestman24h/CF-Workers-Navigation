@@ -72,9 +72,18 @@ describe('health, snapshot and removed legacy endpoints', () => {
     expect(guest.persistent).toBe(false);
     expect(guest.visibilityDefaults).toBeUndefined();
     expect(guest.settings).toEqual({
+      siteTitle: '书签柜',
+      siteSubtitle: '精选个人与公开分享网站导航',
+      defaultPalette: 'indigo',
+      customPaletteColor: '#0369a1',
       backgroundImageUrl: '',
       backgroundImageEnabled: false,
+      bgBlur: 12,
+      bgOverlayOpacity: 0.72,
+      glassStrength: 'balanced',
     });
+    expect(guest.settings).not.toHaveProperty('defaultCategoryVisibility');
+    expect(guest.settings).not.toHaveProperty('faviconProxyEnabled');
     expect(guest.categories.map((c) => c.slug)).toEqual(['common', 'public-root']);
     expect(guest.categories.find((c) => c.id === pubRoot.id)?.bookmarkCount).toBe(1);
     expect(guest.bookmarks.map((b) => b.id).sort()).toEqual([pubBm.id, uncatPub.id].sort());
@@ -120,6 +129,36 @@ describe('health, snapshot and removed legacy endpoints', () => {
 
     const after = await getSnapshot(adminHeaders);
     expect(after.categories.some((c) => c.id === common.id)).toBe(false);
+  });
+
+  it('syncs updated site card and default appearance to guests via GET /api/v1/snapshot', async () => {
+    await apiJson('/settings', {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        siteTitle: '极简导航',
+        siteSubtitle: '液态玻璃个人书签',
+        defaultPalette: 'emerald',
+        glassStrength: 'clear',
+        bgBlur: 16,
+        bgOverlayOpacity: 0.6,
+        defaultCategoryVisibility: 'private',
+      }),
+    });
+
+    const guest = await getSnapshot();
+    expect(guest.settings).toEqual({
+      siteTitle: '极简导航',
+      siteSubtitle: '液态玻璃个人书签',
+      defaultPalette: 'emerald',
+      customPaletteColor: '#0369a1',
+      backgroundImageUrl: '',
+      backgroundImageEnabled: false,
+      bgBlur: 16,
+      bgOverlayOpacity: 0.6,
+      glassStrength: 'clear',
+    });
+    expect(guest.visibilityDefaults).toBeUndefined();
   });
 
   it('returns 404 for removed legacy endpoints', async () => {

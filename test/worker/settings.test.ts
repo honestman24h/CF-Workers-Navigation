@@ -2,40 +2,56 @@ import type { Settings } from '../../src/shared/api/types';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
+import { DEFAULT_SETTINGS } from '../../src/shared/settings';
 import { adminHeaders, apiFetch, apiJson, resetDatabase } from './_helpers';
 
 describe('settings api', () => {
   beforeEach(() => resetDatabase());
 
-  it('returns default settings', async () => {
+  it('returns all 12 default settings without obsolete faviconProxyUrl', async () => {
     const json = await apiJson<Settings>('/settings', { headers: adminHeaders });
 
-    expect(json).toMatchObject({
-      defaultCategoryVisibility: 'public',
-      defaultBookmarkVisibility: 'public',
-      faviconProxyEnabled: true,
-      backgroundImageUrl: '',
-      backgroundImageEnabled: false,
-    });
-    expect(json.faviconProxyUrl).toContain('{domain}');
+    expect(json).toEqual(DEFAULT_SETTINGS);
+    expect(json).not.toHaveProperty('faviconProxyUrl');
   });
 
-  it('updates and persists favicon proxy settings across requests', async () => {
+  it('updates and persists site card, appearance, glass strength and default policies', async () => {
     const updated = await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
-        faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico',
+        siteTitle: '我的液态玻璃导航',
+        siteSubtitle: '简洁、高速、私人与公开兼备',
+        defaultPalette: 'custom',
+        customPaletteColor: '#0284C7',
+        backgroundImageUrl: 'https://example.com/wallpaper.jpg',
+        backgroundImageEnabled: true,
+        bgBlur: 20,
+        bgOverlayOpacity: 0.62,
+        glassStrength: 'frosted',
+        defaultCategoryVisibility: 'private',
+        defaultBookmarkVisibility: 'private',
         faviconProxyEnabled: false,
       }),
     });
 
-    expect(updated.faviconProxyUrl).toBe('https://icons.duckduckgo.com/ip3/{domain}.ico');
-    expect(updated.faviconProxyEnabled).toBe(false);
+    expect(updated).toEqual({
+      siteTitle: '我的液态玻璃导航',
+      siteSubtitle: '简洁、高速、私人与公开兼备',
+      defaultPalette: 'custom',
+      customPaletteColor: '#0284c7',
+      backgroundImageUrl: 'https://example.com/wallpaper.jpg',
+      backgroundImageEnabled: true,
+      bgBlur: 20,
+      bgOverlayOpacity: 0.62,
+      glassStrength: 'frosted',
+      defaultCategoryVisibility: 'private',
+      defaultBookmarkVisibility: 'private',
+      faviconProxyEnabled: false,
+    });
 
     const persisted = await apiJson<Settings>('/settings', { headers: adminHeaders });
-    expect(persisted.faviconProxyUrl).toBe('https://icons.duckduckgo.com/ip3/{domain}.ico');
-    expect(persisted.faviconProxyEnabled).toBe(false);
+    expect(persisted).toEqual(updated);
   });
 
   it('persists and clears background image settings', async () => {
@@ -63,68 +79,37 @@ describe('settings api', () => {
     expect(cleared.backgroundImageEnabled).toBe(false);
   });
 
-  it('rejects invalid background image url, unsafe favicon url, and empty updates', async () => {
-    expect(
-      (
-        await apiFetch('/settings', {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ backgroundImageUrl: 'not-a-url' }),
-        })
-      ).status,
-    ).toBe(400);
+  it('rejects invalid site card, appearance, policy fields and empty/obsolete-only updates', async () => {
+    const badPayloads: unknown[] = [
+      {},
+      { faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico' },
+      { siteTitle: '' },
+      { siteTitle: '   ' },
+      { siteTitle: 'a'.repeat(61) },
+      { siteSubtitle: 'b'.repeat(141) },
+      { defaultPalette: 'violet' },
+      { customPaletteColor: 'not-a-hex' },
+      { bgBlur: -1 },
+      { bgBlur: 33 },
+      { bgBlur: 12.5 },
+      { bgOverlayOpacity: 0.1 },
+      { bgOverlayOpacity: 0.99 },
+      { glassStrength: 'opaque' },
+      { backgroundImageUrl: 'not-a-url' },
+      { backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' },
+    ];
 
-    expect(
-      (
-        await apiFetch('/settings', {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' }),
-        })
-      ).status,
-    ).toBe(400);
-
-    expect(
-      (
-        await apiFetch('/settings', {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ faviconProxyUrl: 'https://example.com/favicon.ico' }),
-        })
-      ).status,
-    ).toBe(400);
-
-    expect(
-      (
-        await apiFetch('/settings', {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ faviconProxyUrl: 'javascript:alert({domain})' }),
-        })
-      ).status,
-    ).toBe(400);
-
-    expect(
-      (
-        await apiFetch('/settings', {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({}),
-        })
-      ).status,
-    ).toBe(400);
+    for (const payload of badPayloads) {
+      const response = await apiFetch('/settings', {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify(payload),
+      });
+      expect(response.status, `payload ${JSON.stringify(payload)} should be 400`).toBe(400);
+    }
   });
 
-  it('uses the configured tool for standalone favicon requests', async () => {
-    await apiJson<Settings>('/settings', {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        faviconProxyUrl: 'https://icons.duckduckgo.com/ip3/{domain}.ico',
-        faviconProxyEnabled: true,
-      }),
-    });
-
+  it('uses built-in favicon source for standalone favicon requests and honors faviconProxyEnabled', async () => {
     const preview = await apiJson(
       '/bookmarks/favicon?url=https%3A%2F%2Fdevelopers.cloudflare.com%2Fworkers',
       { headers: adminHeaders },
@@ -132,11 +117,28 @@ describe('settings api', () => {
 
     expect(preview).toEqual({
       url: 'https://developers.cloudflare.com/workers',
-      iconUrl: 'https://icons.duckduckgo.com/ip3/developers.cloudflare.com.ico',
+      iconUrl: 'https://www.google.com/s2/favicons?domain=developers.cloudflare.com&sz=64',
       iconProxyUrl: expect.stringMatching(
         /^\/api\/v1\/icons\/proxy\?scope=private&d=developers\.cloudflare\.com&pv=[0-9a-f]{8}&sig=/,
       ),
       source: 'proxy',
+    });
+
+    await apiJson<Settings>('/settings', {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ faviconProxyEnabled: false }),
+    });
+
+    const disabled = await apiJson(
+      '/bookmarks/favicon?url=https%3A%2F%2Fdevelopers.cloudflare.com%2Fworkers',
+      { headers: adminHeaders },
+    );
+    expect(disabled).toEqual({
+      url: 'https://developers.cloudflare.com/workers',
+      iconUrl: '',
+      iconProxyUrl: null,
+      source: 'none',
     });
   });
 });

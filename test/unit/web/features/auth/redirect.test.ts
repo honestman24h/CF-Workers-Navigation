@@ -3,10 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { getAuthReturnPath, parseLoginSearch, resolveAuthRedirect } from '@/features/auth/redirect';
 
 describe('认证返回地址', () => {
-  it('保留管理后台子路径', () => {
-    expect(getAuthReturnPath({ pathname: '/admin/settings', searchStr: '', hash: '' })).toBe(
-      '/admin/settings',
-    );
+  it('保留设置页路径', () => {
+    expect(getAuthReturnPath({ pathname: '/settings', searchStr: '', hash: '' })).toBe('/settings');
   });
 
   it('保留工作区的查询参数与 hash', () => {

@@ -119,7 +119,7 @@ export function LoginSessionsSection() {
 
   return (
     <>
-      <Card className="rounded-2xl border border-border/60 ring-0 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(8)]">
+      <Card className="glass-panel rounded-3xl border ring-0 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(7)]">
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="space-y-1.5">
             <CardTitle className="flex items-center gap-2">

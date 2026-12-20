@@ -1,40 +1,24 @@
-import {
-  applyAppearanceToDocument,
-  clampBgBlur,
-  clampBgOverlayOpacity,
-  deriveCustomPaletteTokens,
-  normalizeHexColor,
-  resolveTheme,
-  type Palette,
-  type ResolvedTheme,
-  type Theme,
-  type ViewDensity,
-} from '@shared';
-import { atom, useAtomValue, useSetAtom } from 'jotai';
-import { useEffect, useLayoutEffect } from 'react';
+import type { PublicSettings } from '@shared/api/types';
 
 import {
-  adminSidebarOpenAtom,
-  bgBlurAtom,
-  bgOverlayOpacityAtom,
-  customPaletteColorAtom,
-  frontSidebarOpenAtom,
-  paletteAtom,
-  themeAtom,
-  viewDensityAtom,
+  DEFAULT_PUBLIC_SETTINGS,
+  applyAppearanceToDocument,
+  deriveCustomPaletteTokens,
+  resolveTheme,
+  type ResolvedTheme,
+} from '@shared';
+import { useEffect, useLayoutEffect, useSyncExternalStore } from 'react';
+
+import {
+  readSiteAppearanceCache,
+  setLocalDensity,
+  setLocalSidebarOpen,
+  setLocalTheme,
+  useLocalPreferences,
 } from '@/features/settings/store';
-import { snapshotSettingsAtom } from '@/features/snapshot/store';
+import { useSnapshotSettings } from '@/features/snapshot/store';
 
 const SYSTEM_THEME_QUERY = '(prefers-color-scheme: dark)';
-
-export type AppearanceDraft = {
-  theme: Theme;
-  palette: Palette;
-  customPaletteColor: string;
-  density: ViewDensity;
-  bgOverlayOpacity: number;
-  bgBlur: number;
-};
 
 function readSystemTheme(): ResolvedTheme {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return 'light';
@@ -55,113 +39,100 @@ function safeCssBackgroundUrl(raw: string | undefined): string | null {
   }
 }
 
-const systemThemeAtom = atom<ResolvedTheme>(readSystemTheme());
-const appearanceDraftAtom = atom<AppearanceDraft | null>(null);
+let systemTheme: ResolvedTheme = readSystemTheme();
+let systemMediaBound = false;
+let systemMediaQuery: MediaQueryList | null = null;
+const systemListeners = new Set<() => void>();
 
-const committedAppearanceAtom = atom<AppearanceDraft>((get) => ({
-  theme: get(themeAtom),
-  palette: get(paletteAtom),
-  customPaletteColor: normalizeHexColor(get(customPaletteColorAtom)),
-  density: get(viewDensityAtom),
-  bgOverlayOpacity: clampBgOverlayOpacity(get(bgOverlayOpacityAtom)),
-  bgBlur: clampBgBlur(get(bgBlurAtom)),
-}));
+function handleSystemThemeChange() {
+  const next = readSystemTheme();
+  if (next === systemTheme) return;
+  systemTheme = next;
+  for (const listener of systemListeners) listener();
+}
 
-const effectiveAppearanceAtom = atom((get) => {
-  const committed = get(committedAppearanceAtom);
-  const draft = get(appearanceDraftAtom);
-  const effective = draft ?? committed;
-  const systemTheme = get(systemThemeAtom);
+function subscribeSystemTheme(listener: () => void): () => void {
+  if (
+    !systemMediaBound &&
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function'
+  ) {
+    systemMediaQuery = window.matchMedia(SYSTEM_THEME_QUERY);
+    systemTheme = systemMediaQuery.matches ? 'dark' : 'light';
+    systemMediaQuery.addEventListener('change', handleSystemThemeChange);
+    systemMediaBound = true;
+  }
+  systemListeners.add(listener);
+  return () => {
+    systemListeners.delete(listener);
+    if (systemListeners.size === 0 && systemMediaBound && systemMediaQuery) {
+      systemMediaQuery.removeEventListener('change', handleSystemThemeChange);
+      systemMediaQuery = null;
+      systemMediaBound = false;
+    }
+  };
+}
+
+let sitePreview: PublicSettings | null = null;
+const previewListeners = new Set<() => void>();
+
+function subscribeSitePreview(listener: () => void): () => void {
+  previewListeners.add(listener);
+  return () => {
+    previewListeners.delete(listener);
+  };
+}
+
+/** 仅用于设置页「站点个性化与液态玻璃」实时所见即所得预览，不写入任何持久化存储。 */
+export function setSiteAppearancePreview(preview: PublicSettings | null) {
+  sitePreview = preview;
+  for (const listener of previewListeners) listener();
+}
+
+/** 测试隔离用：重置实时预览与系统主题监听。 */
+export function resetSiteAppearancePreview() {
+  sitePreview = null;
+  previewListeners.clear();
+  if (systemMediaBound && systemMediaQuery) {
+    systemMediaQuery.removeEventListener('change', handleSystemThemeChange);
+    systemMediaQuery = null;
+    systemMediaBound = false;
+  }
+  systemListeners.clear();
+  systemTheme = readSystemTheme();
+}
+
+/** 当前生效的站点公开设置（优先级：设置页实时预览 > 快照/服务端权威值 > 首屏只读缓存）。 */
+export function useEffectiveSiteAppearance(): PublicSettings {
+  const preview = useSyncExternalStore(
+    subscribeSitePreview,
+    () => sitePreview,
+    () => null,
+  );
+  const snapshotSettings = useSnapshotSettings();
+  if (preview) return preview;
+  if (snapshotSettings) return snapshotSettings;
+  const cached = readSiteAppearanceCache();
   return {
-    ...effective,
-    systemTheme,
-    resolvedTheme: resolveTheme(effective.theme, systemTheme === 'dark'),
+    ...DEFAULT_PUBLIC_SETTINGS,
+    defaultPalette: cached.defaultPalette,
+    customPaletteColor: cached.customPaletteColor,
+    bgBlur: cached.bgBlur,
+    bgOverlayOpacity: cached.bgOverlayOpacity,
+    glassStrength: cached.glassStrength,
   };
-});
+}
 
-/** 立即持久化某项外观偏好；若设置页草稿处于激活态，同步更新草稿对应字段以消除双脑。 */
-const setThemeImmediateAtom = atom(null, (get, set, next: Theme) => {
-  set(themeAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, theme: next });
-});
-
-const setPaletteImmediateAtom = atom(null, (get, set, next: Palette) => {
-  set(paletteAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, palette: next });
-});
-
-const setCustomPaletteColorImmediateAtom = atom(null, (get, set, raw: string) => {
-  const next = normalizeHexColor(raw);
-  set(customPaletteColorAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, customPaletteColor: next });
-});
-
-const setViewDensityImmediateAtom = atom(null, (get, set, next: ViewDensity) => {
-  set(viewDensityAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, density: next });
-});
-
-const setBgOverlayOpacityImmediateAtom = atom(null, (get, set, raw: number) => {
-  const next = clampBgOverlayOpacity(raw);
-  set(bgOverlayOpacityAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, bgOverlayOpacity: next });
-});
-
-const setBgBlurImmediateAtom = atom(null, (get, set, raw: number) => {
-  const next = clampBgBlur(raw);
-  set(bgBlurAtom, next);
-  const draft = get(appearanceDraftAtom);
-  if (draft) set(appearanceDraftAtom, { ...draft, bgBlur: next });
-});
-
-const updateAppearanceDraftAtom = atom(null, (get, set, patch: Partial<AppearanceDraft>) => {
-  const base = get(appearanceDraftAtom) ?? get(committedAppearanceAtom);
-  const next: AppearanceDraft = {
-    theme: patch.theme ?? base.theme,
-    palette: patch.palette ?? base.palette,
-    customPaletteColor:
-      patch.customPaletteColor !== undefined
-        ? normalizeHexColor(patch.customPaletteColor)
-        : base.customPaletteColor,
-    density: patch.density ?? base.density,
-    bgOverlayOpacity:
-      patch.bgOverlayOpacity !== undefined
-        ? clampBgOverlayOpacity(patch.bgOverlayOpacity)
-        : base.bgOverlayOpacity,
-    bgBlur: patch.bgBlur !== undefined ? clampBgBlur(patch.bgBlur) : base.bgBlur,
-  };
-  set(appearanceDraftAtom, next);
-});
-
-const commitAppearanceDraftAtom = atom(null, (get, set) => {
-  const draft = get(appearanceDraftAtom);
-  if (!draft) return;
-  set(themeAtom, draft.theme);
-  set(paletteAtom, draft.palette);
-  set(customPaletteColorAtom, normalizeHexColor(draft.customPaletteColor));
-  set(viewDensityAtom, draft.density);
-  set(bgOverlayOpacityAtom, clampBgOverlayOpacity(draft.bgOverlayOpacity));
-  set(bgBlurAtom, clampBgBlur(draft.bgBlur));
-  set(appearanceDraftAtom, null);
-});
-
-const discardAppearanceDraftAtom = atom(null, (_get, set) => {
-  set(appearanceDraftAtom, null);
-});
-
-/**
- * 根布局唯一 DOM 同步适配器：收敛系统主题监听、根元素配色/变量/图标同步及壁纸变量同步。
- * 状态与监听生命周期完全绑定于根组件与 Jotai store，无任何跨实例模块级全局锁。
- */
+/** 根布局唯一 DOM 同步适配器：收敛系统主题、根元素配色/液态玻璃/壁纸变量与图标同步。 */
 export function useAppearanceDomSync({ showWallpaper = true }: { showWallpaper?: boolean } = {}) {
-  const effective = useAtomValue(effectiveAppearanceAtom);
-  const settings = useAtomValue(snapshotSettingsAtom);
-  const setSystemTheme = useSetAtom(systemThemeAtom);
+  const localPrefs = useLocalPreferences();
+  const sysTheme = useSyncExternalStore(
+    subscribeSystemTheme,
+    () => systemTheme,
+    () => 'light',
+  );
+  const site = useEffectiveSiteAppearance();
+  const resolvedTheme = resolveTheme(localPrefs.theme, sysTheme === 'dark');
 
   useLayoutEffect(() => {
     applyAppearanceToDocument(
@@ -171,31 +142,33 @@ export function useAppearanceDomSync({ showWallpaper = true }: { showWallpaper?:
         favicon: document.querySelector<HTMLLinkElement>('#site-favicon'),
       },
       {
-        preference: effective.theme,
-        resolvedTheme: effective.resolvedTheme,
-        palette: effective.palette,
+        preference: localPrefs.theme,
+        resolvedTheme,
+        palette: site.defaultPalette,
         customTokens:
-          effective.palette === 'custom'
-            ? deriveCustomPaletteTokens(effective.customPaletteColor)
+          site.defaultPalette === 'custom'
+            ? deriveCustomPaletteTokens(site.customPaletteColor)
             : null,
-        bgOverlayOpacity: effective.bgOverlayOpacity,
-        bgBlur: effective.bgBlur,
+        bgOverlayOpacity: site.bgOverlayOpacity,
+        bgBlur: site.bgBlur,
+        glassStrength: site.glassStrength,
       },
     );
   }, [
-    effective.theme,
-    effective.resolvedTheme,
-    effective.palette,
-    effective.customPaletteColor,
-    effective.bgOverlayOpacity,
-    effective.bgBlur,
+    localPrefs.theme,
+    resolvedTheme,
+    site.defaultPalette,
+    site.customPaletteColor,
+    site.bgOverlayOpacity,
+    site.bgBlur,
+    site.glassStrength,
   ]);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
     const cssUrl =
-      showWallpaper && settings?.backgroundImageEnabled
-        ? safeCssBackgroundUrl(settings.backgroundImageUrl)
+      showWallpaper && site.backgroundImageEnabled
+        ? safeCssBackgroundUrl(site.backgroundImageUrl)
         : null;
     if (cssUrl) {
       root.style.setProperty('--bg-image', cssUrl);
@@ -208,19 +181,12 @@ export function useAppearanceDomSync({ showWallpaper = true }: { showWallpaper?:
       root.style.removeProperty('--bg-image');
       root.classList.remove('has-background');
     };
-  }, [showWallpaper, settings?.backgroundImageEnabled, settings?.backgroundImageUrl]);
+  }, [showWallpaper, site.backgroundImageEnabled, site.backgroundImageUrl]);
 
   useEffect(() => {
-    const media =
-      typeof window.matchMedia === 'function' ? window.matchMedia(SYSTEM_THEME_QUERY) : null;
-    if (!media) return;
-    const update = () => setSystemTheme(media.matches ? 'dark' : 'light');
-    update();
-    media.addEventListener('change', update);
-    return () => {
-      media.removeEventListener('change', update);
-    };
-  }, [setSystemTheme]);
+    // 确保持久订阅系统配色变更（即使在未消费 useTheme 的页面也生效）
+    return () => undefined;
+  }, []);
 }
 
 /** 根级 DOM 同步适配器的声明式包装组件，便于在根布局及集成测试中统一挂载。 */
@@ -229,83 +195,29 @@ export function AppearanceDomSync({ showWallpaper = true }: { showWallpaper?: bo
   return null;
 }
 
-/** 主题偏好订阅与即时写入（纯状态读写，不触发 DOM 覆写副作用）。 */
+/** 本机主题模式订阅与即时写入（仅影响当前浏览器，不改变站点默认外观）。 */
 export function useTheme() {
-  const effective = useAtomValue(effectiveAppearanceAtom);
-  const setTheme = useSetAtom(setThemeImmediateAtom);
+  const localPrefs = useLocalPreferences();
+  const sysTheme = useSyncExternalStore(
+    subscribeSystemTheme,
+    () => systemTheme,
+    () => 'light',
+  );
   return {
-    theme: effective.theme,
-    resolvedTheme: effective.resolvedTheme,
-    systemTheme: effective.systemTheme,
-    setTheme,
+    theme: localPrefs.theme,
+    resolvedTheme: resolveTheme(localPrefs.theme, sysTheme === 'dark'),
+    systemTheme: sysTheme,
+    setTheme: setLocalTheme,
   };
 }
 
-/**
- * 外观偏好（主题色、自定义配色、视图密度、壁纸遮罩与模糊度、前后台桌面侧栏折叠态）：
- * 纯状态读写，所有即时写入均自动协调激活中的设置页预览草稿。
- */
+/** 本机显示覆盖偏好（卡片密度与侧栏展开态），收敛于单一 localStorage JSON 键。 */
 export function useAppearance() {
-  const effective = useAtomValue(effectiveAppearanceAtom);
-  const setPalette = useSetAtom(setPaletteImmediateAtom);
-  const setCustomPaletteColor = useSetAtom(setCustomPaletteColorImmediateAtom);
-  const setDensity = useSetAtom(setViewDensityImmediateAtom);
-  const setBgOverlayOpacity = useSetAtom(setBgOverlayOpacityImmediateAtom);
-  const setBgBlur = useSetAtom(setBgBlurImmediateAtom);
-  const frontSidebarOpen = useAtomValue(frontSidebarOpenAtom);
-  const setFrontSidebarOpen = useSetAtom(frontSidebarOpenAtom);
-  const adminSidebarOpen = useAtomValue(adminSidebarOpenAtom);
-  const setAdminSidebarOpen = useSetAtom(adminSidebarOpenAtom);
-
+  const localPrefs = useLocalPreferences();
   return {
-    palette: effective.palette,
-    setPalette,
-    customPaletteColor: effective.customPaletteColor,
-    setCustomPaletteColor,
-    density: effective.density,
-    setDensity,
-    bgOverlayOpacity: effective.bgOverlayOpacity,
-    setBgOverlayOpacity,
-    bgBlur: effective.bgBlur,
-    setBgBlur,
-    frontSidebarOpen,
-    setFrontSidebarOpen,
-    adminSidebarOpen,
-    setAdminSidebarOpen,
-  };
-}
-
-/** 后台设置页专用草稿事务：更新即经根级适配器预览，卸载时自动丢弃未保存字段。 */
-export function useAppearanceDraft() {
-  const committed = useAtomValue(committedAppearanceAtom);
-  const draftState = useAtomValue(appearanceDraftAtom);
-  const systemTheme = useAtomValue(systemThemeAtom);
-  const updateDraft = useSetAtom(updateAppearanceDraftAtom);
-  const commitDraft = useSetAtom(commitAppearanceDraftAtom);
-  const resetDraft = useSetAtom(discardAppearanceDraftAtom);
-
-  useEffect(() => {
-    return () => {
-      resetDraft();
-    };
-  }, [resetDraft]);
-
-  const draft = draftState ?? committed;
-  const dirty =
-    draft.theme !== committed.theme ||
-    draft.palette !== committed.palette ||
-    draft.customPaletteColor !== committed.customPaletteColor ||
-    draft.density !== committed.density ||
-    draft.bgOverlayOpacity !== committed.bgOverlayOpacity ||
-    draft.bgBlur !== committed.bgBlur;
-
-  return {
-    draft,
-    committed,
-    dirty,
-    resolvedTheme: resolveTheme(draft.theme, systemTheme === 'dark'),
-    updateDraft,
-    commitDraft,
-    resetDraft,
+    density: localPrefs.density,
+    setDensity: setLocalDensity,
+    sidebarOpen: localPrefs.sidebarOpen,
+    setSidebarOpen: setLocalSidebarOpen,
   };
 }

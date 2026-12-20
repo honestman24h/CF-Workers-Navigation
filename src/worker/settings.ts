@@ -6,15 +6,34 @@ import type { FaviconOpts } from './metadata/types';
 
 import { eq, inArray, sql } from 'drizzle-orm';
 
+import { DEFAULT_SETTINGS } from '../shared/settings';
+import {
+  clampBgBlur,
+  clampBgOverlayOpacity,
+  isGlassStrength,
+  isPalette,
+  normalizeHexColor,
+  parseBgBlur,
+  parseBgOverlayOpacity,
+} from '../shared/theme';
 import { settings } from './schema';
 
+/** 内置默认图标代理上游模板（不再对前端暴露编辑配置）。 */
+export const DEFAULT_FAVICON_PROXY_URL = 'https://www.google.com/s2/favicons?domain={domain}&sz=64';
+
 const DEFAULTS = {
-  default_category_visibility: 'public',
-  default_bookmark_visibility: 'public',
-  favicon_proxy_url: 'https://www.google.com/s2/favicons?domain={domain}&sz=64',
-  favicon_proxy_enabled: 'true',
-  background_image_url: '',
-  background_image_enabled: 'false',
+  site_title: DEFAULT_SETTINGS.siteTitle,
+  site_subtitle: DEFAULT_SETTINGS.siteSubtitle,
+  default_palette: DEFAULT_SETTINGS.defaultPalette,
+  custom_palette_color: DEFAULT_SETTINGS.customPaletteColor,
+  background_image_url: DEFAULT_SETTINGS.backgroundImageUrl,
+  background_image_enabled: DEFAULT_SETTINGS.backgroundImageEnabled ? 'true' : 'false',
+  bg_blur: String(DEFAULT_SETTINGS.bgBlur),
+  bg_overlay_opacity: String(DEFAULT_SETTINGS.bgOverlayOpacity),
+  glass_strength: DEFAULT_SETTINGS.glassStrength,
+  default_category_visibility: DEFAULT_SETTINGS.defaultCategoryVisibility,
+  default_bookmark_visibility: DEFAULT_SETTINGS.defaultBookmarkVisibility,
+  favicon_proxy_enabled: DEFAULT_SETTINGS.faviconProxyEnabled ? 'true' : 'false',
 } as const;
 
 export type SettingKey = keyof typeof DEFAULTS;
@@ -22,24 +41,36 @@ export type SettingKey = keyof typeof DEFAULTS;
 export type SettingsConfig = Settings;
 
 const KEY_MAP: Record<keyof SettingsConfig, SettingKey> = {
-  defaultCategoryVisibility: 'default_category_visibility',
-  defaultBookmarkVisibility: 'default_bookmark_visibility',
-  faviconProxyUrl: 'favicon_proxy_url',
-  faviconProxyEnabled: 'favicon_proxy_enabled',
+  siteTitle: 'site_title',
+  siteSubtitle: 'site_subtitle',
+  defaultPalette: 'default_palette',
+  customPaletteColor: 'custom_palette_color',
   backgroundImageUrl: 'background_image_url',
   backgroundImageEnabled: 'background_image_enabled',
+  bgBlur: 'bg_blur',
+  bgOverlayOpacity: 'bg_overlay_opacity',
+  glassStrength: 'glass_strength',
+  defaultCategoryVisibility: 'default_category_visibility',
+  defaultBookmarkVisibility: 'default_bookmark_visibility',
+  faviconProxyEnabled: 'favicon_proxy_enabled',
 };
 
 const REVERSE_MAP: Record<SettingKey, keyof SettingsConfig> = {
-  default_category_visibility: 'defaultCategoryVisibility',
-  default_bookmark_visibility: 'defaultBookmarkVisibility',
-  favicon_proxy_url: 'faviconProxyUrl',
-  favicon_proxy_enabled: 'faviconProxyEnabled',
+  site_title: 'siteTitle',
+  site_subtitle: 'siteSubtitle',
+  default_palette: 'defaultPalette',
+  custom_palette_color: 'customPaletteColor',
   background_image_url: 'backgroundImageUrl',
   background_image_enabled: 'backgroundImageEnabled',
+  bg_blur: 'bgBlur',
+  bg_overlay_opacity: 'bgOverlayOpacity',
+  glass_strength: 'glassStrength',
+  default_category_visibility: 'defaultCategoryVisibility',
+  default_bookmark_visibility: 'defaultBookmarkVisibility',
+  favicon_proxy_enabled: 'faviconProxyEnabled',
 };
 
-type SettingValue = string | boolean;
+type SettingValue = string | boolean | number;
 
 function parseValue(key: SettingKey, raw: string): SettingValue {
   if (key === 'default_category_visibility' || key === 'default_bookmark_visibility') {
@@ -48,12 +79,36 @@ function parseValue(key: SettingKey, raw: string): SettingValue {
   if (key === 'favicon_proxy_enabled' || key === 'background_image_enabled') {
     return raw === 'true';
   }
+  if (key === 'default_palette') {
+    return isPalette(raw) ? raw : DEFAULT_SETTINGS.defaultPalette;
+  }
+  if (key === 'custom_palette_color') {
+    return normalizeHexColor(raw);
+  }
+  if (key === 'bg_blur') {
+    return parseBgBlur(raw);
+  }
+  if (key === 'bg_overlay_opacity') {
+    return parseBgOverlayOpacity(raw);
+  }
+  if (key === 'glass_strength') {
+    return isGlassStrength(raw) ? raw : DEFAULT_SETTINGS.glassStrength;
+  }
   return raw;
 }
 
-function toDbValue(value: SettingValue): string {
+function toDbValue(key: SettingKey, value: SettingValue): string {
   if (typeof value === 'boolean') return value ? 'true' : 'false';
-  return value;
+  if (key === 'custom_palette_color' && typeof value === 'string') {
+    return normalizeHexColor(value);
+  }
+  if (key === 'bg_blur' && typeof value === 'number') {
+    return String(clampBgBlur(value));
+  }
+  if (key === 'bg_overlay_opacity' && typeof value === 'number') {
+    return String(clampBgOverlayOpacity(value));
+  }
+  return String(value);
 }
 
 /** 轻量读取单个默认权限键，避免新建分类时扫描整张设置表。 */
@@ -70,39 +125,32 @@ export async function getDefaultVisibility(
   return raw === 'public' ? 'public' : 'private';
 }
 
-/** 轻量读取图标代理配置，供图标代理端点与元数据预览复用。 */
+/** 轻量读取图标代理开关，供图标代理端点与元数据预览复用。 */
 export async function getFaviconSettings(db: DrizzleD1Database): Promise<FaviconOpts> {
-  const rows = await db
-    .select({ key: settings.key, value: settings.value })
+  const [row] = await db
+    .select({ value: settings.value })
     .from(settings)
-    .where(inArray(settings.key, ['favicon_proxy_url', 'favicon_proxy_enabled']));
-  const map = new Map(rows.map((row) => [row.key, row.value]));
+    .where(eq(settings.key, 'favicon_proxy_enabled'))
+    .limit(1);
   return {
-    faviconProxyUrl: map.get('favicon_proxy_url') ?? DEFAULTS.favicon_proxy_url,
-    faviconProxyEnabled:
-      (map.get('favicon_proxy_enabled') ?? DEFAULTS.favicon_proxy_enabled) === 'true',
+    faviconProxyUrl: DEFAULT_FAVICON_PROXY_URL,
+    faviconProxyEnabled: (row?.value ?? DEFAULTS.favicon_proxy_enabled) === 'true',
   };
 }
 
-/** 单次轻量读取新建书签所需的图标代理与默认可见性配置。 */
+/** 单次轻量读取新建书签所需的图标代理开关与默认可见性配置。 */
 export async function getBookmarkCreateSettings(
   db: DrizzleD1Database,
 ): Promise<FaviconOpts & { defaultBookmarkVisibility: Visibility }> {
   const rows = await db
     .select({ key: settings.key, value: settings.value })
     .from(settings)
-    .where(
-      inArray(settings.key, [
-        'favicon_proxy_url',
-        'favicon_proxy_enabled',
-        'default_bookmark_visibility',
-      ]),
-    );
+    .where(inArray(settings.key, ['favicon_proxy_enabled', 'default_bookmark_visibility']));
   const map = new Map(rows.map((row) => [row.key, row.value]));
   const rawVisibility =
     map.get('default_bookmark_visibility') ?? DEFAULTS.default_bookmark_visibility;
   return {
-    faviconProxyUrl: map.get('favicon_proxy_url') ?? DEFAULTS.favicon_proxy_url,
+    faviconProxyUrl: DEFAULT_FAVICON_PROXY_URL,
     faviconProxyEnabled:
       (map.get('favicon_proxy_enabled') ?? DEFAULTS.favicon_proxy_enabled) === 'true',
     defaultBookmarkVisibility: rawVisibility === 'public' ? 'public' : 'private',
@@ -132,7 +180,7 @@ export async function updateSettings(
   const entries = Object.entries(partial) as [keyof SettingsConfig, SettingValue][];
   const [first, ...rest] = entries.map(([configKey, value]) => {
     const dbKey = KEY_MAP[configKey];
-    const dbValue = toDbValue(value);
+    const dbValue = toDbValue(dbKey, value);
     return db
       .insert(settings)
       .values({ key: dbKey, value: dbValue })

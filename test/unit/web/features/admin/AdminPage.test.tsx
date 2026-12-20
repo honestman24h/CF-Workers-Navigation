@@ -1,4 +1,4 @@
-import { Provider, createStore } from 'jotai';
+import { LOCAL_PREFS_STORAGE_KEY, serializeLocalPreferences } from '@shared';
 import { act, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -13,7 +13,7 @@ vi.mock('@/features/auth/useAuthContext', () => ({
   useAuthContext: () => ({ logout: mocks.logout }),
 }));
 vi.mock('@tanstack/react-router', () => ({
-  useLocation: () => ({ pathname: '/admin' }),
+  useLocation: () => ({ pathname: '/admin/data' }),
   Outlet: () => <p>页面内容</p>,
   Link: ({ to, onClick, ...props }: ComponentProps<'a'> & { to: string }) => (
     <a
@@ -64,11 +64,11 @@ async function setup(width = 1440) {
     );
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
   return mount(
-    <Provider store={createStore()}>
+    <>
       <AppearanceDomSync showWallpaper={false} />
       <AdminPage />
       <Toaster />
-    </Provider>,
+    </>,
   );
 }
 
@@ -87,7 +87,7 @@ async function openAppearanceMenu() {
   if (trigger.getAttribute('aria-expanded') !== 'true') await click(trigger);
 }
 
-it('桌面侧栏可折叠为图标导航、保留焦点、持久化并支持快捷键展开', async () => {
+it('桌面侧栏可折叠为图标导航、保留焦点、写入单一本地偏好键并支持快捷键展开', async () => {
   const app = await setup();
   const homeLink = app.container.querySelector<HTMLAnchorElement>('a[href="/"]');
   expect(homeLink).not.toBeNull();
@@ -95,11 +95,12 @@ it('桌面侧栏可折叠为图标导航、保留焦点、持久化并支持快�
   const toggle = button('收起管理导航');
   toggle.focus();
   await click(toggle);
-  expect(localStorage.getItem('nav-admin-sidebar-open')).toBe('false');
+  expect(JSON.parse(localStorage.getItem(LOCAL_PREFS_STORAGE_KEY)!).sidebarOpen).toBe(false);
+  expect(localStorage.length).toBe(1);
   const expandedToggle = button('展开管理导航');
   expect(expandedToggle).toBe(toggle);
   expect(document.activeElement).toBe(expandedToggle);
-  expect(app.container.querySelector('a[aria-label="设置"]')).not.toBeNull();
+  expect(app.container.querySelector('a[aria-label="导入/导出"]')).not.toBeNull();
   expect(app.container.querySelector('a[aria-label="返回前台"]')).not.toBeNull();
 
   await app.cleanup();
@@ -109,15 +110,15 @@ it('桌面侧栏可折叠为图标导航、保留焦点、持久化并支持快�
   expect(button('收起管理导航').getAttribute('aria-expanded')).toBe('true');
 });
 
-it('后台外观菜单支持主题与主题色切换、color-scheme meta 同步与 Escape 焦点恢复', async () => {
+it('后台外观菜单仅提供本机亮暗模式切换、color-scheme meta 同步与 Escape 焦点恢复', async () => {
   await setup();
   const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!;
-  expect(meta.content).toBe('light');
+  expect(meta.content).toBe('light dark');
 
   const appearanceBtn = button('外观与主题设置');
   await openAppearanceMenu();
   expect(document.querySelector('[role="radiogroup"][aria-label="主题"]')).not.toBeNull();
-  expect(document.querySelector('[role="radiogroup"][aria-label="主题色"]')).not.toBeNull();
+  expect(document.querySelector('[role="radiogroup"][aria-label="主题色"]')).toBeNull();
 
   await click(radioItem('暗色'));
   expect(document.documentElement.classList.contains('dark')).toBe(true);
@@ -133,16 +134,6 @@ it('后台外观菜单支持主题与主题色切换、color-scheme meta 同步�
   expect(meta.content).toBe('light dark');
 
   await openAppearanceMenu();
-  await click(radioItem('翡翠森语'));
-  expect(document.documentElement.dataset.palette).toBe('emerald');
-
-  await openAppearanceMenu();
-  await click(radioItem('自定义'));
-  await click(document.querySelector<HTMLButtonElement>('[aria-label="选择自定义色 #7c3aed"]')!);
-  expect(document.documentElement.dataset.palette).toBe('custom');
-  expect(document.documentElement.style.getPropertyValue('--custom-primary')).toBe('#7c3aed');
-
-  await openAppearanceMenu();
   await pressKey(document.activeElement!, 'Escape');
   expect(appearanceBtn.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).toBe(appearanceBtn);
@@ -156,7 +147,10 @@ it('后台外观菜单支持主题与主题色切换、color-scheme meta 同步�
 });
 
 it('移动抽屉中切换主题保留抽屉，返回前台后关闭且不改变桌面偏好', async () => {
-  localStorage.setItem('nav-admin-sidebar-open', 'false');
+  localStorage.setItem(
+    LOCAL_PREFS_STORAGE_KEY,
+    serializeLocalPreferences({ theme: 'system', density: 'comfortable', sidebarOpen: false }),
+  );
   await setup(375);
   await click(button('展开管理导航'));
   await openAppearanceMenu();
@@ -165,7 +159,7 @@ it('移动抽屉中切换主题保留抽屉，返回前台后关闭且不改变�
   const link = document.querySelector<HTMLAnchorElement>('a[href="/"]')!;
   await click(link);
   expect(button('展开管理导航').getAttribute('aria-expanded')).toBe('false');
-  expect(localStorage.getItem('nav-admin-sidebar-open')).toBe('false');
+  expect(JSON.parse(localStorage.getItem(LOCAL_PREFS_STORAGE_KEY)!).sidebarOpen).toBe(false);
 });
 
 it('退出期间禁用重复操作，失败提示后可重试', async () => {

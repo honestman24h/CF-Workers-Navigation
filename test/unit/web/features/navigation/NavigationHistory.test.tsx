@@ -1,5 +1,6 @@
 import type { SnapshotPayload } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -7,7 +8,6 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { Provider, createStore } from 'jotai';
 import { act } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 
@@ -32,7 +32,7 @@ vi.mock('@/api/client', async () => {
 const snap: SnapshotPayload = {
   authed: false,
   persistent: false,
-  settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+  settings: { ...DEFAULT_PUBLIC_SETTINGS },
   categories: [
     {
       id: 1,
@@ -79,11 +79,7 @@ it('restores selected category across browser back and forward navigation', asyn
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
 
-  const { container } = await mount(
-    <Provider store={createStore()}>
-      <RouterProvider router={router} />
-    </Provider>,
-  );
+  const { container } = await mount(<RouterProvider router={router} />);
   await act(async () => {
     await router.load();
   });

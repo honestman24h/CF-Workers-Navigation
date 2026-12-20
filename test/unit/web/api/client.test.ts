@@ -1,3 +1,4 @@
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -64,7 +65,7 @@ describe('Web API 客户端边界契约', () => {
     await snapshotOfflineStorage.write('private', {
       authed: true,
       persistent: true,
-      settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
       categories: [],
       bookmarks: [],
     });
@@ -74,7 +75,7 @@ describe('Web API 客户端边界契约', () => {
         JSON.stringify({
           authed: false,
           persistent: false,
-          settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+          settings: { ...DEFAULT_PUBLIC_SETTINGS },
           categories: [],
           bookmarks: [],
         }),
@@ -109,7 +110,7 @@ describe('Web API 客户端边界契约', () => {
     await snapshotOfflineStorage.write('private', {
       authed: true,
       persistent: true,
-      settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
       categories: [],
       bookmarks: [],
     });

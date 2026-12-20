@@ -1,16 +1,12 @@
-import {
-  DEFAULT_CUSTOM_PALETTE_COLOR,
-  type Palette,
-  type ResolvedTheme,
-  type Theme,
-} from '@shared';
+import type { ResolvedTheme, Theme } from '@shared';
+
 import { LogIn, LogOut, Settings, Settings2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Separator } from '@/components/ui/separator';
-import { ThemePalettePanel } from '@/features/settings/ThemePaletteControls';
+import { ThemeModePanel } from '@/features/settings/ThemePaletteControls';
 
 import { FrontButton } from './controls';
 
@@ -18,10 +14,6 @@ export function NavigationMenu({
   theme,
   resolvedTheme,
   setTheme,
-  palette,
-  setPalette,
-  customPaletteColor = DEFAULT_CUSTOM_PALETTE_COLOR,
-  setCustomPaletteColor,
   authed,
   loggingOut,
   onSettings,
@@ -31,10 +23,6 @@ export function NavigationMenu({
   theme: Theme;
   resolvedTheme?: ResolvedTheme;
   setTheme: (theme: Theme) => void;
-  palette: Palette;
-  setPalette: (palette: Palette) => void;
-  customPaletteColor?: string;
-  setCustomPaletteColor?: (color: string) => void;
   authed: boolean;
   loggingOut: boolean;
   onSettings: () => void;
@@ -53,16 +41,12 @@ export function NavigationMenu({
         align="end"
         sideOffset={8}
         aria-label="导航菜单与外观设置"
-        className="w-64 max-w-[calc(100dvw-1.5rem)] gap-0 rounded-2xl border-border/80 bg-popover/96 p-2.5 shadow-2xl"
+        className="glass-panel w-60 max-w-[calc(100dvw-1.5rem)] gap-0 rounded-2xl border p-2.5 shadow-2xl"
       >
-        <ThemePalettePanel
+        <ThemeModePanel
           theme={theme}
           resolvedTheme={resolvedTheme}
           setTheme={setTheme}
-          palette={palette}
-          setPalette={setPalette}
-          customPaletteColor={customPaletteColor}
-          setCustomPaletteColor={setCustomPaletteColor}
           showMetaBadges={false}
         />
         <Separator className="my-2" />

@@ -4,7 +4,7 @@ import type { Db } from '../types';
 
 import { toPublicSettings } from '../../shared/settings';
 import { attachBookmarkIconProxies } from '../icon-proxy';
-import { getSettings } from '../settings';
+import { DEFAULT_FAVICON_PROXY_URL, getSettings } from '../settings';
 import { listAllBookmarks } from './bookmarks';
 import { listCategories } from './categories';
 
@@ -19,7 +19,10 @@ export async function getSnapshotPayload(
     listCategories(db, authed),
     listAllBookmarks(db, authed),
   ]);
-  const bookmarks = await attachBookmarkIconProxies(iconSigner, rawBookmarks, fullSettings);
+  const bookmarks = await attachBookmarkIconProxies(iconSigner, rawBookmarks, {
+    faviconProxyEnabled: fullSettings.faviconProxyEnabled,
+    faviconProxyUrl: DEFAULT_FAVICON_PROXY_URL,
+  });
 
   return {
     authed,

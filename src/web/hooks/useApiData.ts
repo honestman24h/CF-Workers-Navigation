@@ -14,7 +14,7 @@ type UseApiDataOptions<T = unknown> = {
 /**
  * 把「挂载时取数 + loading/error + 401」收敛为一个三态资源。
  * 内部处理 abort、卸载复位；refresh() 可重新请求；setData 供本地覆盖。
- * 数据为页面自有（非跨页共享缓存），共享跨页状态请用 settings/store 的 jotai 原子。
+ * 数据为页面自有（非跨页共享缓存），共享跨页状态请用 snapshot/store 或 settings/store 的原生订阅存储。
  */
 export function useApiData<T>(
   load: (signal: AbortSignal) => Promise<T>,

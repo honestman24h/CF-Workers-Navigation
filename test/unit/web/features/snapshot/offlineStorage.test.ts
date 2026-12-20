@@ -1,9 +1,10 @@
 import type { SnapshotPayload } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-const baseSettings = { backgroundImageUrl: '', backgroundImageEnabled: false };
+const baseSettings = { ...DEFAULT_PUBLIC_SETTINGS };
 
 function makeSnapshot(overrides: Partial<SnapshotPayload> = {}): SnapshotPayload {
   return {

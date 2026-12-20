@@ -1,45 +1,25 @@
-import type { PublicSettings, Settings } from '@shared/api/types';
+import type { PublicSettings } from '@shared/api/types';
 
-import { FRONT_SIDEBAR_STORAGE_KEY, PALETTE_STORAGE_KEY, THEME_STORAGE_KEY } from '@shared';
-import { Provider, createStore } from 'jotai';
+import {
+  DEFAULT_PUBLIC_SETTINGS,
+  LOCAL_PREFS_STORAGE_KEY,
+  SITE_APPEARANCE_CACHE_KEY,
+  serializeLocalPreferences,
+} from '@shared';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { api } from '@/api/client';
-import { SettingsTab } from '@/features/admin/SettingsTab';
 import { BrandIcon } from '@/features/layout/BrandIcon';
-import { updateSnapshotSettingsAtom } from '@/features/snapshot/store';
+import { updateSnapshotSettings } from '@/features/snapshot/store';
 import {
   AppearanceDomSync,
+  setSiteAppearancePreview,
   useAppearance,
-  useAppearanceDraft,
+  useEffectiveSiteAppearance,
   useTheme,
 } from '@/hooks/useAppearance';
 
-import { fill, mount } from '../../render';
-
-vi.mock('@/features/auth/useAuthContext', () => ({
-  useAuthContext: () => ({ authed: true, logout: vi.fn() }),
-}));
-vi.mock('@/api/client', async () => {
-  const { ApiError } = await import('@shared/api/client');
-  return {
-    api: {
-      getSettings: vi.fn(),
-      updateSettings: vi.fn(),
-    },
-    ApiError,
-  };
-});
-
-const BASE_SETTINGS: Settings = {
-  faviconProxyEnabled: false,
-  faviconProxyUrl: '',
-  backgroundImageUrl: '',
-  backgroundImageEnabled: false,
-  defaultCategoryVisibility: 'public',
-  defaultBookmarkVisibility: 'public',
-};
+import { mount } from '../../render';
 
 let prefersDark = false;
 const mediaListeners = new Set<() => void>();
@@ -91,16 +71,18 @@ beforeEach(() => {
     link.href = '/hm-light.svg?v=1';
     document.head.appendChild(link);
   }
-  vi.mocked(api.getSettings).mockResolvedValue(BASE_SETTINGS);
 });
 
 afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
+describe('单一存储边界、站点默认外观同步、实时预览与存储韧性', () => {
   it('首页、后台与登录页任意切换后，根布局同步适配器持续响应系统明暗变更', async () => {
-    localStorage.setItem(THEME_STORAGE_KEY, 'system');
+    localStorage.setItem(
+      LOCAL_PREFS_STORAGE_KEY,
+      serializeLocalPreferences({ theme: 'system', density: 'comfortable', sidebarOpen: true }),
+    );
     let switchPage!: (page: 'home' | 'admin' | 'login') => void;
 
     function ChildReader() {
@@ -120,11 +102,7 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
       );
     }
 
-    await mount(
-      <Provider store={createStore()}>
-        <AppShell />
-      </Provider>,
-    );
+    await mount(<AppShell />);
     expect(document.documentElement.classList.contains('light')).toBe(true);
 
     await act(() => switchPage('admin'));
@@ -144,89 +122,104 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
     expect(document.documentElement.classList.contains('light')).toBe(true);
   });
 
-  it('设置页草稿处于未保存脏态时，侧边栏即时切主题与主题色同步协调，离开页面可靠回滚未保存字段', async () => {
-    let sidebarSetTheme!: ReturnType<typeof useTheme>['setTheme'];
-    let sidebarSetPalette!: ReturnType<typeof useAppearance>['setPalette'];
-    let setShowSettings!: (open: boolean) => void;
+  it('本机偏好仅写入单一 JSON 键（theme/density/sidebarOpen），不混入站点外观字段', async () => {
+    let setThemeFn!: ReturnType<typeof useTheme>['setTheme'];
+    let setDensityFn!: ReturnType<typeof useAppearance>['setDensity'];
+    let setSidebarFn!: ReturnType<typeof useAppearance>['setSidebarOpen'];
 
-    function SidebarProxy() {
+    function Probe() {
       const { setTheme } = useTheme();
-      const { setPalette } = useAppearance();
-      sidebarSetTheme = setTheme;
-      sidebarSetPalette = setPalette;
-      return null;
+      const { setDensity, setSidebarOpen } = useAppearance();
+      setThemeFn = setTheme;
+      setDensityFn = setDensity;
+      setSidebarFn = setSidebarOpen;
+      return <AppearanceDomSync showWallpaper={false} />;
     }
 
-    function Workspace() {
-      const [showSettings, setOpen] = useState(true);
-      setShowSettings = setOpen;
+    await mount(<Probe />);
+    await act(() => {
+      setThemeFn('dark');
+      setDensityFn('compact');
+      setSidebarFn(false);
+    });
+
+    expect(localStorage.length).toBe(1);
+    const raw = localStorage.getItem(LOCAL_PREFS_STORAGE_KEY);
+    expect(raw).not.toBeNull();
+    const parsed = JSON.parse(raw!) as Record<string, unknown>;
+    expect(Object.keys(parsed).sort()).toEqual(['density', 'sidebarOpen', 'theme']);
+    expect(parsed).toEqual({
+      theme: 'dark',
+      density: 'compact',
+      sidebarOpen: false,
+    });
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+  });
+
+  it('站点外观实时预览覆盖 DOM，清理预览后回滚到已提交快照且同步首屏只读缓存', async () => {
+    updateSnapshotSettings({
+      ...DEFAULT_PUBLIC_SETTINGS,
+      defaultPalette: 'emerald',
+      glassStrength: 'balanced',
+      bgBlur: 12,
+      bgOverlayOpacity: 0.72,
+    });
+
+    const cachedRaw = localStorage.getItem(SITE_APPEARANCE_CACHE_KEY);
+    expect(cachedRaw).not.toBeNull();
+    expect(JSON.parse(cachedRaw!)).toEqual({
+      defaultPalette: 'emerald',
+      customPaletteColor: '#0369a1',
+      bgBlur: 12,
+      bgOverlayOpacity: 0.72,
+      glassStrength: 'balanced',
+    });
+
+    function Probe() {
+      const site = useEffectiveSiteAppearance();
       return (
         <>
           <AppearanceDomSync showWallpaper={false} />
-          <SidebarProxy />
-          {showSettings ? <SettingsTab /> : <p>已离开设置页</p>}
+          <BrandIcon />
+          <output>{`${site.defaultPalette}:${site.glassStrength}:${site.bgBlur}`}</output>
         </>
       );
     }
 
-    const { container } = await mount(
-      <Provider store={createStore()}>
-        <Workspace />
-      </Provider>,
+    const { container } = await mount(<Probe />);
+    expect(document.documentElement.dataset.palette).toBe('emerald');
+    expect(document.documentElement.dataset.glass).toBe('balanced');
+    expect(container.querySelector('output')?.textContent).toBe('emerald:balanced:12');
+
+    await act(() =>
+      setSiteAppearancePreview({
+        ...DEFAULT_PUBLIC_SETTINGS,
+        defaultPalette: 'custom',
+        customPaletteColor: '#7c3aed',
+        glassStrength: 'clear',
+        bgBlur: 24,
+        bgOverlayOpacity: 0.55,
+      }),
+    );
+    expect(document.documentElement.dataset.palette).toBe('custom');
+    expect(document.documentElement.dataset.glass).toBe('clear');
+    expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('24px');
+    expect(container.querySelector('output')?.textContent).toBe('custom:clear:24');
+    // 预览不会提前污染首屏只读缓存
+    expect(JSON.parse(localStorage.getItem(SITE_APPEARANCE_CACHE_KEY)!).defaultPalette).toBe(
+      'emerald',
     );
 
-    const blurInput = container.querySelector<HTMLInputElement>('#local-bg-blur')!;
-    await fill(blurInput, '24');
-    expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('24px');
-
-    await act(() => {
-      sidebarSetTheme('dark');
-      sidebarSetPalette('emerald');
-    });
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    await act(() => setSiteAppearancePreview(null));
     expect(document.documentElement.dataset.palette).toBe('emerald');
-    expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('24px');
-
-    await act(() => setShowSettings(false));
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
-    expect(document.documentElement.dataset.palette).toBe('emerald');
+    expect(document.documentElement.dataset.glass).toBe('balanced');
     expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('12px');
   });
 
-  it('主题消费者（BrandIcon）重新挂载不会冲掉设置页实时主题预览', async () => {
-    let setShowIcon!: (show: boolean) => void;
-    let previewDark!: () => void;
-
-    function DraftHost() {
-      const { updateDraft } = useAppearanceDraft();
-      const [showIcon, setShow] = useState(false);
-      setShowIcon = setShow;
-      previewDark = () => updateDraft({ theme: 'dark' });
-      return (
-        <>
-          <AppearanceDomSync showWallpaper={false} />
-          {showIcon ? <BrandIcon /> : null}
-        </>
-      );
-    }
-
-    const { container } = await mount(
-      <Provider store={createStore()}>
-        <DraftHost />
-      </Provider>,
-    );
-    await act(() => previewDark());
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
-
-    await act(() => setShowIcon(true));
-    expect(document.documentElement.classList.contains('dark')).toBe(true);
-    expect(container.querySelector('img')?.getAttribute('src')).toBe('/hm-dark.svg?v=1');
-  });
-
-  it('根级壁纸同步仅在前台启用、过滤非法 URL 并在离开前台时清理', async () => {
-    const store = createStore();
-    const setPublic = (settings: PublicSettings) => store.set(updateSnapshotSettingsAtom, settings);
+  it('根级壁纸同步仅在启用时应用、过滤非法 URL 并在离开时清理', async () => {
+    const setPublic = (settings: PublicSettings) => updateSnapshotSettings(settings);
     setPublic({
+      ...DEFAULT_PUBLIC_SETTINGS,
       backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
       backgroundImageEnabled: true,
     });
@@ -238,11 +231,7 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
       return <AppearanceDomSync showWallpaper={show} />;
     }
 
-    await mount(
-      <Provider store={store}>
-        <Host />
-      </Provider>,
-    );
+    await mount(<Host />);
     expect(document.documentElement.classList.contains('has-background')).toBe(true);
     expect(document.documentElement.style.getPropertyValue('--bg-image')).toBe(
       'url("https://cdn.example.com/bg.jpg")',
@@ -254,6 +243,7 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
 
     await act(() => {
       setPublic({
+        ...DEFAULT_PUBLIC_SETTINGS,
         backgroundImageUrl: 'javascript:alert(1)',
         backgroundImageEnabled: true,
       });
@@ -262,78 +252,71 @@ describe('外观、主题、壁纸、草稿预览与存储韧性', () => {
     expect(document.documentElement.classList.contains('has-background')).toBe(false);
   });
 
-  it('跨标签页 storage 事件同步主题色与前台侧栏折叠状态', async () => {
+  it('跨标签页 storage 事件同步单一本机偏好键（theme/density/sidebarOpen）', async () => {
     function Probe() {
-      const { frontSidebarOpen, palette } = useAppearance();
+      const { theme } = useTheme();
+      const { density, sidebarOpen } = useAppearance();
       return (
         <>
           <AppearanceDomSync showWallpaper={false} />
-          <output>{`${palette}:${frontSidebarOpen}`}</output>
+          <output>{`${theme}:${density}:${sidebarOpen}`}</output>
         </>
       );
     }
 
-    const { container } = await mount(
-      <Provider store={createStore()}>
-        <Probe />
-      </Provider>,
-    );
-    expect(container.textContent).toBe('indigo:true');
+    const { container } = await mount(<Probe />);
+    expect(container.textContent).toBe('system:comfortable:true');
 
+    const nextRaw = serializeLocalPreferences({
+      theme: 'dark',
+      density: 'compact',
+      sidebarOpen: false,
+    });
     await act(() => {
-      localStorage.setItem(PALETTE_STORAGE_KEY, 'rose');
+      localStorage.setItem(LOCAL_PREFS_STORAGE_KEY, nextRaw);
       window.dispatchEvent(
-        new StorageEvent('storage', { key: PALETTE_STORAGE_KEY, newValue: 'rose' }),
-      );
-      localStorage.setItem(FRONT_SIDEBAR_STORAGE_KEY, 'false');
-      window.dispatchEvent(
-        new StorageEvent('storage', { key: FRONT_SIDEBAR_STORAGE_KEY, newValue: 'false' }),
+        new StorageEvent('storage', { key: LOCAL_PREFS_STORAGE_KEY, newValue: nextRaw }),
       );
     });
-    expect(container.textContent).toBe('rose:false');
-    expect(document.documentElement.dataset.palette).toBe('rose');
+    expect(container.textContent).toBe('dark:compact:false');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
 
-  it('本地存储受限或写入失败时，主题与侧栏状态回退至会话内存且重新挂载保留', async () => {
-    localStorage.setItem(THEME_STORAGE_KEY, 'light');
+  it('本地存储受限或写入失败时，本机偏好回退至会话内存且重新挂载保留', async () => {
+    localStorage.setItem(
+      LOCAL_PREFS_STORAGE_KEY,
+      serializeLocalPreferences({ theme: 'light', density: 'comfortable', sidebarOpen: true }),
+    );
     vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
       throw new DOMException('Quota exceeded', 'QuotaExceededError');
     });
 
     let setThemeFn!: ReturnType<typeof useTheme>['setTheme'];
-    let setAdminOpenFn!: ReturnType<typeof useAppearance>['setAdminSidebarOpen'];
+    let setSidebarOpenFn!: ReturnType<typeof useAppearance>['setSidebarOpen'];
     function Probe() {
       const { theme, setTheme } = useTheme();
-      const { adminSidebarOpen, setAdminSidebarOpen } = useAppearance();
+      const { sidebarOpen, setSidebarOpen } = useAppearance();
       setThemeFn = setTheme;
-      setAdminOpenFn = setAdminSidebarOpen;
+      setSidebarOpenFn = setSidebarOpen;
       return (
         <>
           <AppearanceDomSync showWallpaper={false} />
-          <output>{`${theme}:${adminSidebarOpen}`}</output>
+          <output>{`${theme}:${sidebarOpen}`}</output>
         </>
       );
     }
 
-    const first = await mount(
-      <Provider store={createStore()}>
-        <Probe />
-      </Provider>,
-    );
+    const first = await mount(<Probe />);
     await act(() => {
       setThemeFn('dark');
-      setAdminOpenFn(false);
+      setSidebarOpenFn(false);
     });
     expect(first.container.textContent).toBe('dark:false');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     await first.cleanup();
 
-    // 重新挂载新 store：保留内存偏好，不被旧 localStorage('light') 覆盖
-    const second = await mount(
-      <Provider store={createStore()}>
-        <Probe />
-      </Provider>,
-    );
+    // 重新挂载：保留内存偏好，不被旧 localStorage('light') 覆盖
+    const second = await mount(<Probe />);
     expect(second.container.textContent).toBe('dark:false');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
   });

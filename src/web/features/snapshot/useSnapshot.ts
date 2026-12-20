@@ -1,18 +1,13 @@
 import type { Bookmark, Category, PublicSettings, SnapshotPayload } from '@shared/api/types';
 
-import { useAtomValue, useSetAtom } from 'jotai';
 import { useCallback, useEffect, useRef } from 'react';
 
 import {
-  abortSnapshotAtom,
-  applySnapshotBookmarksOrderAtom,
-  applySnapshotCategoriesOrderAtom,
-  loadSnapshotAtom,
-  snapshotDataAtom,
-  snapshotErrorAtom,
-  snapshotLoadingAtom,
-  snapshotOfflineAtom,
-  snapshotRefreshingAtom,
+  abortSnapshot,
+  applySnapshotBookmarksOrder,
+  applySnapshotCategoriesOrder,
+  loadSnapshot,
+  useSnapshotStoreState,
 } from './store';
 
 export type UseSnapshotOptions = {
@@ -42,15 +37,7 @@ export type SnapshotState = {
  */
 export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
   const { authed = false, allowPrivateFallback = false, onUnauthorized } = options;
-  const data = useAtomValue(snapshotDataAtom);
-  const loading = useAtomValue(snapshotLoadingAtom);
-  const refreshing = useAtomValue(snapshotRefreshingAtom);
-  const offline = useAtomValue(snapshotOfflineAtom);
-  const error = useAtomValue(snapshotErrorAtom);
-  const loadSnapshot = useSetAtom(loadSnapshotAtom);
-  const abortSnapshot = useSetAtom(abortSnapshotAtom);
-  const applyOrder = useSetAtom(applySnapshotBookmarksOrderAtom);
-  const applyCategoryOrder = useSetAtom(applySnapshotCategoriesOrderAtom);
+  const store = useSnapshotStoreState();
 
   const onUnauthorizedRef = useRef(onUnauthorized);
   const authedRef = useRef(authed);
@@ -93,7 +80,7 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
       window.removeEventListener('online', onOnline);
       abortSnapshot();
     };
-  }, [loadSnapshot, abortSnapshot]);
+  }, []);
 
   const refresh = useCallback(() => {
     void loadSnapshot({
@@ -102,31 +89,25 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
       allowPrivateFallback: allowPrivateFallbackRef.current,
       onUnauthorized: () => onUnauthorizedRef.current?.(),
     });
-  }, [loadSnapshot]);
+  }, []);
 
-  const applyBookmarksOrder = useCallback(
-    (categoryId: number | null, orderedIds: number[]) => {
-      applyOrder({ categoryId, orderedIds });
-    },
-    [applyOrder],
-  );
+  const applyBookmarksOrder = useCallback((categoryId: number | null, orderedIds: number[]) => {
+    applySnapshotBookmarksOrder(categoryId, orderedIds);
+  }, []);
 
-  const applyCategoriesOrder = useCallback(
-    (parentId: number | null, orderedIds: number[]) => {
-      applyCategoryOrder({ parentId, orderedIds });
-    },
-    [applyCategoryOrder],
-  );
+  const applyCategoriesOrder = useCallback((parentId: number | null, orderedIds: number[]) => {
+    applySnapshotCategoriesOrder(parentId, orderedIds);
+  }, []);
 
   return {
-    data,
-    categories: data?.categories ?? [],
-    bookmarks: data?.bookmarks ?? [],
-    settings: data?.settings ?? null,
-    loading,
-    refreshing,
-    offline,
-    error,
+    data: store.data,
+    categories: store.data?.categories ?? [],
+    bookmarks: store.data?.bookmarks ?? [],
+    settings: store.data?.settings ?? null,
+    loading: store.loading,
+    refreshing: store.refreshing,
+    offline: store.offline,
+    error: store.error,
     refresh,
     applyBookmarksOrder,
     applyCategoriesOrder,

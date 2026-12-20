@@ -6,6 +6,7 @@ import {
   FolderPlus,
   Grid3x3,
   LayoutGrid,
+  LockKeyhole,
   LogIn,
   LogOut,
   Menu as MenuIcon,
@@ -33,9 +34,9 @@ import { useBookmarkMutations } from '@/features/bookmarks/useBookmarkMutations'
 import { buildCategoryTree, descendantTotals } from '@/features/categories/tree';
 import { useCategoryMutations } from '@/features/categories/useCategoryMutations';
 import { BrandIcon } from '@/features/layout/BrandIcon';
-import { AppearancePopover } from '@/features/settings/ThemePaletteControls';
+import { ThemeModePopover } from '@/features/settings/ThemePaletteControls';
 import { useSnapshot } from '@/features/snapshot/useSnapshot';
-import { useAppearance, useTheme } from '@/hooks/useAppearance';
+import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/useAppearance';
 import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
@@ -81,16 +82,8 @@ export function NavigationPage() {
 function NavigationSurface() {
   const auth = useAuthContext();
   const { theme, resolvedTheme, setTheme } = useTheme();
-  const {
-    palette,
-    setPalette,
-    customPaletteColor,
-    setCustomPaletteColor,
-    density,
-    setDensity,
-    frontSidebarOpen: sidebarOpen,
-    setFrontSidebarOpen: setSidebarOpen,
-  } = useAppearance();
+  const { density, setDensity, sidebarOpen, setSidebarOpen } = useAppearance();
+  const effectiveSite = useEffectiveSiteAppearance();
   const toggleSidebar = useCallback(() => {
     setSidebarOpen((prev) => !prev);
   }, [setSidebarOpen]);
@@ -176,20 +169,40 @@ function NavigationSurface() {
     return snapshot.bookmarks;
   }, [snapshot.bookmarks, searching, activeQuery, search.category, fallbackUncategorized]);
 
+  const siteTitle = snapshot.settings?.siteTitle || effectiveSite.siteTitle || '书签柜';
+  const siteSubtitle =
+    snapshot.settings?.siteSubtitle ?? effectiveSite.siteSubtitle ?? '精选个人与公开分享网站导航';
+  const isAllPrivateGuestEmpty =
+    !auth.authed &&
+    snapshot.data !== null &&
+    snapshot.categories.length === 0 &&
+    snapshot.bookmarks.length === 0 &&
+    !searching;
+
   const effectiveResolvedTheme = resolvedTheme ?? (theme === 'dark' ? 'dark' : 'light');
-  const currentScopeLabel =
-    browse.root?.name ??
-    (search.category === 'uncategorized' || fallbackUncategorized ? '未分类' : '书签柜');
+  const currentScopeLabel = isAllPrivateGuestEmpty
+    ? siteTitle
+    : (browse.root?.name ??
+      (search.category === 'uncategorized' || fallbackUncategorized ? '未分类' : siteTitle));
 
   useEffect(() => {
-    document.title = searching
-      ? '站内搜索 · 书签柜'
-      : !search.category && browse.root
-        ? '书签柜'
-        : currentScopeLabel !== '书签柜'
-          ? `${currentScopeLabel} · 书签柜`
-          : '书签柜';
-  }, [searching, search.category, browse.root, currentScopeLabel]);
+    document.title = isAllPrivateGuestEmpty
+      ? siteTitle
+      : searching
+        ? `站内搜索 · ${siteTitle}`
+        : !search.category && browse.root
+          ? siteTitle
+          : currentScopeLabel !== siteTitle
+            ? `${currentScopeLabel} · ${siteTitle}`
+            : siteTitle;
+  }, [
+    isAllPrivateGuestEmpty,
+    searching,
+    search.category,
+    browse.root,
+    currentScopeLabel,
+    siteTitle,
+  ]);
 
   useEffect(() => {
     setDraft(search.q ?? '');
@@ -372,6 +385,83 @@ function NavigationSurface() {
     void navigate({ to: '/settings', viewTransition: canUseViewTransition() });
   }, [navigate]);
 
+  if (isAllPrivateGuestEmpty) {
+    return (
+      <div className="front-surface flex min-h-dvh flex-col text-foreground">
+        <a href="#front-main" className="skip-link">
+          跳至主内容
+        </a>
+        <header className="glass-surface sticky top-0 z-30 border-b">
+          <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
+            <Link
+              to="/"
+              search={{}}
+              className="flex min-w-0 items-center gap-2.5 rounded-xl text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+            >
+              <BrandIcon className="size-8 shrink-0" />
+              <strong className="truncate font-display text-sm font-semibold sm:text-base">
+                {siteTitle}
+              </strong>
+            </Link>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <ThemeModePopover
+                theme={theme}
+                resolvedTheme={effectiveResolvedTheme}
+                setTheme={setTheme}
+                side="bottom"
+                align="end"
+                sideOffset={8}
+                triggerClassName="size-9 min-h-9 rounded-xl"
+              />
+              <FrontButton
+                tone="subtle"
+                aria-label="管理员登录"
+                onClick={goLogin}
+                className="min-h-9 gap-1.5 rounded-xl px-3 text-xs"
+              >
+                <LogIn aria-hidden="true" className="size-3.5" />
+                <span>登录</span>
+              </FrontButton>
+            </div>
+          </div>
+        </header>
+
+        <main className="mx-auto flex w-full max-w-lg flex-1 items-center justify-center px-4 py-12 sm:px-6">
+          <section
+            aria-label={siteTitle}
+            className="glass-panel flex w-full flex-col items-center rounded-3xl border px-7 py-12 text-center sm:px-10"
+          >
+            <BrandIcon className="mb-5 size-14 rounded-2xl shadow-sm" />
+            <h1
+              id="front-main"
+              tabIndex={-1}
+              className="font-display text-2xl font-semibold tracking-tight text-foreground outline-none sm:text-3xl"
+            >
+              {siteTitle}
+            </h1>
+            {siteSubtitle ? (
+              <p className="mt-2.5 text-sm leading-6 text-muted-foreground sm:text-base">
+                {siteSubtitle}
+              </p>
+            ) : null}
+            <div className="mt-6 flex items-center gap-2 rounded-full border border-border/80 bg-background/55 px-3.5 py-1.5 text-xs text-muted-foreground">
+              <LockKeyhole aria-hidden="true" className="size-3.5 text-primary" />
+              <span>当前为纯个人空间，暂无公开分享的书签</span>
+            </div>
+            <FrontButton tone="primary" onClick={goLogin} className="mt-7 min-h-11 px-6">
+              <LogIn aria-hidden="true" className="size-4" />
+              <span>管理员登录</span>
+            </FrontButton>
+          </section>
+        </main>
+
+        <footer className="mx-auto flex w-full max-w-5xl items-center justify-center border-t border-border/70 px-4 py-4 text-xs text-muted-foreground sm:px-6">
+          <span>{siteTitle}</span>
+        </footer>
+      </div>
+    );
+  }
+
   return (
     <div
       data-sidebar-state={sidebarOpen ? 'expanded' : 'collapsed'}
@@ -386,7 +476,7 @@ function NavigationSurface() {
       </a>
 
       {/* 移动端 / 平板端吸顶顶栏 */}
-      <header className="glass-surface sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-card px-3 sm:px-5 lg:hidden">
+      <header className="glass-surface sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b px-3 sm:px-5 lg:hidden">
         <div className="flex min-w-0 items-center gap-2">
           <FrontButton
             aria-label="打开分类导航"
@@ -405,7 +495,9 @@ function NavigationSurface() {
           >
             <BrandIcon className="size-8 shrink-0" />
             <div className="min-w-0">
-              <strong className="block truncate font-display text-sm font-semibold">书签柜</strong>
+              <strong className="block truncate font-display text-sm font-semibold">
+                {siteTitle}
+              </strong>
               <span className="block truncate text-[0.6875rem] text-muted-foreground">
                 {currentScopeLabel}
               </span>
@@ -430,10 +522,6 @@ function NavigationSurface() {
             theme={theme}
             resolvedTheme={effectiveResolvedTheme}
             setTheme={setTheme}
-            palette={palette}
-            setPalette={setPalette}
-            customPaletteColor={customPaletteColor}
-            setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
             onLogout={() => void logout()}
@@ -449,7 +537,7 @@ function NavigationSurface() {
           id="front-sidebar"
           data-state={sidebarOpen ? 'expanded' : 'collapsed'}
           className={cn(
-            'glass-surface hidden border-r border-border bg-sidebar lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between motion-safe:lg:transition-[width,padding] motion-safe:lg:duration-200',
+            'glass-surface hidden border-r lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between motion-safe:lg:transition-[width,padding] motion-safe:lg:duration-200',
             sidebarOpen
               ? 'lg:w-[264px] lg:px-4 lg:py-5'
               : 'lg:w-[72px] lg:items-center lg:px-2 lg:py-4',
@@ -477,10 +565,10 @@ function NavigationSurface() {
                   <BrandIcon className="size-9 shrink-0" />
                   <div className="min-w-0">
                     <strong className="block truncate font-display text-base font-semibold">
-                      书签柜
+                      {siteTitle}
                     </strong>
                     <span className="block truncate text-xs text-muted-foreground">
-                      网站导航与整理
+                      {siteSubtitle || '网站导航'}
                     </span>
                   </div>
                 </Link>
@@ -562,14 +650,10 @@ function NavigationSurface() {
               )}
 
               <div className="flex items-center gap-0.5">
-                <AppearancePopover
+                <ThemeModePopover
                   theme={theme}
                   resolvedTheme={effectiveResolvedTheme}
                   setTheme={setTheme}
-                  palette={palette}
-                  setPalette={setPalette}
-                  customPaletteColor={customPaletteColor}
-                  setCustomPaletteColor={setCustomPaletteColor}
                   side="top"
                   align="end"
                   showTooltip
@@ -599,14 +683,10 @@ function NavigationSurface() {
             </div>
           ) : (
             <div className="flex w-full flex-col items-center gap-1.5 border-t border-border/70 pt-2.5">
-              <AppearancePopover
+              <ThemeModePopover
                 theme={theme}
                 resolvedTheme={effectiveResolvedTheme}
                 setTheme={setTheme}
-                palette={palette}
-                setPalette={setPalette}
-                customPaletteColor={customPaletteColor}
-                setCustomPaletteColor={setCustomPaletteColor}
                 side="right"
                 align="end"
                 showTooltip
@@ -655,24 +735,30 @@ function NavigationSurface() {
 
       <div className="flex min-w-0 flex-1 flex-col justify-between px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
         <main className="mx-auto w-full max-w-[90rem] min-w-0 flex-1">
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <h1
-                id="front-main"
-                tabIndex={-1}
-                className="text-xl font-semibold tracking-tight text-foreground outline-none sm:text-2xl"
-              >
-                书签柜网站导航
-              </h1>
-              <p className="mt-1 text-xs text-muted-foreground tabular-nums sm:text-sm">
-                {roots.length} 个一级分类 · {snapshot.bookmarks.length} 个书签
-              </p>
+          <div className="glass-panel mb-5 flex flex-wrap items-center justify-between gap-3 rounded-3xl border px-5 py-4 sm:px-6">
+            <div className="flex min-w-0 items-center gap-3.5">
+              <BrandIcon className="hidden size-11 shrink-0 rounded-2xl shadow-xs sm:block" />
+              <div className="min-w-0">
+                <h1
+                  id="front-main"
+                  tabIndex={-1}
+                  className="truncate font-display text-xl font-semibold tracking-tight text-foreground outline-none sm:text-2xl"
+                >
+                  {siteTitle}
+                </h1>
+                <p className="mt-0.5 truncate text-xs text-muted-foreground sm:text-sm">
+                  {siteSubtitle ? `${siteSubtitle} · ` : ''}
+                  <span className="tabular-nums">
+                    {roots.length} 个分类 · {snapshot.bookmarks.length} 个书签
+                  </span>
+                </p>
+              </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <div
                 role="group"
                 aria-label="书签视图模式"
-                className="inline-flex rounded-xl border border-border bg-secondary/80 p-0.5"
+                className="inline-flex rounded-xl border border-border/75 bg-background/50 p-0.5"
               >
                 <FrontButton
                   aria-label="卡片视图"
@@ -732,14 +818,14 @@ function NavigationSurface() {
 
           <search
             aria-label="站内搜索书签"
-            className="mb-6 block rounded-2xl border border-border bg-card p-3.5 shadow-soft sm:p-4"
+            className="glass-panel mb-6 block rounded-2xl border p-3 sm:p-3.5"
           >
             <form
               onSubmit={(event) => {
                 event.preventDefault();
                 submitSearch();
               }}
-              className="flex min-h-12 items-center gap-2 rounded-xl border border-input bg-background/85 px-3.5 py-1 shadow-2xs transition-[border-color,box-shadow,background-color] focus-within:border-primary focus-within:bg-background focus-within:ring-2 focus-within:ring-ring/25 sm:min-h-13 sm:px-4"
+              className="flex min-h-12 items-center gap-2 rounded-xl border border-input bg-background/65 px-3.5 py-1 shadow-2xs transition-[border-color,box-shadow,background-color] focus-within:border-primary focus-within:bg-background/90 focus-within:ring-2 focus-within:ring-ring/25 sm:min-h-13 sm:px-4"
             >
               <Search aria-hidden="true" className="size-5 shrink-0 text-muted-foreground" />
               <input
@@ -815,7 +901,7 @@ function NavigationSurface() {
             <div
               role="status"
               aria-live="polite"
-              className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-secondary/80 px-4 py-2.5 text-sm text-foreground"
+              className="glass-surface mb-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border px-4 py-2.5 text-sm text-foreground"
             >
               <span className="flex items-center gap-2">
                 <WifiOff aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
@@ -909,8 +995,8 @@ function NavigationSurface() {
             )
           ) : null}
         </main>
-        <footer className="mx-auto mt-8 flex w-full max-w-[90rem] items-center justify-between border-t border-border pt-4 text-xs text-muted-foreground">
-          <span>书签柜</span>
+        <footer className="mx-auto mt-8 flex w-full max-w-[90rem] items-center justify-between border-t border-border/70 pt-4 text-xs text-muted-foreground">
+          <span>{siteTitle}</span>
           <span>按 / 搜索 · ⌘B / Ctrl+B 折叠侧栏</span>
         </footer>
       </div>
@@ -920,6 +1006,7 @@ function NavigationSurface() {
           <FrontCategoryDrawer
             open={drawerOpen}
             onOpenChange={setDrawerOpen}
+            siteTitle={siteTitle}
             roots={roots}
             totals={totals}
             activeRoot={browse.activeRoot}
@@ -929,10 +1016,6 @@ function NavigationSurface() {
             theme={theme}
             resolvedTheme={effectiveResolvedTheme}
             setTheme={setTheme}
-            palette={palette}
-            setPalette={setPalette}
-            customPaletteColor={customPaletteColor}
-            setCustomPaletteColor={setCustomPaletteColor}
             authed={auth.authed}
             loggingOut={loggingOut}
             categoryActions={auth.authed ? categoryActions : undefined}

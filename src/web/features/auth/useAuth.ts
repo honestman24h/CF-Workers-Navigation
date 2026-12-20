@@ -1,10 +1,9 @@
-import { useSetAtom } from 'jotai';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, ApiError, invalidateApiRequests } from '@/api/client';
 import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
-import { resetSnapshotAtom } from '@/features/snapshot/store';
-import { clearVisibilityDefaultsCacheAtom } from '@/features/visibility/useVisibilityDefaults';
+import { resetSnapshot } from '@/features/snapshot/store';
+import { clearVisibilityDefaultsCache } from '@/features/visibility/useVisibilityDefaults';
 import { clearIconFailureCache } from '@/lib/iconCache';
 
 function isNetworkFailure(error: unknown): boolean {
@@ -18,24 +17,19 @@ export function useAuth() {
   const generation = useRef(0);
   const authRef = useRef(false);
   const offlineRef = useRef(false);
-  const clearVisibilityDefaultsCache = useSetAtom(clearVisibilityDefaultsCacheAtom);
-  const resetSnapshot = useSetAtom(resetSnapshotAtom);
 
-  const transition = useCallback(
-    (value: boolean) => {
-      authRef.current = value;
-      generation.current += 1;
-      invalidateApiRequests();
-      resetSnapshot();
-      clearIconFailureCache();
-      clearVisibilityDefaultsCache();
-      if (!value) {
-        void snapshotOfflineStorage.clearPrivate();
-      }
-      setAuthed(value);
-    },
-    [clearVisibilityDefaultsCache, resetSnapshot],
-  );
+  const transition = useCallback((value: boolean) => {
+    authRef.current = value;
+    generation.current += 1;
+    invalidateApiRequests();
+    resetSnapshot();
+    clearIconFailureCache();
+    clearVisibilityDefaultsCache();
+    if (!value) {
+      void snapshotOfflineStorage.clearPrivate();
+    }
+    setAuthed(value);
+  }, []);
 
   const refresh = useCallback(
     async (signal?: AbortSignal) => {

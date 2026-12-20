@@ -76,13 +76,12 @@ describe('icon proxy & caching', () => {
     expect(authedPrivate.headers.get('Content-Security-Policy')).toContain('sandbox');
   });
 
-  it('falls back from failed direct icon to configured favicon proxy, caches public hits, and negative-caches 404s', async () => {
+  it('falls back from failed direct icon to built-in favicon proxy, caches public hits, and negative-caches 404s', async () => {
     await apiJson<Settings>('/settings', {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
         faviconProxyEnabled: true,
-        faviconProxyUrl: 'https://icons-cdn.example.com/{domain}.png',
       }),
     });
 
@@ -96,7 +95,7 @@ describe('icon proxy & caching', () => {
     const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
       const target = String(input);
       if (target.includes('broken.png')) return new Response('nope', { status: 404 });
-      if (target === 'https://icons-cdn.example.com/fallback-site.example.com.png') {
+      if (target === 'https://www.google.com/s2/favicons?domain=fallback-site.example.com&sz=64') {
         return new Response(PNG_BYTES, { status: 200, headers: { 'Content-Type': 'image/png' } });
       }
       return new Response(null, { status: 404 });
@@ -266,10 +265,11 @@ describe('icon proxy & caching', () => {
     expect(noIcon.iconProxyUrl).toBeNull();
   });
 
-  it('rotates pv digest immediately across snapshot and favicon preview when faviconProxyUrl changes', async () => {
+  it('rotates pv digest immediately across snapshot and favicon preview when faviconProxyEnabled toggles', async () => {
     const bookmark = await createBookmark({
-      title: 'Template Rotation Site',
+      title: 'Proxy Toggle Site',
       url: 'https://rotate-pv.example.com',
+      iconUrl: 'https://rotate-pv.example.com/logo.png',
       visibility: 'public',
     });
     const pvOf = (proxyUrl: string | null | undefined) =>
@@ -282,7 +282,7 @@ describe('icon proxy & caching', () => {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
-        faviconProxyUrl: 'https://rotated-icons.example.com/v2/{domain}.png',
+        faviconProxyEnabled: false,
       }),
     });
 
@@ -294,8 +294,8 @@ describe('icon proxy & caching', () => {
     ]);
 
     const newPv = pvOf(afterSnapshot.bookmarks.find((b) => b.id === bookmark.id)?.iconProxyUrl);
-    expect(newPv).toMatch(/^[0-9a-f]{8}$/);
+    expect(newPv).toBe('off');
     expect(newPv).not.toBe(oldBookmarkPv);
-    expect(pvOf(afterPreview.iconProxyUrl)).toBe(newPv);
+    expect(afterPreview.iconProxyUrl).toBeNull();
   });
 });

@@ -250,7 +250,7 @@ export function FeedContent({
                     );
                   }}
                   className={cn(
-                    'bookmark-card card-stagger-enter group relative flex min-w-0 flex-col rounded-2xl border border-border bg-background/75 shadow-2xs hover:border-primary/40 hover:bg-card hover:shadow-md dark:bg-secondary/55 dark:hover:bg-card',
+                    'bookmark-card card-stagger-enter group relative flex min-w-0 flex-col rounded-2xl border border-border/80 bg-background/58 shadow-2xs hover:border-primary/45 hover:bg-card hover:shadow-md dark:bg-secondary/42 dark:hover:bg-card',
                     canReorder && 'sortable-item',
                     iconOnly
                       ? 'aspect-square items-center justify-center'
@@ -608,7 +608,7 @@ export function BookmarkSection({
         root?.slug ?? (selectedSlug === 'uncategorized' ? selectedSlug : undefined),
       )}
       aria-label={searching ? '站内搜索结果' : title}
-      className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6"
+      className="glass-panel rounded-3xl border p-4 sm:p-6"
     >
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2.5">

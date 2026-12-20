@@ -2,24 +2,25 @@ export type Theme = 'light' | 'dark' | 'system';
 export type ResolvedTheme = Exclude<Theme, 'system'>;
 export type ThemeStorageReader = (key: string) => string | null;
 
-export const DEFAULT_THEME: Theme = 'light';
-export const THEME_STORAGE_KEY = 'lacquer-shift-theme';
-/** 旧主题存储 key：首次以新 key 写入时迁移，随后清理。 */
-export const LEGACY_THEME_STORAGE_KEY = 'nav-theme';
+/** 浏览器本机显示覆盖偏好（仅存单一 localStorage JSON 键）。 */
+export const LOCAL_PREFS_STORAGE_KEY = 'nav-local-prefs';
+
+/** 服务端公开站点外观的首屏只读水合缓存（防止首帧主题色/玻璃档位闪烁）。 */
+export const SITE_APPEARANCE_CACHE_KEY = 'nav-site-appearance';
+
+export const DEFAULT_THEME: Theme = 'system';
 
 export type PresetPalette = 'indigo' | 'emerald' | 'amber' | 'rose';
 export type Palette = PresetPalette | 'custom';
 export const DEFAULT_PALETTE: Palette = 'indigo';
-export const PALETTE_STORAGE_KEY = 'nav-palette';
-export const DEFAULT_CUSTOM_PALETTE_COLOR = '#0284c7';
-export const CUSTOM_PALETTE_COLOR_STORAGE_KEY = 'nav-custom-palette-color';
+export const DEFAULT_CUSTOM_PALETTE_COLOR = '#0369a1';
 export const CUSTOM_PALETTE_SWATCHES = [
-  '#0284c7',
+  '#0369a1',
   '#7c3aed',
-  '#0d9488',
-  '#16a34a',
-  '#ea580c',
-  '#db2777',
+  '#0f766e',
+  '#15803d',
+  '#c2410c',
+  '#be185d',
 ] as const;
 
 export type PaletteOption = {
@@ -31,47 +32,77 @@ export type PaletteOption = {
 
 export const PALETTE_OPTIONS: readonly PaletteOption[] = [
   { id: 'indigo', label: '靛蓝晴空', light: '#4f46e5', dark: '#818cf8' },
-  { id: 'emerald', label: '翡翠森语', light: '#059669', dark: '#34d399' },
-  { id: 'amber', label: '暖珀微光', light: '#d97706', dark: '#fbbf24' },
-  { id: 'rose', label: '玫瑰暮霞', light: '#e11d48', dark: '#fb7185' },
+  { id: 'emerald', label: '翡翠森语', light: '#047857', dark: '#34d399' },
+  { id: 'amber', label: '暖珀微光', light: '#b45309', dark: '#fbbf24' },
+  { id: 'rose', label: '玫瑰暮霞', light: '#be123c', dark: '#fb7185' },
+] as const;
+
+export type GlassStrength = 'clear' | 'balanced' | 'frosted';
+export const DEFAULT_GLASS_STRENGTH: GlassStrength = 'balanced';
+
+export type GlassStrengthOption = {
+  readonly id: GlassStrength;
+  readonly label: string;
+  readonly description: string;
+};
+
+export const GLASS_STRENGTH_OPTIONS: readonly GlassStrengthOption[] = [
+  { id: 'clear', label: '通透', description: '轻薄高透，光感最强' },
+  { id: 'balanced', label: '均衡', description: '通透与可读性的推荐平衡' },
+  { id: 'frosted', label: '磨砂', description: '更强雾面与对比度保护' },
 ] as const;
 
 export type ViewDensity = 'comfortable' | 'compact';
 export const DEFAULT_VIEW_DENSITY: ViewDensity = 'comfortable';
-export const VIEW_DENSITY_STORAGE_KEY = 'nav-view-density';
 
 export const DEFAULT_BG_OVERLAY_OPACITY = 0.72;
 export const MIN_BG_OVERLAY_OPACITY = 0.25;
 export const MAX_BG_OVERLAY_OPACITY = 0.95;
-export const BG_OVERLAY_OPACITY_STORAGE_KEY = 'nav-bg-overlay-opacity';
 
 export const DEFAULT_BG_BLUR = 12;
 export const MIN_BG_BLUR = 0;
 export const MAX_BG_BLUR = 32;
-export const BG_BLUR_STORAGE_KEY = 'nav-bg-blur';
 
-export const DEFAULT_FRONT_SIDEBAR_OPEN = true;
-export const FRONT_SIDEBAR_STORAGE_KEY = 'nav-front-sidebar-open';
-export const DEFAULT_ADMIN_SIDEBAR_OPEN = true;
-export const ADMIN_SIDEBAR_STORAGE_KEY = 'nav-admin-sidebar-open';
+export const DEFAULT_SIDEBAR_OPEN = true;
+
+export type LocalPreferences = {
+  theme: Theme;
+  density: ViewDensity;
+  sidebarOpen: boolean;
+};
+
+export const DEFAULT_LOCAL_PREFERENCES: LocalPreferences = {
+  theme: DEFAULT_THEME,
+  density: DEFAULT_VIEW_DENSITY,
+  sidebarOpen: DEFAULT_SIDEBAR_OPEN,
+};
+
+export type SiteAppearanceCache = {
+  defaultPalette: Palette;
+  customPaletteColor: string;
+  bgBlur: number;
+  bgOverlayOpacity: number;
+  glassStrength: GlassStrength;
+};
+
+export const DEFAULT_SITE_APPEARANCE_CACHE: SiteAppearanceCache = {
+  defaultPalette: DEFAULT_PALETTE,
+  customPaletteColor: DEFAULT_CUSTOM_PALETTE_COLOR,
+  bgBlur: DEFAULT_BG_BLUR,
+  bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
+  glassStrength: DEFAULT_GLASS_STRENGTH,
+};
 
 const HEX_COLOR_RE = /^#?(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
-const DARK_SURFACE_HEX = '#0b0f19';
+const LIGHT_SURFACE_HEX = '#f8fafc';
+const DARK_SURFACE_HEX = '#0f172a';
+const DARK_FG_HEX = '#0b0f19';
 
-export function parseSidebarOpen(
-  value: string | null | undefined,
-  fallback = DEFAULT_FRONT_SIDEBAR_OPEN,
-): boolean {
-  if (value === 'false') return false;
-  if (value === 'true') return true;
-  return fallback;
-}
-
-export function isTheme(value: string | null | undefined): value is Theme {
+export function isTheme(value: unknown): value is Theme {
   return value === 'light' || value === 'dark' || value === 'system';
 }
 
-export function isPalette(value: string | null | undefined): value is Palette {
+export function isPalette(value: unknown): value is Palette {
   return (
     value === 'indigo' ||
     value === 'emerald' ||
@@ -81,7 +112,11 @@ export function isPalette(value: string | null | undefined): value is Palette {
   );
 }
 
-export function isViewDensity(value: string | null | undefined): value is ViewDensity {
+export function isGlassStrength(value: unknown): value is GlassStrength {
+  return value === 'clear' || value === 'balanced' || value === 'frosted';
+}
+
+export function isViewDensity(value: unknown): value is ViewDensity {
   return value === 'comfortable' || value === 'compact';
 }
 
@@ -108,8 +143,76 @@ export function normalizeHexColor(
   return `#${expanded.toLowerCase()}`;
 }
 
-export function resolveCustomPaletteColor(read: ThemeStorageReader): string {
-  return normalizeHexColor(read(CUSTOM_PALETTE_COLOR_STORAGE_KEY));
+export function parseLocalPreferences(raw: string | null | undefined): LocalPreferences {
+  if (!raw) return { ...DEFAULT_LOCAL_PREFERENCES };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_LOCAL_PREFERENCES };
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      theme: isTheme(record.theme) ? record.theme : DEFAULT_THEME,
+      density: isViewDensity(record.density) ? record.density : DEFAULT_VIEW_DENSITY,
+      sidebarOpen:
+        typeof record.sidebarOpen === 'boolean' ? record.sidebarOpen : DEFAULT_SIDEBAR_OPEN,
+    };
+  } catch {
+    return { ...DEFAULT_LOCAL_PREFERENCES };
+  }
+}
+
+export function serializeLocalPreferences(prefs: LocalPreferences): string {
+  return JSON.stringify({
+    theme: isTheme(prefs.theme) ? prefs.theme : DEFAULT_THEME,
+    density: isViewDensity(prefs.density) ? prefs.density : DEFAULT_VIEW_DENSITY,
+    sidebarOpen: typeof prefs.sidebarOpen === 'boolean' ? prefs.sidebarOpen : DEFAULT_SIDEBAR_OPEN,
+  });
+}
+
+export function parseSiteAppearanceCache(raw: string | null | undefined): SiteAppearanceCache {
+  if (!raw) return { ...DEFAULT_SITE_APPEARANCE_CACHE };
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ...DEFAULT_SITE_APPEARANCE_CACHE };
+    }
+    const record = parsed as Record<string, unknown>;
+    return {
+      defaultPalette: isPalette(record.defaultPalette) ? record.defaultPalette : DEFAULT_PALETTE,
+      customPaletteColor:
+        typeof record.customPaletteColor === 'string'
+          ? normalizeHexColor(record.customPaletteColor)
+          : DEFAULT_CUSTOM_PALETTE_COLOR,
+      bgBlur:
+        typeof record.bgBlur === 'number'
+          ? clampBgBlur(record.bgBlur)
+          : parseBgBlur(typeof record.bgBlur === 'string' ? record.bgBlur : null),
+      bgOverlayOpacity:
+        typeof record.bgOverlayOpacity === 'number'
+          ? clampBgOverlayOpacity(record.bgOverlayOpacity)
+          : parseBgOverlayOpacity(
+              typeof record.bgOverlayOpacity === 'string' ? record.bgOverlayOpacity : null,
+            ),
+      glassStrength: isGlassStrength(record.glassStrength)
+        ? record.glassStrength
+        : DEFAULT_GLASS_STRENGTH,
+    };
+  } catch {
+    return { ...DEFAULT_SITE_APPEARANCE_CACHE };
+  }
+}
+
+export function serializeSiteAppearanceCache(cache: SiteAppearanceCache): string {
+  return JSON.stringify({
+    defaultPalette: isPalette(cache.defaultPalette) ? cache.defaultPalette : DEFAULT_PALETTE,
+    customPaletteColor: normalizeHexColor(cache.customPaletteColor),
+    bgBlur: clampBgBlur(cache.bgBlur),
+    bgOverlayOpacity: clampBgOverlayOpacity(cache.bgOverlayOpacity),
+    glassStrength: isGlassStrength(cache.glassStrength)
+      ? cache.glassStrength
+      : DEFAULT_GLASS_STRENGTH,
+  });
 }
 
 function hexToRgb(hex: string): [number, number, number] {
@@ -154,8 +257,8 @@ export function contrastRatio(hexA: string, hexB: string): number {
 
 export function contrastTextForHex(hex: string): '#ffffff' | '#0b0f19' {
   const whiteContrast = contrastRatio(hex, '#ffffff');
-  const darkContrast = contrastRatio(hex, DARK_SURFACE_HEX);
-  return darkContrast > whiteContrast ? DARK_SURFACE_HEX : '#ffffff';
+  const darkContrast = contrastRatio(hex, DARK_FG_HEX);
+  return darkContrast > whiteContrast ? DARK_FG_HEX : '#ffffff';
 }
 
 export type CustomPaletteTokens = {
@@ -167,15 +270,38 @@ export type CustomPaletteTokens = {
   darkForeground: '#ffffff' | '#0b0f19';
 };
 
+/**
+ * 按 WCAG AA (>= 4.5:1) 从任意 Hex 派生浅色与深色主色 Token：
+ * - lightPrimary 对 #f8fafc 背景及自身前景色均 >= 4.5:1
+ * - darkPrimary 对 #0f172a 背景及自身前景色均 >= 4.5:1
+ */
 export function deriveCustomPaletteTokens(rawHex: string): CustomPaletteTokens {
   const base = normalizeHexColor(rawHex);
-  const lightPrimary = base;
-  const lightHover = mixHex(base, '#000000', 0.14);
+
+  let lightPrimary = base;
+  for (let i = 0; i < 20; i += 1) {
+    const fg = contrastTextForHex(lightPrimary);
+    if (
+      contrastRatio(lightPrimary, LIGHT_SURFACE_HEX) >= 4.5 &&
+      contrastRatio(lightPrimary, fg) >= 4.5
+    ) {
+      break;
+    }
+    lightPrimary = mixHex(lightPrimary, '#000000', 0.14);
+  }
+  const lightHover = mixHex(lightPrimary, '#000000', 0.14);
   const lightForeground = contrastTextForHex(lightPrimary);
 
   let darkPrimary = base;
-  for (let i = 0; i < 10 && contrastRatio(darkPrimary, DARK_SURFACE_HEX) < 4.5; i += 1) {
-    darkPrimary = mixHex(darkPrimary, '#ffffff', 0.12);
+  for (let i = 0; i < 20; i += 1) {
+    const fg = contrastTextForHex(darkPrimary);
+    if (
+      contrastRatio(darkPrimary, DARK_SURFACE_HEX) >= 4.5 &&
+      contrastRatio(darkPrimary, fg) >= 4.5
+    ) {
+      break;
+    }
+    darkPrimary = mixHex(darkPrimary, '#ffffff', 0.14);
   }
   const darkHover = mixHex(darkPrimary, '#000000', 0.12);
   const darkForeground = contrastTextForHex(darkPrimary);
@@ -222,26 +348,6 @@ export function resolveTheme(theme: Theme, prefersDark: boolean): ResolvedTheme 
   return theme;
 }
 
-export function resolveThemePreference(
-  read: ThemeStorageReader,
-  legacyKeys: readonly string[] = [],
-): Theme {
-  const current = read(THEME_STORAGE_KEY);
-  if (isTheme(current)) return current;
-
-  for (const key of legacyKeys) {
-    const legacy = read(key);
-    if (isTheme(legacy)) return legacy;
-  }
-
-  return DEFAULT_THEME;
-}
-
-export function resolvePalettePreference(read: ThemeStorageReader): Palette {
-  const current = read(PALETTE_STORAGE_KEY);
-  return isPalette(current) ? current : DEFAULT_PALETTE;
-}
-
 export type AppearanceSnapshot = {
   preference: Theme;
   resolvedTheme: ResolvedTheme;
@@ -249,6 +355,7 @@ export type AppearanceSnapshot = {
   customTokens: CustomPaletteTokens | null;
   bgOverlayOpacity: number;
   bgBlur: number;
+  glassStrength: GlassStrength;
 };
 
 export type AppearanceDomTarget = {
@@ -274,23 +381,26 @@ const CUSTOM_PALETTE_CSS_VARS = [
   '--custom-primary-dark-fg',
 ] as const;
 
-/** 从存储读取器与系统偏好解析完整的首屏外观快照。 */
+/** 从单一本机偏好键与站点外观缓存解析完整的首屏外观快照。 */
 export function resolveInitialAppearance(
   read: ThemeStorageReader,
   prefersDark: boolean,
 ): AppearanceSnapshot {
-  const preference = resolveThemePreference(read, [LEGACY_THEME_STORAGE_KEY]);
+  const localPrefs = parseLocalPreferences(read(LOCAL_PREFS_STORAGE_KEY));
+  const siteCache = parseSiteAppearanceCache(read(SITE_APPEARANCE_CACHE_KEY));
+  const preference = localPrefs.theme;
   const resolvedTheme = resolveTheme(preference, prefersDark);
-  const palette = resolvePalettePreference(read);
+  const palette = siteCache.defaultPalette;
   const customTokens =
-    palette === 'custom' ? deriveCustomPaletteTokens(resolveCustomPaletteColor(read)) : null;
+    palette === 'custom' ? deriveCustomPaletteTokens(siteCache.customPaletteColor) : null;
   return {
     preference,
     resolvedTheme,
     palette,
     customTokens,
-    bgOverlayOpacity: parseBgOverlayOpacity(read(BG_OVERLAY_OPACITY_STORAGE_KEY)),
-    bgBlur: parseBgBlur(read(BG_BLUR_STORAGE_KEY)),
+    bgOverlayOpacity: siteCache.bgOverlayOpacity,
+    bgBlur: siteCache.bgBlur,
+    glassStrength: siteCache.glassStrength,
   };
 }
 
@@ -308,6 +418,7 @@ export function applyAppearanceToDocument(
   root.classList.add(snapshot.resolvedTheme);
   root.style.colorScheme = snapshot.resolvedTheme;
   root.dataset.palette = snapshot.palette;
+  root.dataset.glass = snapshot.glassStrength;
   if (snapshot.palette === 'custom' && snapshot.customTokens) {
     const tokens = snapshot.customTokens;
     root.style.setProperty('--custom-primary', tokens.lightPrimary);

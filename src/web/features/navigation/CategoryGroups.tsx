@@ -51,7 +51,7 @@ export function CategoryGroups({
     <section
       id={categorySectionId(root.slug)}
       aria-label={root.name}
-      className="rounded-2xl border border-border bg-card p-4 shadow-soft sm:p-6"
+      className="glass-panel rounded-3xl border p-4 sm:p-6"
     >
       <div className="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-2.5 sm:mb-6">
         <div className="flex min-w-0 flex-wrap items-center gap-2.5">

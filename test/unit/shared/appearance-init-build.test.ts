@@ -6,11 +6,8 @@ import { build as viteBuild } from 'vite';
 import { describe, expect, it } from 'vitest';
 
 import {
-  BG_BLUR_STORAGE_KEY,
-  BG_OVERLAY_OPACITY_STORAGE_KEY,
-  CUSTOM_PALETTE_COLOR_STORAGE_KEY,
-  LEGACY_THEME_STORAGE_KEY,
-  PALETTE_STORAGE_KEY,
+  LOCAL_PREFS_STORAGE_KEY,
+  SITE_APPEARANCE_CACHE_KEY,
   applyAppearanceToDocument,
   resolveInitialAppearance,
 } from '@shared/theme';
@@ -75,19 +72,30 @@ describe('首屏外观初始化脚本构建期注入与 CSP 哈希一致性', ()
     const cases: Array<{ storage: Record<string, string>; prefersDark: boolean }> = [
       {
         storage: {
-          [LEGACY_THEME_STORAGE_KEY]: 'system',
-          [PALETTE_STORAGE_KEY]: 'custom',
-          [CUSTOM_PALETTE_COLOR_STORAGE_KEY]: '#1e1b4b',
-          [BG_OVERLAY_OPACITY_STORAGE_KEY]: '0.55',
-          [BG_BLUR_STORAGE_KEY]: '24',
+          [LOCAL_PREFS_STORAGE_KEY]: JSON.stringify({
+            theme: 'system',
+            density: 'compact',
+            sidebarOpen: false,
+          }),
+          [SITE_APPEARANCE_CACHE_KEY]: JSON.stringify({
+            defaultPalette: 'custom',
+            customPaletteColor: '#1e1b4b',
+            bgOverlayOpacity: 0.55,
+            bgBlur: 24,
+            glassStrength: 'clear',
+          }),
         },
         prefersDark: true,
       },
       {
         storage: {
-          [PALETTE_STORAGE_KEY]: 'rose',
-          [BG_OVERLAY_OPACITY_STORAGE_KEY]: '99',
-          [BG_BLUR_STORAGE_KEY]: '-5',
+          [LOCAL_PREFS_STORAGE_KEY]: JSON.stringify({ theme: 'light' }),
+          [SITE_APPEARANCE_CACHE_KEY]: JSON.stringify({
+            defaultPalette: 'rose',
+            bgOverlayOpacity: 99,
+            bgBlur: -5,
+            glassStrength: 'frosted',
+          }),
         },
         prefersDark: false,
       },

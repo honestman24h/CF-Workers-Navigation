@@ -11,7 +11,6 @@ import {
 import { rootRoute } from './routes/__root';
 import { adminRoute } from './routes/admin';
 import { adminDataRoute } from './routes/admin.data';
-import { adminSettingsRoute } from './routes/admin.settings';
 import { indexRoute } from './routes/index';
 import { loginRoute } from './routes/login';
 import { settingsRoute } from './routes/settings';
@@ -20,7 +19,7 @@ const adminIndexRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: '/',
   beforeLoad: () => {
-    throw redirect({ to: '/admin/settings', replace: true });
+    throw redirect({ to: '/admin/data', replace: true });
   },
 });
 
@@ -28,7 +27,7 @@ const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
   settingsRoute,
-  adminRoute.addChildren([adminIndexRoute, adminSettingsRoute, adminDataRoute]),
+  adminRoute.addChildren([adminIndexRoute, adminDataRoute]),
 ]);
 
 /** search 参数使用普通字符串编码（URLSearchParams 风格），而非默认 JSON 编码。 */

@@ -1,8 +1,14 @@
-import type { AuthSession, SnapshotPayload } from '@shared/api/types';
+import type { AuthSession, Settings, SnapshotPayload } from '@shared/api/types';
 
+import {
+  DEFAULT_PUBLIC_SETTINGS,
+  DEFAULT_SETTINGS,
+  LOCAL_PREFS_STORAGE_KEY,
+  SITE_APPEARANCE_CACHE_KEY,
+  toPublicSettings,
+} from '@shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { IDBFactory } from 'fake-indexeddb';
-import { Provider, createStore } from 'jotai';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -11,7 +17,7 @@ import App from '@/App';
 import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
 import { router } from '@/router';
 
-import { buttonWithText, cleanupAll, click, mount } from '../../render';
+import { buttonWithText, cleanupAll, click, fill, mount } from '../../render';
 
 const baseTime = 1_760_000_000;
 
@@ -63,11 +69,11 @@ function jsonResponse(body: unknown, status = 200, authed = true) {
   });
 }
 
-function makeSnapshot(authed: boolean): SnapshotPayload {
+function makeSnapshot(authed: boolean, settings = DEFAULT_PUBLIC_SETTINGS): SnapshotPayload {
   return {
     authed,
     persistent: authed,
-    settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+    settings,
     categories: [
       {
         id: 1,
@@ -89,6 +95,8 @@ function createFakeServer(initialAuthed: boolean) {
   const state = {
     authed: initialAuthed,
     sessions: makeSessions(),
+    settings: { ...DEFAULT_SETTINGS } as Settings,
+    lastSettingsPut: null as Partial<Settings> | null,
   };
 
   const fetchMock = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -107,7 +115,31 @@ function createFakeServer(initialAuthed: boolean) {
     }
 
     if (url.pathname === '/api/v1/snapshot' && method === 'GET') {
-      return jsonResponse(makeSnapshot(state.authed), 200, state.authed);
+      return jsonResponse(
+        makeSnapshot(state.authed, toPublicSettings(state.settings)),
+        200,
+        state.authed,
+      );
+    }
+
+    if (url.pathname === '/api/v1/settings' && method === 'GET') {
+      return state.authed
+        ? jsonResponse(state.settings, 200, true)
+        : jsonResponse({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401, false);
+    }
+
+    if (url.pathname === '/api/v1/settings' && method === 'PUT') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const patch = JSON.parse(String(init?.body ?? '{}')) as Partial<Settings>;
+      state.lastSettingsPut = patch;
+      state.settings = { ...state.settings, ...patch };
+      return jsonResponse(state.settings, 200, true);
     }
 
     if (url.pathname === '/api/v1/auth/sessions' && method === 'GET') {
@@ -185,11 +217,7 @@ async function mountApp(path = '/') {
     },
     history: createMemoryHistory({ initialEntries: [path] }),
   });
-  const app = await mount(
-    <Provider store={createStore()}>
-      <App />
-    </Provider>,
-  );
+  const app = await mount(<App />);
   await flushAsync();
   await act(async () => {
     await router.load();
@@ -239,7 +267,6 @@ it('管理员从首页进入 /settings，查看设备 IP/地区/活跃时间/信
   expect(container.textContent).toContain('登录设备与安全');
   expect(container.textContent).not.toContain('30 秒');
 
-  // Audit fields for all three devices
   expect(container.textContent).toContain('Chrome · macOS');
   expect(container.textContent).toContain('当前设备');
   expect(container.textContent).toContain('203.0.113.10');
@@ -258,7 +285,6 @@ it('管理员从首页进入 /settings，查看设备 IP/地区/活跃时间/信
     `最近活跃 ${new Date((baseTime + 600) * 1000).toLocaleString()}`,
   );
 
-  // Kick one other device
   const kickButtons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
     (btn) => btn.textContent?.trim() === '踢出设备',
   );
@@ -272,7 +298,6 @@ it('管理员从首页进入 /settings，查看设备 IP/地区/活跃时间/信
   expect(container.textContent).not.toContain('Safari · iOS');
   expect(container.textContent).toContain('Firefox · Linux');
 
-  // Revoke all other devices with confirmation dialog
   await click(buttonWithText(container, '撤销所有其他设备'));
   expect(document.body.textContent).toContain('确认撤销');
   await click(buttonWithText(document.body, '确认撤销'));
@@ -285,6 +310,70 @@ it('管理员从首页进入 /settings，查看设备 IP/地区/活跃时间/信
   expect(container.textContent).not.toContain('Firefox · Linux');
   expect(container.textContent).toContain('Chrome · macOS');
   expect(buttonWithText(container, '撤销所有其他设备').disabled).toBe(true);
+});
+
+it('/settings 展示「站点个性化与液态玻璃」与「默认权限与图标」且移除旧图标模板配置，支持实时预览、撤销与保存到 D1', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => Boolean(container.querySelector('#site-title')));
+
+  expect(container.textContent).toContain('站点个性化与液态玻璃');
+  expect(container.textContent).toContain('默认权限与图标');
+  expect(container.textContent).not.toContain('图标网址模板');
+  expect(container.querySelector('#favicon-url')).toBeNull();
+
+  // 修改站点名片、默认主题色、液态玻璃通透度与壁纸模糊度
+  await fill(container.querySelector<HTMLInputElement>('#site-title')!, '极简玻璃空间');
+  await fill(container.querySelector<HTMLInputElement>('#site-subtitle')!, '我的私人与公开导航');
+  const emeraldRadio = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (el) => el.textContent?.trim() === '翡翠森语',
+  )!;
+  await click(emeraldRadio);
+  const frostedRadio = [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find((el) =>
+    el.textContent?.includes('磨砂'),
+  )!;
+  await click(frostedRadio);
+  await fill(container.querySelector<HTMLInputElement>('#site-bg-blur')!, '22');
+
+  // 实时预览立即生效，且不写入 nav-local-prefs
+  expect(document.documentElement.dataset.palette).toBe('emerald');
+  expect(document.documentElement.dataset.glass).toBe('frosted');
+  expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('22px');
+  expect(container.textContent).toContain('极简玻璃空间');
+  expect(localStorage.getItem(LOCAL_PREFS_STORAGE_KEY)).toBeNull();
+
+  // 撤销修改立即回滚预览
+  await click(buttonWithText(container, '撤销修改'));
+  expect(document.documentElement.dataset.palette).toBe('indigo');
+  expect(document.documentElement.dataset.glass).toBe('balanced');
+  expect(document.documentElement.style.getPropertyValue('--bg-blur')).toBe('12px');
+  expect(container.querySelector<HTMLInputElement>('#site-title')!.value).toBe('书签柜');
+
+  // 重新修改并保存
+  await fill(container.querySelector<HTMLInputElement>('#site-title')!, '极简玻璃空间');
+  await fill(container.querySelector<HTMLInputElement>('#site-subtitle')!, '我的私人与公开导航');
+  await click(emeraldRadio);
+  await click(frostedRadio);
+  await fill(container.querySelector<HTMLInputElement>('#site-bg-blur')!, '22');
+  await click(buttonWithText(container, '保存设置'));
+  await flushAsync();
+
+  expect(state.lastSettingsPut).toMatchObject({
+    siteTitle: '极简玻璃空间',
+    siteSubtitle: '我的私人与公开导航',
+    defaultPalette: 'emerald',
+    glassStrength: 'frosted',
+    bgBlur: 22,
+  });
+  expect(JSON.parse(localStorage.getItem(SITE_APPEARANCE_CACHE_KEY)!)).toMatchObject({
+    defaultPalette: 'emerald',
+    glassStrength: 'frosted',
+    bgBlur: 22,
+  });
+  expect(localStorage.getItem(LOCAL_PREFS_STORAGE_KEY)).toBeNull();
+  expect(container.textContent).toContain('所有修改已保存');
 });
 
 it('退出当前设备会撤销会话、跳回首页并立即清空私有 IndexedDB 快照', async () => {

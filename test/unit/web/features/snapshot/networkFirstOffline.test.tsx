@@ -1,8 +1,8 @@
 import type { Bookmark, Category, SnapshotPayload } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { IDBFactory } from 'fake-indexeddb';
-import { Provider, createStore } from 'jotai';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -117,7 +117,7 @@ function createFakeServer() {
     return {
       authed,
       persistent: authed ? state.sessionPersistent : false,
-      settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
       categories,
       bookmarks,
       ...(authed
@@ -220,11 +220,7 @@ async function mountApp(path = '/') {
     },
     history: createMemoryHistory({ initialEntries: [path] }),
   });
-  const app = await mount(
-    <Provider store={createStore()}>
-      <App />
-    </Provider>,
-  );
+  const app = await mount(<App />);
   await flushMicrotasks();
   await act(async () => {
     await router.load();

@@ -1,5 +1,6 @@
 import type { Bookmark } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { act, useCallback } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -45,7 +46,7 @@ vi.mock('@/pages/LoginPage', () => ({ LoginPage: () => <p>登录页面</p> }));
 const EMPTY_SNAPSHOT = {
   authed: false,
   persistent: false,
-  settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+  settings: { ...DEFAULT_PUBLIC_SETTINGS },
   categories: [],
   bookmarks: [] as Bookmark[],
 };
@@ -106,10 +107,10 @@ it('游客可直接打开前台，后台深链要求登录并保留返回地址'
   expect(router.state.location.pathname).toBe('/');
   expect(router.state.location.search).toEqual({ q: 'hello' });
   await act(async () => {
-    await router.navigate({ href: '/admin/settings' });
+    await router.navigate({ href: '/admin/data' });
   });
   expect(router.state.location.pathname).toBe('/login');
-  expect(router.state.location.search.redirect).toBe('/admin/settings');
+  expect(router.state.location.search.redirect).toBe('/admin/data');
 
   await act(async () => {
     await router.navigate({ href: '/settings' });

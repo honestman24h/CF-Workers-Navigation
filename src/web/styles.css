@@ -7,43 +7,61 @@
 :root {
   color-scheme: light dark;
   interpolate-size: allow-keywords;
-  --background: #f8fafc;
-  --foreground: #0f172a;
-  --card: rgb(255 255 255 / 0.88);
-  --card-foreground: #0f172a;
-  --popover: rgb(255 255 255 / 0.94);
-  --popover-foreground: #0f172a;
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #475569;
-  --accent: color-mix(in oklab, var(--primary) 10%, transparent);
-  --accent-foreground: #0f172a;
-  --destructive: #dc2626;
-  --border: rgb(148 163 184 / 0.24);
-  --border-strong: rgb(148 163 184 / 0.42);
-  --input: rgb(148 163 184 / 0.28);
+  --background: light-dark(#f3f6fb, #080c16);
+  --foreground: light-dark(#0f172a, #f8fafc);
+  --card: light-dark(rgb(255 255 255 / 0.72), rgb(17 24 39 / 0.68));
+  --card-foreground: light-dark(#0f172a, #f8fafc);
+  --popover: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.9));
+  --popover-foreground: light-dark(#0f172a, #f8fafc);
+  --primary: light-dark(#4f46e5, #818cf8);
+  --primary-hover: light-dark(#4338ca, #6366f1);
+  --primary-foreground: light-dark(#ffffff, #0b0f19);
+  --secondary: light-dark(rgb(241 245 249 / 0.78), rgb(24 32 50 / 0.74));
+  --secondary-foreground: light-dark(#0f172a, #f8fafc);
+  --muted: light-dark(rgb(241 245 249 / 0.72), rgb(24 32 50 / 0.7));
+  --muted-foreground: light-dark(#475569, #94a3b8);
+  --accent: light-dark(
+    color-mix(in oklab, var(--primary) 12%, transparent),
+    color-mix(in oklab, var(--primary) 18%, transparent)
+  );
+  --accent-foreground: light-dark(#0f172a, #f8fafc);
+  --destructive: light-dark(#dc2626, #f87171);
+  --border: light-dark(rgb(15 23 42 / 0.1), rgb(226 232 240 / 0.14));
+  --border-strong: light-dark(rgb(15 23 42 / 0.2), rgb(226 232 240 / 0.26));
+  --input: light-dark(rgb(15 23 42 / 0.14), rgb(226 232 240 / 0.2));
   --ring: var(--primary);
-  --sidebar: rgb(255 255 255 / 0.84);
-  --sidebar-foreground: #0f172a;
-  --sidebar-accent: color-mix(in oklab, var(--primary) 10%, transparent);
-  --sidebar-accent-foreground: #0f172a;
-  --sidebar-border: rgb(148 163 184 / 0.24);
+  --sidebar: light-dark(rgb(255 255 255 / 0.62), rgb(15 23 42 / 0.58));
+  --sidebar-foreground: light-dark(#0f172a, #f8fafc);
+  --sidebar-accent: light-dark(
+    color-mix(in oklab, var(--primary) 12%, transparent),
+    color-mix(in oklab, var(--primary) 18%, transparent)
+  );
+  --sidebar-accent-foreground: light-dark(#0f172a, #f8fafc);
+  --sidebar-border: light-dark(rgb(15 23 42 / 0.09), rgb(226 232 240 / 0.12));
   --sidebar-ring: var(--primary);
   --safe-t: env(safe-area-inset-top, 0px);
   --radius-md: 0.625rem;
-  --focus-ring: color-mix(in oklab, var(--primary) 45%, transparent);
-  --surface-blur: 16px;
+  --focus-ring: light-dark(
+    color-mix(in oklab, var(--primary) 50%, transparent),
+    color-mix(in oklab, var(--primary) 62%, transparent)
+  );
+  --glass-blur: 18px;
+  --glass-saturate: 165%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.66), rgb(15 23 42 / 0.6));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.7), rgb(17 24 39 / 0.62));
+  --glass-border: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.14));
+  --glass-specular: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.18));
+  --glass-shadow:
+    inset 0 1px 0 0 var(--glass-specular),
+    0 1px 2px light-dark(rgb(15 23 42 / 0.05), rgb(0 0 0 / 0.32)),
+    0 14px 36px -14px light-dark(rgb(15 23 42 / 0.12), rgb(0 0 0 / 0.56));
   --bg-blur: 12px;
-  --bg-overlay-rgb: 248 250 252;
+  --bg-overlay-rgb: 243 246 251;
   --bg-overlay-opacity: 0.72;
-  --scrollbar-thumb: rgb(71 85 105 / 0.65);
-  --scrollbar-thumb-hover: rgb(51 65 85 / 0.82);
+  --scrollbar-thumb: light-dark(rgb(71 85 105 / 0.62), rgb(148 163 184 / 0.52));
+  --scrollbar-thumb-hover: light-dark(rgb(51 65 85 / 0.82), rgb(203 213 225 / 0.72));
   --scrollbar-track: transparent;
-  --shadow-soft-value: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px -8px rgb(15 23 42 / 0.08);
+  --shadow-soft-value: var(--glass-shadow);
 }
 
 .light {
@@ -52,38 +70,26 @@
 
 .dark {
   color-scheme: dark;
-  --background: #0b0f19;
-  --foreground: #f8fafc;
-  --card: rgb(17 24 39 / 0.82);
-  --card-foreground: #f8fafc;
-  --popover: rgb(17 24 39 / 0.94);
-  --popover-foreground: #f8fafc;
-  --primary: #818cf8;
-  --primary-hover: #6366f1;
-  --primary-foreground: #0b0f19;
-  --secondary: #111827;
-  --secondary-foreground: #f8fafc;
-  --muted: #111827;
-  --muted-foreground: #94a3b8;
-  --accent: color-mix(in oklab, var(--primary) 16%, transparent);
-  --accent-foreground: #f8fafc;
-  --destructive: #f87171;
-  --border: rgb(148 163 184 / 0.14);
-  --border-strong: rgb(148 163 184 / 0.28);
-  --input: rgb(148 163 184 / 0.2);
-  --ring: var(--primary);
-  --sidebar: rgb(17 24 39 / 0.78);
-  --sidebar-foreground: #f8fafc;
-  --sidebar-accent: color-mix(in oklab, var(--primary) 16%, transparent);
-  --sidebar-accent-foreground: #f8fafc;
-  --sidebar-border: rgb(148 163 184 / 0.14);
-  --sidebar-ring: var(--primary);
-  --focus-ring: color-mix(in oklab, var(--primary) 58%, transparent);
-  --bg-overlay-rgb: 11 15 25;
-  --scrollbar-thumb: rgb(148 163 184 / 0.52);
-  --scrollbar-thumb-hover: rgb(203 213 225 / 0.72);
-  --scrollbar-track: transparent;
-  --shadow-soft-value: 0 1px 2px rgb(0 0 0 / 0.3), 0 10px 28px -8px rgb(0 0 0 / 0.48);
+  --bg-overlay-rgb: 8 12 22;
+}
+
+/* 液态玻璃通透度档位：clear（通透）/ balanced（均衡，默认）/ frosted（磨砂） */
+:root[data-glass='clear'] {
+  --glass-blur: 12px;
+  --glass-saturate: 185%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.48), rgb(15 23 42 / 0.44));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.54), rgb(17 24 39 / 0.48));
+  --card: light-dark(rgb(255 255 255 / 0.58), rgb(17 24 39 / 0.54));
+  --glass-border: light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.18));
+}
+
+:root[data-glass='frosted'] {
+  --glass-blur: 28px;
+  --glass-saturate: 140%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.84), rgb(15 23 42 / 0.8));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.84));
+  --card: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.84));
+  --glass-border: light-dark(rgb(15 23 42 / 0.12), rgb(255 255 255 / 0.16));
 }
 
 @media (prefers-contrast: more) {
@@ -92,34 +98,48 @@
     --scrollbar-thumb: #0f172a;
     --scrollbar-thumb-hover: #000000;
     --scrollbar-track: #e2e8f0;
+    --border: rgb(15 23 42 / 0.45);
+    --border-strong: rgb(15 23 42 / 0.72);
+    --glass-surface-bg: rgb(255 255 255 / 0.96);
+    --glass-panel-bg: rgb(255 255 255 / 0.97);
+    --glass-border: rgb(15 23 42 / 0.48);
+    --card: rgb(255 255 255 / 0.97);
+    --popover: rgb(255 255 255 / 0.99);
   }
 
   .dark {
     --scrollbar-thumb: #f8fafc;
     --scrollbar-thumb-hover: #ffffff;
     --scrollbar-track: #1e293b;
+    --border: rgb(248 250 252 / 0.45);
+    --border-strong: rgb(248 250 252 / 0.72);
+    --glass-surface-bg: rgb(15 23 42 / 0.96);
+    --glass-panel-bg: rgb(17 24 39 / 0.97);
+    --glass-border: rgb(248 250 252 / 0.48);
+    --card: rgb(17 24 39 / 0.97);
+    --popover: rgb(17 24 39 / 0.99);
   }
 }
 
-/* 主题主色覆盖（indigo 为默认基态，其余预设与自定义均由 --primary 经 color-mix(in oklab, ...) 自动派生强调/焦点色） */
+/* 主题主色覆盖（indigo 为默认基态，全部浅/深主色均通过 WCAG AA >= 4.5:1 校验，并经 color-mix(in oklab, ...) 派生强调/焦点色） */
 :root[data-palette='emerald'],
 .light[data-palette='emerald'] {
-  --primary: #059669;
-  --primary-hover: #047857;
+  --primary: #047857;
+  --primary-hover: #065f46;
   --primary-foreground: #ffffff;
 }
 
 :root[data-palette='amber'],
 .light[data-palette='amber'] {
-  --primary: #d97706;
-  --primary-hover: #b45309;
+  --primary: #b45309;
+  --primary-hover: #92400e;
   --primary-foreground: #ffffff;
 }
 
 :root[data-palette='rose'],
 .light[data-palette='rose'] {
-  --primary: #e11d48;
-  --primary-hover: #be123c;
+  --primary: #be123c;
+  --primary-hover: #9f1239;
   --primary-foreground: #ffffff;
 }
 
@@ -141,11 +161,11 @@
   --primary-foreground: #0b0f19;
 }
 
-/* 自定义主题主色（由内联脚本与 useAppearance 按 WCAG 亮度派生高对比度 Token） */
+/* 自定义主题主色（由内联脚本与 useAppearanceDomSync 按 WCAG AA 派生高对比度 Token） */
 :root[data-palette='custom'],
 .light[data-palette='custom'] {
-  --primary: var(--custom-primary, #0284c7);
-  --primary-hover: var(--custom-primary-hover, #0369a1);
+  --primary: var(--custom-primary, #0369a1);
+  --primary-hover: var(--custom-primary-hover, #075985);
   --primary-foreground: var(--custom-primary-fg, #ffffff);
 }
 
@@ -217,6 +237,32 @@
     @apply m-0 min-h-svh max-w-full bg-background text-foreground antialiased;
     min-width: 320px;
     overflow-wrap: break-word;
+    background-image:
+      radial-gradient(
+        68rem 38rem at 8% -6%,
+        light-dark(
+          color-mix(in oklab, var(--primary) 15%, transparent),
+          color-mix(in oklab, var(--primary) 22%, transparent)
+        ),
+        transparent 62%
+      ),
+      radial-gradient(
+        56rem 34rem at 94% 6%,
+        light-dark(
+          color-mix(in oklab, #38bdf8 16%, transparent),
+          color-mix(in oklab, #38bdf8 14%, transparent)
+        ),
+        transparent 60%
+      ),
+      radial-gradient(
+        60rem 40rem at 52% 108%,
+        light-dark(
+          color-mix(in oklab, #a855f7 10%, transparent),
+          color-mix(in oklab, #a855f7 14%, transparent)
+        ),
+        transparent 64%
+      );
+    background-attachment: fixed;
     font-feature-settings:
       'ss01' on,
       'cv11' on;
@@ -486,8 +532,41 @@
       background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.36), transparent);
     }
   }
-  html.has-background .glass-surface {
-    backdrop-filter: blur(var(--surface-blur, 16px));
+  /* 液态玻璃基础材质：半透明高饱和毛玻璃、高光细描边与柔和层次阴影 */
+  .glass-surface {
+    background-color: var(--glass-surface-bg);
+    backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+  .glass-panel {
+    background-color: var(--glass-panel-bg);
+    backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    border-color: var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+  /* 液态玻璃实时预览卡片的独立氛围底板 */
+  .liquid-glass-stage {
+    background:
+      radial-gradient(
+        26rem 16rem at 12% 10%,
+        light-dark(
+          color-mix(in oklab, var(--primary) 28%, transparent),
+          color-mix(in oklab, var(--primary) 34%, transparent)
+        ),
+        transparent 68%
+      ),
+      radial-gradient(
+        22rem 14rem at 90% 85%,
+        light-dark(
+          color-mix(in oklab, #38bdf8 26%, transparent),
+          color-mix(in oklab, #38bdf8 22%, transparent)
+        ),
+        transparent 70%
+      ),
+      var(--background);
   }
   /* 现代双向浮层入场/退场过渡：opacity 使用 ease-out，scale/translate 使用物理 linear() 弹性曲线（ease-out 回退）。 */
   .overlay-popup {
@@ -924,14 +1003,7 @@
   }
 }
 
-/* 原地展开标签托盘、独立挂载提示条与动态辅助控件：顶层作用域声明，避免级联层与类嵌套导致 @starting-style 失效。 */
-.tag-tray-enter {
-  opacity: 1;
-  translate: 0 0;
-  transition:
-    opacity 0.18s ease-out,
-    translate 0.2s ease-out;
-}
+/* 独立挂载提示条与动态辅助控件：顶层作用域声明，避免级联层与类嵌套导致 @starting-style 失效。 */
 .overlay-enter {
   opacity: 1;
   translate: 0 0;
@@ -949,10 +1021,6 @@
   transition-timing-function: ease-out, linear(0, 0.45 15%, 0.85 35%, 1.02 65%, 1);
 }
 @starting-style {
-  .tag-tray-enter {
-    opacity: 0;
-    translate: 0 -4px;
-  }
   .overlay-enter {
     opacity: 0;
     translate: 0 8px;
@@ -1051,20 +1119,14 @@
   }
 }
 
-/* 自定义背景图：固定铺满视口，并通过固定遮罩层与背景模糊确保 WCAG AA 可读性；主工作区大卡片改用高可读半透明表面，避免二次模糊合成开销。 */
+/* 自定义背景图：固定铺满视口，并通过固定遮罩层与背景模糊确保 WCAG AA 可读性。 */
 html.has-background {
-  --card: rgb(255 255 255 / 0.92);
+  --card: light-dark(rgb(255 255 255 / 0.86), rgb(17 24 39 / 0.84));
   background: var(--bg-image) center / cover no-repeat fixed;
-}
-html.has-background.dark {
-  --card: rgb(17 24 39 / 0.9);
 }
 @media (prefers-contrast: more) {
   html.has-background {
-    --card: rgb(255 255 255 / 0.97);
-  }
-  html.has-background.dark {
-    --card: rgb(17 24 39 / 0.96);
+    --card: light-dark(rgb(255 255 255 / 0.97), rgb(17 24 39 / 0.96));
   }
 }
 html.has-background::before {
@@ -1081,28 +1143,31 @@ html.has-background #root,
 html.has-background .app-root,
 html.has-background .app-inset {
   background-color: transparent;
+  background-image: none;
 }
 
-/* Windows 强制高对比度模式：确保依赖 box-shadow focus ring 的控件、壁纸画布与标签筛选芯片保留清晰系统颜色。 */
+/* Windows 强制高对比度模式：禁用背景渐变、壁纸、模糊与阴影，以系统边框与 Highlight 焦点保障可读性。 */
 @media (forced-colors: active) {
-  html.has-background {
-    background-image: none;
+  body,
+  html.has-background,
+  .liquid-glass-stage {
+    background-image: none !important;
+    background-color: Canvas !important;
   }
   html.has-background::before {
     display: none;
   }
+  .glass-surface,
+  .glass-panel {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    box-shadow: none !important;
+    border-color: CanvasText !important;
+    background-color: Canvas !important;
+  }
   :focus-visible {
     outline: 2px solid Highlight !important;
     outline-offset: 2px;
-  }
-  .tag-chip[aria-pressed='true'] {
-    background-color: Highlight;
-    color: HighlightText;
-    border-color: Highlight;
-  }
-  .tag-chip:focus-visible {
-    outline: 2px solid Highlight !important;
-    outline-offset: -2px !important;
   }
 }
 
@@ -1128,7 +1193,6 @@ html.has-background .app-inset {
       translate: 0 0;
     }
   }
-  .tag-tray-enter,
   .overlay-enter,
   .control-enter {
     transition-property: opacity;
@@ -1136,7 +1200,6 @@ html.has-background .app-inset {
     transition-timing-function: ease-out;
   }
   @starting-style {
-    .tag-tray-enter,
     .overlay-enter {
       translate: 0 0;
     }

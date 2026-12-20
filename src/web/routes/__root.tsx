@@ -23,8 +23,7 @@ export const rootRoute = createRootRouteWithContext<{ auth: AuthContext }>()({
 function RootLayout() {
   const { pathname } = useLocation();
   const router = useRouter();
-  const showWallpaper =
-    !pathname.startsWith('/admin') && !pathname.startsWith('/settings') && pathname !== '/login';
+  const showWallpaper = !pathname.startsWith('/admin');
   const previousPathnameRef = useRef<string | null>(null);
 
   useEffect(() => {

@@ -1,12 +1,5 @@
 import { Link, Outlet, useLocation } from '@tanstack/react-router';
-import {
-  ArrowDownToLine,
-  ArrowLeft,
-  LogOut,
-  PanelLeftClose,
-  PanelLeftOpen,
-  Settings,
-} from 'lucide-react';
+import { ArrowDownToLine, ArrowLeft, LogOut, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
 
 import {
@@ -35,19 +28,16 @@ import { pushToast } from '@/components/ui/toast';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useAuthContext } from '@/features/auth/useAuthContext';
 import { BrandIcon } from '@/features/layout/BrandIcon';
-import { AppearancePopover } from '@/features/settings/ThemePaletteControls';
+import { ThemeModePopover } from '@/features/settings/ThemePaletteControls';
 import { useAppearance, useTheme } from '@/hooks/useAppearance';
 import { cn } from '@/lib/utils';
 
 const NAV: Array<{
-  to: '/admin/settings' | '/admin/data';
+  to: '/admin/data';
   label: string;
-  icon: typeof Settings;
+  icon: typeof ArrowDownToLine;
   end?: boolean;
-}> = [
-  { to: '/admin/settings', label: '设置', icon: Settings },
-  { to: '/admin/data', label: '导入/导出', icon: ArrowDownToLine },
-];
+}> = [{ to: '/admin/data', label: '导入/导出', icon: ArrowDownToLine }];
 
 /** 侧栏导航项：桌面支持展开态与 72px 图标栏（配合 Tooltip），移动端点击后收起抽屉。 */
 function AdminNavItem({ to, label, icon: Icon, end }: (typeof NAV)[number]) {
@@ -81,7 +71,7 @@ function AdminSidebarContent({
   onLogout,
   loggingOut,
   themeSettings,
-  appearance,
+  appearance: _appearance,
 }: {
   frontRoute: '/';
   onLogout: () => void;
@@ -91,7 +81,6 @@ function AdminSidebarContent({
 }) {
   const { open, isMobile, setOpenMobile, toggleSidebar } = useSidebar();
   const { theme, resolvedTheme, setTheme } = themeSettings;
-  const { palette, setPalette, customPaletteColor, setCustomPaletteColor } = appearance;
   const collapsed = !isMobile && !open;
 
   return (
@@ -111,7 +100,7 @@ function AdminSidebarContent({
             {!collapsed ? (
               <Link
                 key="admin-brand-link"
-                to="/admin/settings"
+                to="/admin/data"
                 onClick={() => setOpenMobile(false)}
                 className="flex min-w-0 items-center gap-3 rounded-xl px-2 text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
               >
@@ -197,14 +186,10 @@ function AdminSidebarContent({
       <SidebarFooter className={cn('w-full', collapsed ? 'px-2 pt-0 pb-4' : 'px-4 pt-0 pb-5')}>
         {collapsed ? (
           <div className="flex w-full flex-col items-center gap-1.5 border-t border-border/70 pt-2.5">
-            <AppearancePopover
+            <ThemeModePopover
               theme={theme}
               resolvedTheme={resolvedTheme}
               setTheme={setTheme}
-              palette={palette}
-              setPalette={setPalette}
-              customPaletteColor={customPaletteColor}
-              setCustomPaletteColor={setCustomPaletteColor}
               side="right"
               align="end"
               sideOffset={10}
@@ -266,14 +251,10 @@ function AdminSidebarContent({
             </Link>
 
             <div className="flex items-center gap-0.5">
-              <AppearancePopover
+              <ThemeModePopover
                 theme={theme}
                 resolvedTheme={resolvedTheme}
                 setTheme={setTheme}
-                palette={palette}
-                setPalette={setPalette}
-                customPaletteColor={customPaletteColor}
-                setCustomPaletteColor={setCustomPaletteColor}
                 side="top"
                 align="end"
                 sideOffset={8}
@@ -333,12 +314,12 @@ export function AdminPage() {
   const [loggingOut, setLoggingOut] = useState(false);
   const logoutPending = useRef(false);
   const { pathname } = useLocation();
-  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '设置';
+  const currentLabel = NAV.find((item) => item.to === pathname)?.label ?? '导入/导出';
   useEffect(() => {
     document.title = `${currentLabel} · 管理后台 · 书签柜`;
   }, [currentLabel]);
   const frontRoute = '/';
-  const { adminSidebarOpen: sidebarOpen, setAdminSidebarOpen: changeSidebarOpen } = appearance;
+  const { sidebarOpen, setSidebarOpen: changeSidebarOpen } = appearance;
 
   async function logout() {
     if (logoutPending.current) return;
@@ -392,7 +373,7 @@ export function AdminPage() {
             <Breadcrumb>
               <BreadcrumbList>
                 <BreadcrumbItem>
-                  <BreadcrumbLink render={<Link to="/admin/settings" />}>管理后台</BreadcrumbLink>
+                  <BreadcrumbLink render={<Link to="/settings" />}>设置</BreadcrumbLink>
                 </BreadcrumbItem>
                 <BreadcrumbSeparator />
                 <BreadcrumbItem>

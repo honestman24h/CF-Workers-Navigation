@@ -1,3 +1,5 @@
+import type { GlassStrength, Palette } from '../theme';
+
 /** 跨端 API DTO：Worker 与 Web 的唯一契约。 */
 
 /** 保留的「未分类」筛选值：任何分类 slug 不得与之相同。 */
@@ -78,14 +80,30 @@ export type FaviconPreview = {
 };
 
 export type Settings = {
-  defaultCategoryVisibility: Visibility;
-  defaultBookmarkVisibility: Visibility;
-  faviconProxyUrl: string;
-  faviconProxyEnabled: boolean;
-  /** 导航首页背景图片（空串表示不启用）。 */
+  /** 站点名片标题（1–60 字符）。 */
+  siteTitle: string;
+  /** 站点名片一句话简介（0–140 字符）。 */
+  siteSubtitle: string;
+  /** 站点默认主题色预设或 custom。 */
+  defaultPalette: Palette;
+  /** 自定义主题主色（6 位小写 Hex）。 */
+  customPaletteColor: string;
+  /** 导航首页背景图片（空串表示使用默认柔光渐变）。 */
   backgroundImageUrl: string;
   /** 是否启用背景图片。 */
   backgroundImageEnabled: boolean;
+  /** 壁纸高斯模糊度（0–32px）。 */
+  bgBlur: number;
+  /** 壁纸遮罩浓度（0.25–0.95）。 */
+  bgOverlayOpacity: number;
+  /** 液态玻璃通透度档位。 */
+  glassStrength: GlassStrength;
+  /** 新建分类默认可见性。 */
+  defaultCategoryVisibility: Visibility;
+  /** 新建书签默认可见性。 */
+  defaultBookmarkVisibility: Visibility;
+  /** 自动获取网站图标总开关。 */
+  faviconProxyEnabled: boolean;
 };
 
 export type TransferFormat = 'html' | 'json';
@@ -99,7 +117,18 @@ export type ImportSummary = {
   errors: string[];
 };
 
-export type PublicSettings = Pick<Settings, 'backgroundImageUrl' | 'backgroundImageEnabled'>;
+export type PublicSettings = Pick<
+  Settings,
+  | 'siteTitle'
+  | 'siteSubtitle'
+  | 'defaultPalette'
+  | 'customPaletteColor'
+  | 'backgroundImageUrl'
+  | 'backgroundImageEnabled'
+  | 'bgBlur'
+  | 'bgOverlayOpacity'
+  | 'glassStrength'
+>;
 
 export type SnapshotPayload = {
   authed: boolean;

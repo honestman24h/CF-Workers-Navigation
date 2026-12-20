@@ -1,8 +1,8 @@
 import type { Bookmark, Category, SnapshotPayload, Visibility } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS } from '@shared';
 import { createMemoryHistory } from '@tanstack/react-router';
 import { IDBFactory } from 'fake-indexeddb';
-import { Provider, createStore } from 'jotai';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -135,7 +135,7 @@ function createFakeServer() {
     return {
       authed: state.authed,
       persistent: true,
-      settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+      settings: { ...DEFAULT_PUBLIC_SETTINGS },
       categories: cats.map((c) => ({ ...c, bookmarkCount: counts.get(c.id) ?? 0 })),
       bookmarks: bms,
       visibilityDefaults: {
@@ -337,11 +337,7 @@ async function mountHome() {
     },
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
-  const app = await mount(
-    <Provider store={createStore()}>
-      <App />
-    </Provider>,
-  );
+  const app = await mount(<App />);
   await waitFor(() => app.container.textContent?.includes('Cloudflare') ?? false);
   await act(async () => {
     await router.load();

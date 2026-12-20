@@ -1,5 +1,6 @@
 import type { Bookmark, Category, SnapshotPayload } from '@shared/api/types';
 
+import { DEFAULT_PUBLIC_SETTINGS, LOCAL_PREFS_STORAGE_KEY } from '@shared';
 import {
   createMemoryHistory,
   createRootRoute,
@@ -7,7 +8,6 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router';
-import { Provider, createStore } from 'jotai';
 import { act } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -123,7 +123,7 @@ const bookmarks: Bookmark[] = [
 const sampleSnapshot: SnapshotPayload = {
   authed: false,
   persistent: false,
-  settings: { backgroundImageUrl: '', backgroundImageEnabled: false },
+  settings: { ...DEFAULT_PUBLIC_SETTINGS },
   categories,
   bookmarks,
 };
@@ -140,11 +140,7 @@ async function renderPage(initialEntry = '/') {
     routeTree: root.addChildren([index]),
     history: createMemoryHistory({ initialEntries: [initialEntry] }),
   });
-  const app = await mount(
-    <Provider store={createStore()}>
-      <RouterProvider router={router} />
-    </Provider>,
-  );
+  const app = await mount(<RouterProvider router={router} />);
   await act(async () => {
     await router.load();
   });
@@ -228,4 +224,45 @@ it('allows authenticated admin to hard-delete a bookmark from the home page afte
   await click(buttonWithText(document.body, '确认删除'));
   expect(api.deleteBookmark).toHaveBeenCalledWith(10);
   expect(api.getSnapshot).toHaveBeenCalledTimes(2);
+});
+
+it('renders custom site card metadata and refined empty state for guests when all bookmarks are private', async () => {
+  vi.mocked(api.getSnapshot).mockResolvedValue({
+    authed: false,
+    persistent: false,
+    settings: {
+      ...DEFAULT_PUBLIC_SETTINGS,
+      siteTitle: '静默玻璃屋',
+      siteSubtitle: '仅自己可见的私人收藏夹',
+      defaultPalette: 'emerald',
+      glassStrength: 'clear',
+    },
+    categories: [],
+    bookmarks: [],
+  });
+
+  const { container } = await renderPage('/');
+  expect(document.title).toBe('静默玻璃屋');
+  expect(container.textContent).toContain('静默玻璃屋');
+  expect(container.textContent).toContain('仅自己可见的私人收藏夹');
+  expect(container.textContent).toContain('当前为纯个人空间，暂无公开分享的书签');
+  expect(container.querySelector('input[aria-label="搜索站内书签"]')).toBeNull();
+  expect(container.textContent).not.toContain('0 项');
+  expect(container.textContent).not.toContain('未分类');
+});
+
+it('persists density and sidebar toggle strictly into the single nav-local-prefs JSON key', async () => {
+  const { container } = await renderPage('/');
+  await click(container.querySelector<HTMLButtonElement>('button[aria-label="图标视图"]')!);
+  await click(container.querySelector<HTMLButtonElement>('button[aria-label="收起侧边栏"]')!);
+
+  const raw = localStorage.getItem(LOCAL_PREFS_STORAGE_KEY);
+  expect(raw).not.toBeNull();
+  const parsed = JSON.parse(raw!) as Record<string, unknown>;
+  expect(Object.keys(parsed).sort()).toEqual(['density', 'sidebarOpen', 'theme']);
+  expect(parsed).toEqual({
+    theme: 'system',
+    density: 'compact',
+    sidebarOpen: false,
+  });
 });
