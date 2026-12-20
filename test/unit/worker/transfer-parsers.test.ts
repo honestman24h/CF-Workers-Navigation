@@ -19,7 +19,24 @@ describe('transfer parsers', () => {
     const parsed = parseJson(
       JSON.stringify({
         version: 2,
-        categories: [{ name: 'Dev', slug: 'dev', visibility: 'public', systemKey: 'common' }],
+        settings: {
+          siteTitle: '静默玻璃屋',
+          siteSubtitle: '个人与公开分享',
+          defaultPalette: 'emerald',
+          customPaletteColor: '#047857',
+          backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
+          backgroundImageEnabled: true,
+          bgBlur: 18,
+          bgOverlayOpacity: 0.65,
+          glassStrength: 'frosted',
+          defaultCategoryVisibility: 'public',
+          defaultBookmarkVisibility: 'private',
+          faviconProxyEnabled: false,
+          faviconProxyUrl: 'https://legacy.example.com/{domain}',
+        },
+        categories: [
+          { name: 'Dev', slug: 'dev', visibility: 'public', sortOrder: 3, systemKey: 'common' },
+        ],
         bookmarks: [
           {
             title: 'Docs',
@@ -34,12 +51,27 @@ describe('transfer parsers', () => {
     );
 
     expect(parsed.version).toBe(2);
+    expect(parsed.settings).toEqual({
+      siteTitle: '静默玻璃屋',
+      siteSubtitle: '个人与公开分享',
+      defaultPalette: 'emerald',
+      customPaletteColor: '#047857',
+      backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
+      backgroundImageEnabled: true,
+      bgBlur: 18,
+      bgOverlayOpacity: 0.65,
+      glassStrength: 'frosted',
+      defaultCategoryVisibility: 'public',
+      defaultBookmarkVisibility: 'private',
+      faviconProxyEnabled: false,
+    });
     expect(parsed.categories?.[0]).toEqual({
       name: 'Dev',
       slug: 'dev',
       visibility: 'public',
       icon: null,
       parentSlug: null,
+      sortOrder: 3,
     });
     expect(parsed.bookmarks[0]).toEqual({
       title: 'Docs',
@@ -50,6 +82,22 @@ describe('transfer parsers', () => {
       categorySlug: 'dev',
       addedAt: null,
     });
+  });
+
+  it('rejects non-object or invalid settings in JSON backups', () => {
+    for (const badSettings of [
+      null,
+      [],
+      'invalid',
+      { siteTitle: '   ' },
+      { defaultPalette: 'neon' },
+      { backgroundImageUrl: 'javascript:alert(1)' },
+      { bgBlur: 999 },
+    ]) {
+      expect(() =>
+        parseJson(JSON.stringify({ version: 2, settings: badSettings, bookmarks: [] })),
+      ).toThrow(/设置/);
+    }
   });
 
   it('parses Netscape HTML hierarchy and descriptions', () => {

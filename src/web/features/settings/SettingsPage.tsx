@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router';
-import { ArrowDownToLine, ArrowLeft, LogOut } from 'lucide-react';
+import { ArrowLeft, LogOut } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Button } from '@/components/ui/button';
@@ -12,13 +12,15 @@ import { useEffectiveSiteAppearance, useTheme } from '@/hooks/useAppearance';
 import { LoginSessionsSection } from './LoginSessionsSection';
 import { SiteSettingsForm } from './SiteSettingsForm';
 import { ThemeModePopover } from './ThemePaletteControls';
+import { TransferSection } from './TransferSection';
 
-/** 极简单页设置页：收敛「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」。 */
+/** 极简单页设置页：收敛「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」「备份与迁移」。 */
 export function SettingsPage() {
   const auth = useAuthContext();
   const themeSettings = useTheme();
   const site = useEffectiveSiteAppearance();
   const [loggingOut, setLoggingOut] = useState(false);
+  const [settingsRevision, setSettingsRevision] = useState(0);
   const logoutPending = useRef(false);
 
   useEffect(() => {
@@ -64,13 +66,6 @@ export function SettingsPage() {
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              <Link
-                to="/admin/data"
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-xl px-2.5 text-xs font-medium text-muted-foreground transition-colors outline-none hover:bg-secondary hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45"
-              >
-                <ArrowDownToLine aria-hidden="true" className="size-3.5" />
-                <span className="hidden sm:inline">导入/导出</span>
-              </Link>
               <ThemeModePopover
                 theme={themeSettings.theme}
                 resolvedTheme={themeSettings.resolvedTheme}
@@ -107,12 +102,13 @@ export function SettingsPage() {
               设置
             </h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              自定义站点名片、液态玻璃外观、默认新建权限，并管理当前有效登录设备。
+              自定义站点名片、液态玻璃外观、默认新建权限，管理登录设备并一键备份或迁移数据。
             </p>
           </div>
 
-          <SiteSettingsForm />
+          <SiteSettingsForm refreshKey={settingsRevision} />
           <LoginSessionsSection />
+          <TransferSection onSettingsImported={() => setSettingsRevision((n) => n + 1)} />
         </main>
       </div>
     </TooltipProvider>

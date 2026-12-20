@@ -20,10 +20,7 @@ export default function App() {
     if (
       wasAuthed &&
       !authed &&
-      (location.pathname === '/admin' ||
-        location.pathname.startsWith('/admin/') ||
-        location.pathname === '/settings' ||
-        location.pathname.startsWith('/settings/'))
+      (location.pathname === '/settings' || location.pathname.startsWith('/settings/'))
     ) {
       void router.navigate({
         to: '/',

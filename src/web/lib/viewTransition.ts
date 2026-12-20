@@ -26,9 +26,7 @@ type DocumentWithViewTransition = Document & {
 
 const MAIN_FOCUS_ANCHOR_SELECTORS = [
   '#front-main',
-  '#admin-main h1[tabindex="-1"]',
   'main h1[tabindex="-1"]',
-  '#admin-main',
   'h1[tabindex="-1"]',
   'main[tabindex="-1"]',
 ] as const;

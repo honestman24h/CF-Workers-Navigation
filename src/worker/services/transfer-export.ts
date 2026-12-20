@@ -1,10 +1,11 @@
-import type { Visibility } from '../../shared/api/types';
+import type { Settings, Visibility } from '../../shared/api/types';
 import type { TransferLog } from '../observability';
 import type { ExportFormat, TransferBookmark, TransferCategory } from '../transfer/types';
 import type { Db } from '../types';
 
 import { sql } from 'drizzle-orm';
 
+import { getSettings } from '../settings';
 import {
   HTML_EXPORT_HEADER,
   serializeHtmlBookmark,
@@ -21,6 +22,7 @@ type ExportCategory = {
   slug: string;
   icon: string | null;
   visibility: Visibility;
+  sortOrder: number;
 };
 
 type ExportBookmarkRow = {
@@ -38,7 +40,8 @@ type ExportBookmarkRow = {
 
 function readExportCategories(db: Db): Promise<ExportCategory[]> {
   return db.all<ExportCategory>(sql`
-    SELECT id, parent_id AS parentId, name, slug, icon, visibility FROM categories
+    SELECT id, parent_id AS parentId, name, slug, icon, visibility, sort_order AS sortOrder
+    FROM categories
     ORDER BY sort_order, name COLLATE NOCASE, id
   `);
 }
@@ -130,6 +133,7 @@ function streamText(chunks: AsyncGenerator<string>, log?: TransferLog): Readable
 async function* jsonExport(
   db: Db,
   categoriesList: ExportCategory[],
+  siteSettings: Settings,
   log?: TransferLog,
 ): AsyncGenerator<string> {
   const idToSlug = new Map(categoriesList.map((category) => [category.id, category.slug]));
@@ -139,8 +143,9 @@ async function* jsonExport(
     slug: category.slug,
     icon: category.icon,
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
+    sortOrder: category.sortOrder,
   }));
-  yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
+  yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(siteSettings)},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
   let lastId: number | null = 0;
   let first = true;
   while (lastId !== null) {
@@ -220,9 +225,12 @@ export async function exportTransferStream(
   try {
     const categoriesList = await readExportCategories(db);
     log?.count('categoriesRead', categoriesList.length);
+    const siteSettings = format === 'json' ? await getSettings(db) : null;
     log?.phase('stream');
     return streamText(
-      format === 'json' ? jsonExport(db, categoriesList, log) : htmlExport(db, categoriesList, log),
+      format === 'json'
+        ? jsonExport(db, categoriesList, siteSettings!, log)
+        : htmlExport(db, categoriesList, log),
       log,
     );
   } catch (error) {

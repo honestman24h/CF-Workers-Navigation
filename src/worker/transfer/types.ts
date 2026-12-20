@@ -1,4 +1,4 @@
-import type { Visibility } from '../../shared/api/types';
+import type { Settings, Visibility } from '../../shared/api/types';
 
 export type TransferBookmark = {
   visibility?: Visibility;
@@ -17,6 +17,7 @@ export type TransferCategory = {
   slug?: string;
   icon?: string | null;
   parentSlug?: string | null;
+  sortOrder?: number;
 };
 
 export type TransferData = {
@@ -24,6 +25,7 @@ export type TransferData = {
   /** 导入源格式（HTML 不含权限/完整图标元数据，strategy=update 时需保留已有字段）。 */
   sourceFormat?: ExportFormat;
   exportedAt: string;
+  settings?: Partial<Settings>;
   bookmarks: TransferBookmark[];
   categories?: TransferCategory[];
 };

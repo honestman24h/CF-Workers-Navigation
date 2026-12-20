@@ -12,6 +12,7 @@ import type { Db } from '../types';
 import { eq, inArray, sql } from 'drizzle-orm';
 
 import { bookmarks, categories } from '../schema';
+import { updateSettings } from '../settings';
 import { planTransferImport } from '../transfer/plan';
 import { normalizeUrl } from '../url';
 
@@ -188,6 +189,11 @@ export async function importTransferData(
         throw error;
       });
     log?.count('bookmarksUpdated', chunk.length);
+  }
+
+  if (plan.settingsUpdate) {
+    log?.phase('settings');
+    await updateSettings(db, plan.settingsUpdate);
   }
 
   log?.count('bookmarksSkipped', plan.summary.bookmarksSkipped);

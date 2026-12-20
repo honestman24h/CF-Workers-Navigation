@@ -114,6 +114,7 @@ export type ImportSummary = {
   bookmarksCreated: number;
   bookmarksSkipped: number;
   bookmarksUpdated: number;
+  settingsUpdated?: boolean;
   errors: string[];
 };
 

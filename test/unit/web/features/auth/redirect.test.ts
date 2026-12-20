@@ -7,14 +7,14 @@ describe('认证返回地址', () => {
     expect(getAuthReturnPath({ pathname: '/settings', searchStr: '', hash: '' })).toBe('/settings');
   });
 
-  it('保留工作区的查询参数与 hash', () => {
+  it('保留首页的查询参数与 hash', () => {
     expect(
       getAuthReturnPath({
-        pathname: '/workspace',
+        pathname: '/',
         searchStr: '?category=dev&q=tanstack',
         hash: 'bookmark-42',
       }),
-    ).toBe('/workspace?category=dev&q=tanstack#bookmark-42');
+    ).toBe('/?category=dev&q=tanstack#bookmark-42');
   });
 
   it('缺失 redirect 时使用默认去向', () => {
@@ -23,19 +23,19 @@ describe('认证返回地址', () => {
   });
 
   it('只接受单个站内路径', () => {
-    expect(resolveAuthRedirect('/admin/data')).toBe('/admin/data');
-    expect(parseLoginSearch({ redirect: '/workspace?tag=react' })).toEqual({
-      redirect: '/workspace?tag=react',
+    expect(resolveAuthRedirect('/settings')).toBe('/settings');
+    expect(parseLoginSearch({ redirect: '/?category=dev' })).toEqual({
+      redirect: '/?category=dev',
     });
-    expect(resolveAuthRedirect(['/', '/admin'])).toBeUndefined();
+    expect(resolveAuthRedirect(['/', '/settings'])).toBeUndefined();
   });
 
   it('拒绝外部、协议相对、反斜杠与控制字符地址', () => {
     expect(resolveAuthRedirect('https://example.com')).toBeUndefined();
     expect(resolveAuthRedirect('//example.com')).toBeUndefined();
     expect(resolveAuthRedirect('/\\evil.com')).toBeUndefined();
-    expect(resolveAuthRedirect('/admin\\path')).toBeUndefined();
-    expect(resolveAuthRedirect('/admin\r\nSet-Cookie: a=1')).toBeUndefined();
-    expect(resolveAuthRedirect('/admin\u0000')).toBeUndefined();
+    expect(resolveAuthRedirect('/settings\\path')).toBeUndefined();
+    expect(resolveAuthRedirect('/settings\r\nSet-Cookie: a=1')).toBeUndefined();
+    expect(resolveAuthRedirect('/settings\u0000')).toBeUndefined();
   });
 });

@@ -1,4 +1,4 @@
-import type { Visibility } from '../../shared/api/types';
+import type { Settings, Visibility } from '../../shared/api/types';
 
 import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } from './types';
 
@@ -82,6 +82,7 @@ export type TransferImportPlan = {
   categoryWaves: PlannedCategoryCreate[][];
   bookmarkInserts: PlannedBookmarkInsert[];
   bookmarkUpdates: PlannedBookmarkUpdate[];
+  settingsUpdate: Partial<Settings> | null;
   summary: ImportSummary;
 };
 
@@ -91,6 +92,7 @@ type NormalizedBackupCategory = {
   icon: string | null;
   parentSlug: string | null;
   visibility: Visibility;
+  sortOrder?: number;
 };
 
 function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBackupCategory> {
@@ -107,6 +109,7 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
       visibility: raw.visibility ?? 'private',
       icon: raw.icon ?? null,
       parentSlug: rawParentSlug ? slugify(rawParentSlug).slice(0, 64) || null : null,
+      ...(raw.sortOrder !== undefined ? { sortOrder: raw.sortOrder } : {}),
     });
   }
   return bySlug;
@@ -148,11 +151,16 @@ export function planTransferImport(
   strategy: ImportStrategy,
 ): TransferImportPlan {
   const isHtmlImport = data.sourceFormat === 'html';
+  const settingsUpdate =
+    data.sourceFormat === 'json' && data.settings && Object.keys(data.settings).length > 0
+      ? data.settings
+      : null;
   const summary: ImportSummary = {
     categoriesFlattened: 0,
     bookmarksCreated: 0,
     bookmarksSkipped: 0,
     bookmarksUpdated: 0,
+    settingsUpdated: settingsUpdate !== null,
     errors: [],
   };
 
@@ -291,16 +299,44 @@ export function planTransferImport(
   }
   summary.categoriesFlattened = categoriesFlattened;
 
-  const existingMaxSortOrder = snapshot.categories.reduce(
-    (max, row) => Math.max(max, row.sortOrder),
-    -1,
-  );
+  const existingCategoryParents = new Set<string>();
+  const nextOrderByParent = new Map<string, number>();
+  for (const row of snapshot.categories) {
+    const parentKey = categoryRefKey(
+      row.parentId !== null ? { kind: 'existing', id: row.parentId } : null,
+    );
+    existingCategoryParents.add(parentKey);
+    const current = nextOrderByParent.get(parentKey) ?? -1;
+    if (row.sortOrder > current) nextOrderByParent.set(parentKey, row.sortOrder);
+  }
+  for (const [parentKey, maxOrder] of nextOrderByParent) {
+    nextOrderByParent.set(parentKey, maxOrder + 1);
+  }
+
+  const allocateCategorySortOrder = (parentKey: string, explicit?: number): number => {
+    const currentNext = nextOrderByParent.get(parentKey) ?? 0;
+    if (!existingCategoryParents.has(parentKey) && explicit !== undefined) {
+      nextOrderByParent.set(parentKey, Math.max(currentNext, explicit + 1));
+      return explicit;
+    }
+    nextOrderByParent.set(parentKey, currentNext + 1);
+    return currentNext;
+  };
+
   const toCreate = [...plannedCategoriesBySlug.values()]
-    .sort((a, b) => Number(promoted.has(a.slug)) - Number(promoted.has(b.slug)))
-    .map((entry, index) => ({
-      entry,
-      sortOrder: existingMaxSortOrder + 1 + index,
-    }));
+    .sort((a, b) => {
+      const promotedDiff = Number(promoted.has(a.slug)) - Number(promoted.has(b.slug));
+      if (promotedDiff !== 0) return promotedDiff;
+      return (a.sortOrder ?? Number.POSITIVE_INFINITY) - (b.sortOrder ?? Number.POSITIVE_INFINITY);
+    })
+    .map((entry) => {
+      const parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
+      return {
+        entry,
+        parentRef,
+        sortOrder: allocateCategorySortOrder(categoryRefKey(parentRef), entry.sortOrder),
+      };
+    });
 
   const knownSlugs = new Set<string>(existingSlugs);
   const categoryWaves: PlannedCategoryCreate[][] = [];
@@ -316,10 +352,10 @@ export function planTransferImport(
     }
     const waveItems = ready.length > 0 ? ready : deferred;
     categoryWaves.push(
-      waveItems.map(({ entry, sortOrder }) => ({
+      waveItems.map(({ entry, parentRef, sortOrder }) => ({
         name: entry.name,
         slug: entry.slug,
-        parentRef: entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null,
+        parentRef,
         icon: entry.icon,
         sortOrder,
         visibility: entry.visibility,
@@ -462,6 +498,7 @@ export function planTransferImport(
     categoryWaves,
     bookmarkInserts,
     bookmarkUpdates,
+    settingsUpdate,
     summary,
   };
 }

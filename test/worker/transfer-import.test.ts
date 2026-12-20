@@ -1,13 +1,149 @@
-import type { ImportSummary } from '../../src/shared/api/types';
+import type { ImportSummary, Settings } from '../../src/shared/api/types';
 
 import { beforeEach, describe, expect, it } from 'vitest';
 
-import { adminHeaders, apiFetch, createCategory, getSnapshot, resetDatabase } from './_helpers';
+import {
+  adminHeaders,
+  apiFetch,
+  createBookmark,
+  createCategory,
+  getSnapshot,
+  resetDatabase,
+} from './_helpers';
 
 describe('transfer import api', () => {
   beforeEach(() => resetDatabase());
 
-  it('imports v2 JSON, skips duplicates in same category, and supports update strategy', async () => {
+  it('round-trips v2 JSON backup via default auto format including site settings and category sortOrder', async () => {
+    const customSettings: Settings = {
+      siteTitle: '极简玻璃空间',
+      siteSubtitle: '跨设备同步的导航站',
+      defaultPalette: 'amber',
+      customPaletteColor: '#b45309',
+      backgroundImageUrl: 'https://cdn.example.com/wall.webp',
+      backgroundImageEnabled: true,
+      bgBlur: 16,
+      bgOverlayOpacity: 0.55,
+      glassStrength: 'clear',
+      defaultCategoryVisibility: 'public',
+      defaultBookmarkVisibility: 'private',
+      faviconProxyEnabled: false,
+    };
+    expect(
+      (
+        await apiFetch('/settings', {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify(customSettings),
+        })
+      ).status,
+    ).toBe(200);
+
+    const work = await createCategory({ name: '工作', visibility: 'private' });
+    const tools = await createCategory({
+      name: '工具',
+      parentId: work.id,
+      visibility: 'public',
+    });
+    const design = await createCategory({ name: '设计', visibility: 'public' });
+    await apiFetch('/categories/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        ids: [
+          design.id,
+          work.id,
+          (await getSnapshot(adminHeaders)).categories.find((c) => c.slug === 'common')!.id,
+        ],
+      }),
+    });
+    await createBookmark({
+      title: 'Linear',
+      url: 'https://linear.app',
+      categoryId: tools.id,
+      visibility: 'public',
+    });
+    await createBookmark({
+      title: 'Loose',
+      url: 'https://loose.example.com',
+      visibility: 'private',
+    });
+
+    const exportedRes = await apiFetch('/transfer/export?format=json', { headers: adminHeaders });
+    expect(exportedRes.status).toBe(200);
+    const exportedText = await exportedRes.text();
+
+    await resetDatabase();
+
+    const imported = await apiFetch('/transfer/import', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: exportedText,
+    });
+    expect(imported.status).toBe(200);
+    expect(await imported.json<ImportSummary>()).toMatchObject({
+      bookmarksCreated: 2,
+      bookmarksSkipped: 0,
+      settingsUpdated: true,
+    });
+
+    const restoredSettings = await apiFetch('/settings', { headers: adminHeaders });
+    expect(restoredSettings.status).toBe(200);
+    expect(await restoredSettings.json<Settings>()).toEqual(customSettings);
+
+    const snap = await getSnapshot(adminHeaders);
+    expect(snap.settings).toMatchObject({
+      siteTitle: '极简玻璃空间',
+      defaultPalette: 'amber',
+      glassStrength: 'clear',
+    });
+    const rootSlugs = snap.categories
+      .filter((c) => c.parentId === null)
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+      .map((c) => c.slug);
+    expect(rootSlugs).toEqual(['common', '设计', '工作']);
+    expect(snap.categories.find((c) => c.slug === '工具')?.parentId).toBe(
+      snap.categories.find((c) => c.slug === '工作')?.id,
+    );
+    expect(snap.bookmarks.find((b) => b.title === 'Linear')?.effectiveVisibility).toBe('private');
+  });
+
+  it('rejects invalid settings with 400 and zero writes to categories, bookmarks, or settings', async () => {
+    const beforeSettings = await (
+      await apiFetch('/settings', { headers: adminHeaders })
+    ).json<Settings>();
+
+    for (const badSettings of [
+      { backgroundImageUrl: 'javascript:alert(1)' },
+      { bgBlur: 999 },
+      { defaultPalette: 'invalid' },
+    ]) {
+      const res = await apiFetch('/transfer/import', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({
+          version: 2,
+          settings: badSettings,
+          categories: [{ name: 'ShouldNotExist', slug: 'should-not-exist', visibility: 'public' }],
+          bookmarks: [{ title: 'Nope', url: 'https://nope.example.com' }],
+        }),
+      });
+      expect(res.status).toBe(400);
+      const errBody = await res.json<{ error: { code: string; message: string } }>();
+      expect(errBody.error.code).toBe('validation_error');
+      expect(errBody.error.message).toContain('站点设置');
+    }
+
+    const snap = await getSnapshot(adminHeaders);
+    expect(snap.categories).toHaveLength(1);
+    expect(snap.bookmarks).toHaveLength(0);
+    const afterSettings = await (
+      await apiFetch('/settings', { headers: adminHeaders })
+    ).json<Settings>();
+    expect(afterSettings).toEqual(beforeSettings);
+  });
+
+  it('imports v2 JSON, skips duplicates in same category and uncategorized, and supports update strategy', async () => {
     const payload = {
       version: 2,
       categories: [{ name: 'Dev', slug: 'dev', visibility: 'public', parentSlug: null }],
@@ -24,6 +160,18 @@ describe('transfer import api', () => {
           categorySlug: 'dev',
           visibility: 'public',
         },
+        {
+          title: 'Loose',
+          url: 'https://loose.example.com/',
+          categorySlug: null,
+          visibility: 'private',
+        },
+        {
+          title: 'Loose Dup',
+          url: 'https://LOOSE.EXAMPLE.COM',
+          categorySlug: null,
+          visibility: 'private',
+        },
       ],
     };
 
@@ -34,8 +182,8 @@ describe('transfer import api', () => {
     });
     expect(first.status).toBe(200);
     expect(await first.json<ImportSummary>()).toMatchObject({
-      bookmarksCreated: 1,
-      bookmarksSkipped: 1,
+      bookmarksCreated: 2,
+      bookmarksSkipped: 2,
       bookmarksUpdated: 0,
     });
 

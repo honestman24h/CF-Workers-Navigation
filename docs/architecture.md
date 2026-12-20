@@ -1,40 +1,71 @@
 # 架构与核心设计
 
-## 运行时与目录边界
+## 运行时、路由与目录边界
 
 单包仓库，Worker API 与 React SPA 统一部署。Web 构建到 `dist/web` 由 Wrangler 静态资源托管；`/api`、`/api/*` 与 `/health` 进入 Worker，其余路径走 SPA 回退。
 
-| 目录           | 职责                                              |
-| -------------- | ------------------------------------------------- |
-| `src/shared/`  | 跨端 API 契约、客户端、导航落点、主题与标签纯规则 |
-| `src/worker/`  | Hono 路由、业务服务、Drizzle schema 与 D1 访问    |
-| `src/web/`     | React 页面、组件与前端功能模块                    |
-| `migrations/`  | D1 schema 迁移、部分唯一索引与 FTS5/约束触发器    |
-| `test/unit/`   | shared、Web 与零 I/O Worker 纯逻辑单元测试        |
-| `test/worker/` | Cloudflare Workers 运行时与 D1 集成测试           |
+SPA 仅保留 3 条路由：
 
-依赖方向由独立 `tsconfig.*.json` 与 `.oxlintrc.json` 强制约束：`shared` 不依赖 `web`/`worker`；`worker` 不依赖 `web`；`web` 仅经 `shared` 访问 Worker；前台导航模块不依赖后台管理模块；共享书签 Hook 不依赖 UI 组件或后台模块。
+- `/`：导航首页（访客公开浏览与搜索；管理员原地增删改、排序与公开/私有切换）
+- `/login`：单管理员密码登录页（含「信任此设备（保持登录 7 天）」开关）
+- `/settings`：极简单页设置页（「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」「备份与迁移」）
+
+| 目录           | 职责                                                        |
+| -------------- | ----------------------------------------------------------- |
+| `src/shared/`  | 跨端 API 契约、客户端、存储键、主题 WCAG 对比度派生与纯规则 |
+| `src/worker/`  | Hono 路由、业务服务、Drizzle schema、导入导出规划与 D1 访问 |
+| `src/web/`     | React 页面、基础组件、`useSyncExternalStore` 状态与功能模块 |
+| `migrations/`  | 全新 4 表 D1 初始化迁移、部分唯一索引与两层深度触发器       |
+| `test/unit/`   | shared、Web 页面/交互与零 I/O Worker 纯逻辑单元测试         |
+| `test/worker/` | Cloudflare Workers 运行时与真实本地 D1 集成测试             |
+
+依赖方向由独立 `tsconfig.*.json` 与 `.oxlintrc.json` 强制约束：`shared` 不依赖 `web`/`worker`；`worker` 不依赖 `web`；`web` 仅经 `shared` 访问 Worker；前台导航模块不依赖后台页面模块；共享书签 Hook 不依赖 UI 组件或后台模块。
 
 ## 数据模型与 D1 约定
 
-Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/` 共同维护（FTS5 虚拟表、同步触发器与部分约束仅存在于迁移 SQL）：
+Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/0000_init.sql` 维护（含 4 张精简表）：
 
-- **核心表**：`categories`、`bookmarks`、`tags`、`bookmark_tags`、`settings`。
-- **关键约束**：
-  - 分类最多两层；内置「常用」由 `system_key = 'common'` 标识，禁止删除或降为子分类。由服务端与 SQLite 触发器双重保护。
-  - 书签通过 `archived_at` 归档、`deleted_at` 软删除；URL 唯一性仅约束同一分类（或未分类区）内未删除记录。
-  - FTS5 虚拟表索引标题、描述与 URL，由触发器同步。
-- **迁移原则**：只新增迁移、不修改已发布迁移；线上先执行向后兼容迁移再发布代码（代码回滚不会撤销迁移）。历史深层分类升级会自动提升至二级并固化必要的私有权限。
-- **D1 查询预算**：受单条 SQL 100 绑定参数限制，批量排序（上限 500 ID）与导入均按参数预算分块；列表/搜索/导出先分页再聚合当页标签，避免 N+1。
+- `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（唯一）、`icon`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
+  - 分类最多两层，由服务层校验与 SQLite 触发器（`categories_depth_insert` / `categories_depth_update`）双重保护。
+  - 初始化时预置一个普通的「常用」分类（`slug = 'common'`，`public`），无 `system_key` 锁定，可与其他分类一样自由改名、重排或删除。
+- `bookmarks`：`id`、`category_id`（可空，删除分类时 `ON DELETE SET NULL` 归入未分类）、`title`、`url`、`url_normalized`、`description`、`icon_url`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
+  - 通过部分唯一索引保证同分类与未分类区内 `url_normalized` 不重复。
+  - 删除即为二次确认后的硬删除，不包含归档、回收站、标签或 FTS5 虚拟表。
+- `settings`：键值对存储全部跨设备与公开生效的 12 项配置：
+  - 站点名片：`site_title`、`site_subtitle`
+  - 站点默认外观：`default_palette`、`custom_palette_color`、`background_image_enabled`、`background_image_url`、`bg_blur`、`bg_overlay_opacity`、`glass_strength`
+  - 默认策略：`default_category_visibility`、`default_bookmark_visibility`、`favicon_proxy_enabled`
+- `auth_sessions`：`id`（UUID 主键）、`token_hash`（SHA-256 唯一索引）、`user_agent`、`ip`、`location`、`created_at`、`last_seen_at`、`expires_at`、`persistent`。
 
-## 核心业务设计
+受 D1 单条 SQL 100 绑定参数限制，批量排序（单次上限 500 ID）与批量导入均按参数预算分块。
 
-- **权限继承**：分类与书签均存储显式 `public`/`private`（数据库默认私有，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代公开设置不可覆盖祖先私有。移动或删除私有祖先分类时，系统会固化受影响子项的私有权限。规则位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
-- **写入原子性**：常规书签增改复制、排序及标签合并/删除按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/plan.ts` 完成零 I/O 校验与冲突规划，再分批写入，不是整文件原子事务，失败时可能保留已提交批次；导出由 `src/worker/services/transfer-export.ts` 游标分页流式输出。
-- **同源图标代理**：书签与搜索引擎图标经签名接口 `GET /api/v1/icons/proxy` 抓取，签名绑定范围、目标与代理模板版本。公开图标允许浏览器与边缘缓存；私有图标需认证且禁止共享缓存；SVG 响应附加 sandbox CSP；前端对失败图标做有界内存缓存。
-- **首屏与分页**：首页默认落点为内置「常用」（无可见分类时落入未分类），由 `src/shared/navigation.ts` 统一解析 URL 与首屏范围，兼容旧入口 `/launch`（`mode=web`）和 `/workspace`（`mode=site`）。前台浏览/搜索用游标分页，每次只取当前页并由用户继续加载；后台表格用 `offset` 页码分页以展示总数。前端公开 GET 合并请求并短暂内存缓存，访客可见数据限量写入 IndexedDB 供离线读取；身份切换隔离缓存，写入后清除读取缓存。Service Worker 缓存应用壳与带哈希静态资源，不缓存 API 或私有数据。
+## 存储边界与 Network-First 数据流
 
-## 前端视觉与安全基线
+状态管理基于 React 原生 `useSyncExternalStore`（无外部原子状态库），严格划清三层存储边界：
 
-- **安全头与首屏防闪烁**：构建插件为静态资源生成 `_headers`（CSP、安全头与缓存），API 安全头由 Worker 独立输出；`src/web/index.html` 内联初始化脚本在首屏同步恢复亮暗主题与配色。
-- **视觉与无障碍约定**：前后台共享中性 Slate 语义 token（`src/web/styles.css`），基础组件统一复用 `src/web/components/ui`；自定义主题色与壁纸遮罩须保证文本满足 WCAG AA 对比度；保留 `:focus-visible`、完整键盘路径与浮层关闭后焦点恢复；尊重 `prefers-reduced-motion` 与 `prefers-contrast`，现代 CSS/View Transitions 按能力渐进增强。
+| 存储位置       | 键 / 作用域                   | 职责与写入规则                                                                             |
+| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
+| Cloudflare D1  | 业务四表                      | 唯一持久化真相来源：书签、分类、12 项站点设置与登录会话                                    |
+| `localStorage` | `nav-local-prefs`（唯一写入） | 仅存本机显示覆盖 `{ theme, density, sidebarOpen }`，支持跨标签页 `storage` 事件同步        |
+| `localStorage` | `nav-site-appearance`（只读） | 仅在收到服务端权威 `PublicSettings` 时刷新，供 `src/web/index.html` 内联脚本首屏防闪烁水合 |
+| `IndexedDB`    | `public` / `private` 离线快照 | 仅作离线只读回退；访客始终写入 `public`，管理员仅 `persistent === true` 写入 `private`     |
+
+单一 Network-First Snapshot Store（`src/web/features/snapshot/store.ts`）驱动整站数据：
+
+1. **有网优先**：页面加载、窗口聚焦/重连及任何写操作（增删改、排序、设置保存、导入导出）后始终直连 `GET /api/v1/snapshot` 获取最新数据，无 60 秒内存 TTL。
+2. **安全离线回退**：仅当发生网络异常（断网/超时不可达）时回退读取本机 `IndexedDB` 对应作用域快照并展示轻量化「离线模式」提示。
+3. **隐私清理门控**：管理员未勾选「信任此设备」时绝不落盘私有数据；任何主动退出登录、`401` 或 `X-Nav-Authenticated: false` 响应都会立即清空 `private` IndexedDB 快照。
+4. **Service Worker**：`sw.js` 仅缓存应用壳（HTML）与带内容哈希的静态资源，绝不拦截或缓存任何 `/api/*` 请求。
+
+## 核心业务与安全设计
+
+- **权限继承与固化**：分类与书签均存储显式 `public`/`private`（数据库默认 `private`，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代 `public` 不可覆盖祖先 `private`。移动或删除私有祖先分类时自动固化受影响子项的私有权限。纯规则与 DB 逻辑位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
+- **单管理员 Cookie 会话与 0 秒撤销**：仅接受经服务端签发并落库的 `HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`），彻底移除裸密码 Bearer 认证通道。每次携带会话的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 isolate 内存校验缓存），撤销即刻生效；校验通过后按 5 分钟节流异步更新 `last_seen_at`。
+- **写入原子性与导入校验**：常规增删改与排序按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/json.ts` / `html.ts`（含 12 项站点设置 Zod 校验）与 `src/worker/transfer/plan.ts` 完成零 I/O 引用/环检测、两层拍平与权限固化（非法返回 400 且零写入），再分批写入（非整文件事务，冲突默认 `skip`）；JSON 导出由 `src/worker/services/transfer-export.ts` 流式输出并包含完整 12 项站点设置与分类顺序。
+- **同源签名图标代理**：经 `GET /api/v1/icons/proxy` 代理公网书签图标并校验 HMAC 签名与 SSRF（拦截内网/环回/链路本地/云元数据地址）。公开图标允许边缘缓存与 1 小时 404 负缓存；私有图标需认证且禁止共享缓存；SVG 附加 sandbox CSP。上游代理模板固定内置在服务端（`DEFAULT_FAVICON_PROXY_URL`），不再对前端暴露编辑器。
+
+## 液态玻璃视觉与无障碍基线
+
+- **安全头与首屏防闪烁**：构建插件生成静态资源 `_headers`（含内联脚本精确 SHA-256 CSP 哈希），API 安全头由 Worker 独立输出；`src/web/index.html` 内联脚本在首屏同步恢复 `nav-local-prefs` 与 `nav-site-appearance`。
+- **Modern Web 视觉基线**：统一使用 `color-scheme: light dark`、`light-dark(<color>, <color>)` 与 `color-mix(in oklab, ...)`（禁用 `in oklch` 混合中性色引起的色偏）构建 `[data-glass='clear'|'balanced'|'frosted']` 液态玻璃材质层、高光内描边与环境柔光渐变。
+- **对比度与无障碍**：全部主题色预设及 `deriveCustomPaletteTokens()` 派生的任意 Hex 主色均满足 WCAG AA（正文 >= 4.5:1，界面边界 >= 3:1）；完整适配 `prefers-reduced-motion`、`prefers-contrast: more` 与 `@media (forced-colors: active)`，保留 `:focus-visible`、完整键盘路径、Light Dismiss 与浮层关闭焦点恢复。

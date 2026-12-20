@@ -101,16 +101,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('游客可直接打开前台，后台深链要求登录并保留返回地址', async () => {
+it('游客可直接打开前台，设置页要求登录并保留返回地址', async () => {
   const { container } = await renderApp('/?q=hello');
   expect(container.textContent).toContain('游客');
   expect(router.state.location.pathname).toBe('/');
   expect(router.state.location.search).toEqual({ q: 'hello' });
-  await act(async () => {
-    await router.navigate({ href: '/admin/data' });
-  });
-  expect(router.state.location.pathname).toBe('/login');
-  expect(router.state.location.search.redirect).toBe('/admin/data');
 
   await act(async () => {
     await router.navigate({ href: '/settings' });

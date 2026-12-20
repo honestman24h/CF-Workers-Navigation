@@ -120,4 +120,73 @@ describe('planTransferImport', () => {
       isHtmlImport: true,
     });
   });
+
+  it('plans settingsUpdate only for JSON backups with settings and preserves category sortOrder per parent group', () => {
+    const jsonPlan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        settings: { siteTitle: '恢复的玻璃屋', glassStrength: 'clear' },
+        categories: [
+          { name: 'B', slug: 'b', parentSlug: null, visibility: 'public', sortOrder: 2 },
+          { name: 'A', slug: 'a', parentSlug: null, visibility: 'public', sortOrder: 1 },
+          { name: 'ChildB', slug: 'child-b', parentSlug: 'a', visibility: 'public', sortOrder: 5 },
+          { name: 'ChildA', slug: 'child-a', parentSlug: 'a', visibility: 'public', sortOrder: 2 },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+
+    expect(jsonPlan.settingsUpdate).toEqual({
+      siteTitle: '恢复的玻璃屋',
+      glassStrength: 'clear',
+    });
+    expect(jsonPlan.summary.settingsUpdated).toBe(true);
+
+    const created = jsonPlan.categoryWaves.flat();
+    expect(created.find((c) => c.slug === 'a')?.sortOrder).toBe(1);
+    expect(created.find((c) => c.slug === 'b')?.sortOrder).toBe(2);
+    expect(created.find((c) => c.slug === 'child-a')?.sortOrder).toBe(2);
+    expect(created.find((c) => c.slug === 'child-b')?.sortOrder).toBe(5);
+    const rootSlugs = created.filter((c) => c.parentRef === null).map((c) => c.slug);
+    expect(rootSlugs).toEqual(['a', 'b']);
+
+    const htmlPlan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 1,
+        sourceFormat: 'html',
+        exportedAt: '2026-01-01T00:00:00Z',
+        settings: { siteTitle: '不应应用' },
+        bookmarks: [],
+      },
+      'skip',
+    );
+    expect(htmlPlan.settingsUpdate).toBeNull();
+    expect(htmlPlan.summary.settingsUpdated).toBe(false);
+
+    const noSettingsPlan = planTransferImport(
+      emptySnapshot({
+        categories: [
+          { id: 1, slug: 'existing', parentId: null, visibility: 'public', sortOrder: 4 },
+        ],
+      }),
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          { name: 'NewOne', slug: 'new-one', parentSlug: null, visibility: 'public', sortOrder: 1 },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+    expect(noSettingsPlan.settingsUpdate).toBeNull();
+    expect(noSettingsPlan.summary.settingsUpdated).toBe(false);
+    expect(noSettingsPlan.categoryWaves.flat()[0]?.sortOrder).toBe(5);
+  });
 });

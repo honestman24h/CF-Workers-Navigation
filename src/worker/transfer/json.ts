@@ -1,5 +1,8 @@
+import type { Settings } from '../../shared/api/types';
+
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
+import { settingsFieldsSchema } from '../settings';
 import { slugify } from '../slug';
 import { isHttpUrl } from '../validation';
 import { normalizeSqliteTimestamp } from './time';
@@ -63,6 +66,12 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
     return null;
   }
   const slug = normalizeCategorySlug(record.slug) ?? '';
+  const sortOrder =
+    typeof record.sortOrder === 'number' &&
+    Number.isInteger(record.sortOrder) &&
+    record.sortOrder >= 0
+      ? record.sortOrder
+      : undefined;
   return {
     name,
     slug,
@@ -72,6 +81,7 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
         ? record.icon.trim().slice(0, 40)
         : null,
     parentSlug: normalizeCategorySlug(record.parentSlug),
+    ...(sortOrder !== undefined ? { sortOrder } : {}),
   };
 }
 
@@ -155,11 +165,33 @@ export function parseJsonObject(parsed: unknown): TransferData {
     .filter((bookmark): bookmark is TransferBookmark => bookmark !== null);
   if (bookmarks.length === 0 && errors.length > 0) throw new Error(errors[0]);
 
+  let settings: Partial<Settings> | undefined;
+  if (record.settings !== undefined) {
+    if (
+      record.settings === null ||
+      typeof record.settings !== 'object' ||
+      Array.isArray(record.settings)
+    ) {
+      throw new Error('站点设置字段格式有误');
+    }
+    const parsedSettings = settingsFieldsSchema.safeParse(record.settings);
+    if (!parsedSettings.success) {
+      const firstIssue = parsedSettings.error.issues[0];
+      throw new Error(
+        firstIssue ? `站点设置字段有误：${firstIssue.message}` : '站点设置字段格式有误',
+      );
+    }
+    if (Object.keys(parsedSettings.data).length > 0) {
+      settings = parsedSettings.data;
+    }
+  }
+
   return {
     version: record.version === 2 ? 2 : 1,
     sourceFormat: 'json',
     exportedAt:
       typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),
+    ...(settings ? { settings } : {}),
     categories,
     bookmarks,
   };

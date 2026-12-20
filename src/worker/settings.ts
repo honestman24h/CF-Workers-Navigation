@@ -5,18 +5,62 @@ import type { Settings, Visibility } from '../shared/api/types';
 import type { FaviconOpts } from './metadata/types';
 
 import { eq, inArray, sql } from 'drizzle-orm';
+import { z } from 'zod';
 
-import { DEFAULT_SETTINGS } from '../shared/settings';
+import {
+  DEFAULT_SETTINGS,
+  MAX_SITE_SUBTITLE_LENGTH,
+  MAX_SITE_TITLE_LENGTH,
+} from '../shared/settings';
 import {
   clampBgBlur,
   clampBgOverlayOpacity,
   isGlassStrength,
   isPalette,
+  isValidHexColor,
+  MAX_BG_BLUR,
+  MAX_BG_OVERLAY_OPACITY,
+  MIN_BG_BLUR,
+  MIN_BG_OVERLAY_OPACITY,
   normalizeHexColor,
   parseBgBlur,
   parseBgOverlayOpacity,
 } from '../shared/theme';
 import { settings } from './schema';
+import { isHttpUrl } from './validation';
+
+export const settingsFieldsSchema = z.object({
+  siteTitle: z.string().trim().min(1).max(MAX_SITE_TITLE_LENGTH).optional(),
+  siteSubtitle: z.string().trim().max(MAX_SITE_SUBTITLE_LENGTH).optional(),
+  defaultPalette: z.enum(['indigo', 'emerald', 'amber', 'rose', 'custom']).optional(),
+  customPaletteColor: z
+    .string()
+    .trim()
+    .refine((value) => isValidHexColor(value), 'Custom palette color must be a valid hex color')
+    .transform((value) => normalizeHexColor(value))
+    .optional(),
+  backgroundImageUrl: z
+    .string()
+    .trim()
+    .max(2048)
+    .optional()
+    .superRefine((value, ctx) => {
+      if (value === undefined || value === '') return;
+      if (!isHttpUrl(value)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Background image URL must be a valid http(s) URL',
+        });
+      }
+    }),
+  backgroundImageEnabled: z.boolean().optional(),
+  bgBlur: z.number().int().min(MIN_BG_BLUR).max(MAX_BG_BLUR).optional(),
+  bgOverlayOpacity: z.number().min(MIN_BG_OVERLAY_OPACITY).max(MAX_BG_OVERLAY_OPACITY).optional(),
+  glassStrength: z.enum(['clear', 'balanced', 'frosted']).optional(),
+  defaultCategoryVisibility: z.enum(['public', 'private']).optional(),
+  defaultBookmarkVisibility: z.enum(['public', 'private']).optional(),
+  faviconProxyEnabled: z.boolean().optional(),
+});
 
 /** 内置默认图标代理上游模板（不再对前端暴露编辑配置）。 */
 export const DEFAULT_FAVICON_PROXY_URL = 'https://www.google.com/s2/favicons?domain={domain}&sz=64';

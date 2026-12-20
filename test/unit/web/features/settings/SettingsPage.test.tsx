@@ -1,4 +1,4 @@
-import type { AuthSession, Settings, SnapshotPayload } from '@shared/api/types';
+import type { AuthSession, ImportSummary, Settings, SnapshotPayload } from '@shared/api/types';
 
 import {
   DEFAULT_PUBLIC_SETTINGS,
@@ -17,7 +17,7 @@ import App from '@/App';
 import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
 import { router } from '@/router';
 
-import { buttonWithText, cleanupAll, click, fill, mount } from '../../render';
+import { buttonWithText, cleanupAll, click, fill, mount, pressKey } from '../../render';
 
 const baseTime = 1_760_000_000;
 
@@ -96,7 +96,26 @@ function createFakeServer(initialAuthed: boolean) {
     authed: initialAuthed,
     sessions: makeSessions(),
     settings: { ...DEFAULT_SETTINGS } as Settings,
+    categories: [
+      {
+        id: 1,
+        name: '常用',
+        slug: 'common',
+        parentId: null,
+        icon: 'Star',
+        sortOrder: 0,
+        bookmarkCount: 0,
+        visibility: 'public' as const,
+        effectiveVisibility: 'public' as const,
+      },
+    ],
+    bookmarks: [] as SnapshotPayload['bookmarks'],
     lastSettingsPut: null as Partial<Settings> | null,
+    snapshotFetches: 0,
+    settingsFetches: 0,
+    exportPrepares: [] as string[],
+    logoutErrorOnce: false,
+    importHandler: null as null | ((body: string, url: URL) => Response | Promise<Response>),
   };
 
   const fetchMock = vi.fn<typeof globalThis.fetch>(async (input, init) => {
@@ -110,19 +129,33 @@ function createFakeServer(initialAuthed: boolean) {
     }
 
     if (url.pathname === '/api/v1/auth/logout' && method === 'POST') {
+      if (state.logoutErrorOnce) {
+        state.logoutErrorOnce = false;
+        return jsonResponse(
+          { error: { code: 'internal_error', message: 'logout failed' } },
+          500,
+          state.authed,
+        );
+      }
       state.authed = false;
       return jsonResponse({ ok: true }, 200, false);
     }
 
     if (url.pathname === '/api/v1/snapshot' && method === 'GET') {
+      state.snapshotFetches += 1;
       return jsonResponse(
-        makeSnapshot(state.authed, toPublicSettings(state.settings)),
+        {
+          ...makeSnapshot(state.authed, toPublicSettings(state.settings)),
+          categories: state.categories,
+          bookmarks: state.bookmarks,
+        },
         200,
         state.authed,
       );
     }
 
     if (url.pathname === '/api/v1/settings' && method === 'GET') {
+      state.settingsFetches += 1;
       return state.authed
         ? jsonResponse(state.settings, 200, true)
         : jsonResponse({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401, false);
@@ -140,6 +173,41 @@ function createFakeServer(initialAuthed: boolean) {
       state.lastSettingsPut = patch;
       state.settings = { ...state.settings, ...patch };
       return jsonResponse(state.settings, 200, true);
+    }
+
+    if (url.pathname === '/api/v1/transfer/export/prepare' && method === 'GET') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      state.exportPrepares.push(url.searchParams.get('format') ?? '');
+      return jsonResponse({ ready: true }, 200, true);
+    }
+
+    if (url.pathname === '/api/v1/transfer/import' && method === 'POST') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const rawBody = String(init?.body ?? '');
+      if (state.importHandler) {
+        return state.importHandler(rawBody, url);
+      }
+      const summary: ImportSummary = {
+        categoriesFlattened: 0,
+        bookmarksCreated: 1,
+        bookmarksSkipped: 0,
+        bookmarksUpdated: 0,
+        settingsUpdated: false,
+        errors: [],
+      };
+      return jsonResponse(summary, 200, true);
     }
 
     if (url.pathname === '/api/v1/auth/sessions' && method === 'GET') {
@@ -183,6 +251,109 @@ function createFakeServer(initialAuthed: boolean) {
   });
 
   return { state, fetchMock };
+}
+
+type BoundaryXhrControls = {
+  instances: BoundaryXhr[];
+};
+
+class BoundaryXhr {
+  static handler: ((xhr: BoundaryXhr, body: string) => void) | null = null;
+  static instances: BoundaryXhr[] = [];
+
+  method = '';
+  url = '';
+  withCredentials = false;
+  headers: Record<string, string> = {};
+  status = 0;
+  responseText = '';
+  responseHeaders = new Headers();
+  aborted = false;
+  upload: {
+    onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void;
+  } = {};
+  onload?: () => void;
+  onerror?: () => void;
+  onabort?: () => void;
+  ontimeout?: () => void;
+
+  constructor() {
+    BoundaryXhr.instances.push(this);
+  }
+
+  open(method: string, url: string) {
+    this.method = method;
+    this.url = url;
+  }
+
+  setRequestHeader(name: string, value: string) {
+    this.headers[name] = value;
+  }
+
+  getResponseHeader(name: string) {
+    return this.responseHeaders.get(name);
+  }
+
+  send(body: string) {
+    BoundaryXhr.handler?.(this, body);
+  }
+
+  abort() {
+    if (this.aborted) return;
+    this.aborted = true;
+    this.onabort?.();
+  }
+}
+
+function installBoundaryXhr(
+  fetchMock: typeof globalThis.fetch,
+  options?: { manual?: boolean },
+): BoundaryXhrControls {
+  BoundaryXhr.instances = [];
+  BoundaryXhr.handler = (xhr, body) => {
+    if (options?.manual) return;
+    void (async () => {
+      xhr.upload.onprogress?.({ lengthComputable: true, loaded: 50, total: 100 });
+      const response = await fetchMock(xhr.url, {
+        method: xhr.method,
+        headers: xhr.headers,
+        body,
+      });
+      if (xhr.aborted) return;
+      xhr.status = response.status;
+      xhr.responseHeaders = response.headers;
+      xhr.responseText = await response.text();
+      xhr.upload.onprogress?.({ lengthComputable: true, loaded: 100, total: 100 });
+      xhr.onload?.();
+    })();
+  };
+  vi.stubGlobal('XMLHttpRequest', BoundaryXhr);
+  return { instances: BoundaryXhr.instances };
+}
+
+function createMockFile(name: string, content: string, type = 'application/json'): File {
+  const file = new File([content], name, { type });
+  Object.defineProperty(file, 'text', { value: () => Promise.resolve(content) });
+  return file;
+}
+
+async function selectFile(container: HTMLElement, file: File) {
+  const input = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+  await act(async () => {
+    Object.defineProperty(input, 'files', { configurable: true, value: [file] });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+}
+
+async function dropFile(container: HTMLElement, file: File) {
+  const dropZone = container.querySelector<HTMLElement>('[data-slot="empty"]')!;
+  await act(async () => {
+    const event = new Event('drop', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'dataTransfer', {
+      value: { files: [file] },
+    });
+    dropZone.dispatchEvent(event);
+  });
 }
 
 async function flushAsync() {
@@ -229,11 +400,21 @@ async function mountApp(path = '/') {
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+  if (!document.querySelector('meta[name="color-scheme"]')) {
+    const meta = document.createElement('meta');
+    meta.name = 'color-scheme';
+    meta.content = 'light dark';
+    document.head.appendChild(meta);
+  }
 });
 
 afterEach(async () => {
+  await flushAsync();
+  BoundaryXhr.handler = null;
+  BoundaryXhr.instances = [];
   await cleanupAll();
   invalidateApiRequests();
+  await flushAsync();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -394,4 +575,213 @@ it('退出当前设备会撤销会话、跳回首页并立即清空私有 Indexe
   );
   expect(router.state.location.pathname).toBe('/');
   expect(await snapshotOfflineStorage.read('private')).toBeNull();
+});
+
+it('/settings 整合「备份与迁移」并移除 /admin/data 链接，支持一键导出 JSON/HTML 并立即刷新整站快照', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  const clickedHrefs: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+    this: HTMLAnchorElement,
+  ) {
+    clickedHrefs.push(this.getAttribute('href') ?? '');
+  });
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => Boolean(container.querySelector('#site-title')));
+
+  expect(container.textContent).toContain('备份与迁移');
+  expect(container.querySelector('a[href="/admin/data"]')).toBeNull();
+
+  const jsonBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+    btn.textContent?.includes('导出 JSON 完整备份'),
+  )!;
+  const beforeJson = state.snapshotFetches;
+  await click(jsonBtn);
+  await flushAsync();
+  expect(state.exportPrepares).toContain('json');
+  expect(clickedHrefs).toContain('/api/v1/transfer/export?format=json');
+  expect(state.snapshotFetches).toBeGreaterThan(beforeJson);
+
+  const htmlBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((btn) =>
+    btn.textContent?.includes('导出 Netscape HTML 书签'),
+  )!;
+  const beforeHtml = state.snapshotFetches;
+  await click(htmlBtn);
+  await flushAsync();
+  expect(state.exportPrepares).toContain('html');
+  expect(clickedHrefs).toContain('/api/v1/transfer/export?format=html');
+  expect(state.snapshotFetches).toBeGreaterThan(beforeHtml);
+});
+
+it('拖入 JSON 文件一键导入后立即刷新快照与站点设置，返回首页无需手动刷新即可看到新书签', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  installBoundaryXhr(fetchMock);
+  state.importHandler = () => {
+    state.settings = { ...state.settings, siteTitle: '已导入玻璃屋' };
+    state.bookmarks = [
+      {
+        id: 99,
+        title: 'Imported Bookmark',
+        url: 'https://imported.example.com',
+        description: null,
+        iconUrl: null,
+        sortOrder: 0,
+        categoryId: 1,
+        categorySlug: 'common',
+        categoryName: '常用',
+        visibility: 'public',
+        effectiveVisibility: 'public',
+        createdAt: '2026-12-20',
+        updatedAt: '2026-12-20',
+      },
+    ];
+    return jsonResponse(
+      {
+        categoriesFlattened: 2,
+        bookmarksCreated: 1,
+        bookmarksSkipped: 1,
+        bookmarksUpdated: 0,
+        settingsUpdated: true,
+        errors: [],
+      } satisfies ImportSummary,
+      200,
+      true,
+    );
+  };
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => Boolean(container.querySelector('#site-title')));
+  const snapBefore = state.snapshotFetches;
+  const settingsBefore = state.settingsFetches;
+
+  await dropFile(container, createMockFile('backup.json', '{"version":2,"bookmarks":[]}'));
+  await click(buttonWithText(container, '开始导入'));
+  await waitFor(
+    () =>
+      (container.textContent?.includes('已同步站点设置') ?? false) &&
+      state.snapshotFetches > snapBefore &&
+      state.settingsFetches > settingsBefore,
+  );
+
+  expect(container.textContent).toContain('已将 2 个深层分类提升到二级');
+  expect(container.textContent).toContain('新建 1 个书签，跳过 1 个重复，更新 0 个书签');
+  await waitFor(
+    () => container.querySelector<HTMLInputElement>('#site-title')?.value === '已导入玻璃屋',
+  );
+
+  await click(container.querySelector<HTMLAnchorElement>('a[href="/"]')!);
+  await waitFor(() => container.textContent?.includes('Imported Bookmark') ?? false);
+  expect(container.textContent).toContain('已导入玻璃屋');
+});
+
+it('导入失败展示校验/超限错误并支持 401 自动登出，上传与处理中可取消且卸载中止读取', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  installBoundaryXhr(fetchMock);
+
+  state.importHandler = () =>
+    jsonResponse({ error: { code: 'validation_error', message: '站点设置字段有误' } }, 400, true);
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => Boolean(container.querySelector('#site-title')));
+
+  await selectFile(container, createMockFile('bad.json', '{}'));
+  await click(buttonWithText(container, '开始导入'));
+  await waitFor(() => container.textContent?.includes('站点设置字段有误') ?? false);
+
+  state.importHandler = () =>
+    jsonResponse({ error: { code: 'too_large', message: '超过上限' } }, 413, true);
+  await selectFile(container, createMockFile('large.json', '{}'));
+  await click(buttonWithText(container, '开始导入'));
+  await waitFor(() => container.textContent?.includes('文件过大（超过 10MB）') ?? false);
+
+  // 手动控制 XHR 测试取消上传与停止等待
+  installBoundaryXhr(fetchMock, { manual: true });
+  await selectFile(container, createMockFile('slow.html', '<DL></DL>', 'text/html'));
+  await click(buttonWithText(container, '开始导入'));
+  const uploadingXhr = BoundaryXhr.instances.at(-1)!;
+  await act(async () => {
+    uploadingXhr.upload.onprogress?.({ lengthComputable: true, loaded: 20, total: 100 });
+  });
+  expect(buttonWithText(container, '取消上传')).not.toBeNull();
+  await click(buttonWithText(container, '取消上传'));
+  expect(uploadingXhr.aborted).toBe(true);
+  expect(container.textContent).toContain('已取消上传');
+
+  await click(buttonWithText(container, '开始导入'));
+  const processingXhr = BoundaryXhr.instances.at(-1)!;
+  await act(async () => {
+    processingXhr.upload.onprogress?.({ lengthComputable: true, loaded: 100, total: 100 });
+  });
+  await click(buttonWithText(container, '停止等待'));
+  expect(processingXhr.aborted).toBe(true);
+  expect(container.textContent).toContain('导入可能仍在继续');
+
+  // 401 自动登出
+  installBoundaryXhr(fetchMock);
+  state.importHandler = () => {
+    state.authed = false;
+    return jsonResponse({ error: { code: 'unauthorized', message: 'expired' } }, 401, false);
+  };
+  await selectFile(container, createMockFile('auth.json', '{}'));
+  await click(buttonWithText(container, '开始导入'));
+  await waitFor(() => router.state.location.pathname === '/' && !state.authed);
+  await flushAsync();
+});
+
+it('读取导入文件期间离开设置页不会继续发起导入请求', async () => {
+  const { fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  installBoundaryXhr(fetchMock);
+
+  const app = await mountApp('/settings');
+  await waitFor(() => Boolean(app.container.querySelector('#site-title')));
+
+  let finishRead!: (value: string) => void;
+  const pendingFile = new File(['{}'], 'pending.json', { type: 'application/json' });
+  Object.defineProperty(pendingFile, 'text', {
+    value: () =>
+      new Promise<string>((resolve) => {
+        finishRead = resolve;
+      }),
+  });
+  await selectFile(app.container, pendingFile);
+  await click(buttonWithText(app.container, '开始导入'));
+  await app.cleanup();
+  await act(async () => finishRead('{}'));
+  expect(BoundaryXhr.instances).toHaveLength(0);
+});
+
+it('设置页顶栏支持本机主题切换（同步 color-scheme meta）及退出失败后重试', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  state.logoutErrorOnce = true;
+  vi.stubGlobal('fetch', fetchMock);
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => Boolean(container.querySelector('#site-title')));
+
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="color-scheme"]')!;
+  const appearanceBtn = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="外观与主题设置"]',
+  )!;
+  await click(appearanceBtn);
+  const darkRadio = [...document.querySelectorAll<HTMLElement>('[role="radio"]')].find(
+    (item) => item.textContent?.trim() === '暗色',
+  )!;
+  await click(darkRadio);
+  expect(document.documentElement.classList.contains('dark')).toBe(true);
+  expect(meta.content).toBe('dark');
+
+  await click(appearanceBtn);
+  await pressKey(document.activeElement!, 'Escape');
+  expect(appearanceBtn.getAttribute('aria-expanded')).toBe('false');
+
+  await click(buttonWithText(container, '退出登录'));
+  await waitFor(() => document.body.textContent?.includes('退出登录失败，请重试') ?? false);
+  expect(router.state.location.pathname).toBe('/settings');
+
+  await click(buttonWithText(container, '退出登录'));
+  await waitFor(() => router.state.location.pathname === '/');
 });

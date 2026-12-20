@@ -45,7 +45,7 @@ import { cn } from '@/lib/utils';
 
 import { isValidHttpUrl, validateSiteSettingsDraft } from './settingsValidation';
 
-export function SiteSettingsForm() {
+export function SiteSettingsForm({ refreshKey = 0 }: { refreshKey?: number }) {
   const auth = useAuthContext();
   const { resolvedTheme } = useTheme();
   const loadSettings = useCallback((signal: AbortSignal) => api.getSettings(signal), []);
@@ -56,6 +56,10 @@ export function SiteSettingsForm() {
     refresh,
     setData,
   } = useApiData(loadSettings, { onUnauthorized: () => void auth.logout() });
+
+  useEffect(() => {
+    if (refreshKey > 0) refresh();
+  }, [refreshKey, refresh]);
 
   const [draft, setDraft] = useState<Settings | null>(null);
   const [hexInput, setHexInput] = useState(DEFAULT_CUSTOM_PALETTE_COLOR);

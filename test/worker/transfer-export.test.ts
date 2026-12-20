@@ -7,7 +7,28 @@ import { adminHeaders, apiFetch, createBookmark, createCategory, resetDatabase }
 describe('transfer export api', () => {
   beforeEach(() => resetDatabase());
 
-  it('exports v2 JSON without legacy tags/archive/trash/systemKey fields', async () => {
+  it('exports v2 JSON with full site settings and category sortOrder, without legacy fields', async () => {
+    const customSettings = {
+      siteTitle: '静默玻璃屋',
+      siteSubtitle: '个人与公开分享导航',
+      defaultPalette: 'emerald',
+      customPaletteColor: '#047857',
+      backgroundImageUrl: 'https://cdn.example.com/bg.jpg',
+      backgroundImageEnabled: true,
+      bgBlur: 20,
+      bgOverlayOpacity: 0.6,
+      glassStrength: 'frosted',
+      defaultCategoryVisibility: 'public',
+      defaultBookmarkVisibility: 'private',
+      faviconProxyEnabled: false,
+    };
+    const settingsRes = await apiFetch('/settings', {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify(customSettings),
+    });
+    expect(settingsRes.status).toBe(200);
+
     const parent = await createCategory({ name: '工作', visibility: 'private' });
     const child = await createCategory({ name: '工具', parentId: parent.id, visibility: 'public' });
     await createBookmark({
@@ -30,12 +51,27 @@ describe('transfer export api', () => {
 
     const res = await apiFetch('/transfer/export?format=json', { headers: adminHeaders });
     expect(res.status).toBe(200);
+    expect(res.headers.get('Content-Type')).toContain('application/json');
     expect(res.headers.get('Content-Security-Policy')).toBe('sandbox');
-    expect(res.headers.get('Content-Disposition')).toContain('attachment; filename="nav-export-');
+    expect(res.headers.get('Content-Disposition')).toMatch(
+      /^attachment; filename="nav-export-\d{8}\.json"$/,
+    );
 
     const payload = (await res.json()) as TransferData;
     expect(payload.version).toBe(2);
-    expect(payload.categories?.find((c) => c.slug === '工具')?.parentSlug).toBe('工作');
+    expect(typeof payload.exportedAt).toBe('string');
+    expect(payload.settings).toEqual(customSettings);
+    expect('faviconProxyUrl' in (payload.settings ?? {})).toBe(false);
+    expect(payload.categories?.find((c) => c.slug === '工具')).toMatchObject({
+      parentSlug: '工作',
+      visibility: 'public',
+      sortOrder: child.sortOrder,
+    });
+    expect(payload.categories?.find((c) => c.slug === '工作')).toMatchObject({
+      parentSlug: null,
+      visibility: 'private',
+      sortOrder: parent.sortOrder,
+    });
     expect(payload.categories?.every((c) => !('systemKey' in c))).toBe(true);
     expect(payload.bookmarks).toHaveLength(2);
     for (const bm of payload.bookmarks) {
