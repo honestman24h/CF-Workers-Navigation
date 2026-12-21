@@ -591,7 +591,7 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
       id: 31,
       title: 'Docker',
       url: 'https://docker.com',
-      description: 'Container platform',
+      description: 'Container tool platform',
       iconUrl: null,
       categoryId: 6,
       categorySlug: 'backend-tools',
@@ -638,14 +638,14 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   // 3. Switch to 私密 category and add 内网面板 (effectiveVisibility=private) to 常用
   await click(buttonWithText(container, '私密'));
   await waitFor(() => container.textContent?.includes('内网面板') ?? false);
-  expect(container.querySelector('[aria-label="已加入常用"]')).toBeNull();
+  expect(container.querySelector('a[aria-label*="已加入常用"]')).toBeNull();
 
   await openMenuAndClick(
     container,
     '[aria-label="更多操作：内网面板"]',
     (el) => el.textContent?.trim() === '添加到常用',
   );
-  await waitFor(() => Boolean(container.querySelector('[aria-label="已加入常用"]')));
+  await waitFor(() => Boolean(container.querySelector('a[aria-label*="已加入常用"]')));
   expect(state.lastBookmarkCreateBody).toMatchObject({
     title: '内网面板',
     url: 'https://panel.internal',
@@ -657,20 +657,29 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   )!;
   expect(createdCommonCopy).toBeDefined();
 
-  // 4. Remove from 常用 via menu without confirmation dialog; original bookmark remains
+  // 4. Icon view (compact density) also exposes 已加入常用 and supports 移出常用 without confirm dialog
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => Boolean(container.querySelector('a[aria-label*="已加入常用"]')));
+
   await openMenuAndClick(
     container,
     '[aria-label="更多操作：内网面板"]',
     (el) => el.textContent?.trim() === '移出常用',
   );
   await waitFor(() => state.lastDeletedBookmarkId === createdCommonCopy.id);
-  await waitFor(() => !container.querySelector('[aria-label="已加入常用"]'));
+  await waitFor(() => !container.querySelector('a[aria-label*="已加入常用"]'));
   expect(state.bookmarks.some((b) => b.id === 11)).toBe(true);
 
-  // 5. Search results show parent / child path badges for cross-parent same-name categories
+  // Switch back to card view and confirm both cross-parent same-name categories appear distinctly in search
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
   await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, 'tool');
-  await waitFor(() => container.textContent?.includes('前端 / 工具') ?? false);
+  await waitFor(
+    () =>
+      (container.textContent?.includes('前端 / 工具') ?? false) &&
+      (container.textContent?.includes('后端 / 工具') ?? false),
+  );
   expect(container.textContent).toContain('前端 / 工具');
+  expect(container.textContent).toContain('后端 / 工具');
 });
 
 it('访客浏览公开书签时不显示「已加入常用」星标标识与操作菜单', async () => {
@@ -707,7 +716,7 @@ it('访客浏览公开书签时不显示「已加入常用」星标标识与操�
 
   await click(buttonWithText(container, '研发'));
   await waitFor(() => container.textContent?.includes('Duplicate in dev') ?? false);
-  expect(container.querySelector('[aria-label="已加入常用"]')).toBeNull();
+  expect(container.querySelector('a[aria-label*="已加入常用"]')).toBeNull();
   expect(container.querySelector('[aria-label="更多操作：Cloudflare"]')).toBeNull();
 });
 

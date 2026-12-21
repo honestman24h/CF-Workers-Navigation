@@ -362,7 +362,40 @@ describe('transfer import api', () => {
     });
     expect(htmlImport.status).toBe(200);
     const afterHtml = await getSnapshot(adminHeaders);
-    expect(afterHtml.categories.filter((c) => c.name === '工具')).toHaveLength(2);
+    const htmlFrontend = afterHtml.categories.find(
+      (c) => c.name === '前端' && c.parentId === null,
+    )!;
+    const htmlBackend = afterHtml.categories.find((c) => c.name === '后端' && c.parentId === null)!;
+    const htmlFeTools = afterHtml.categories.find(
+      (c) => c.name === '工具' && c.parentId === htmlFrontend.id,
+    )!;
+    const htmlBeTools = afterHtml.categories.find(
+      (c) => c.name === '工具' && c.parentId === htmlBackend.id,
+    )!;
+    expect(htmlFeTools).toBeDefined();
+    expect(htmlBeTools).toBeDefined();
     expect(afterHtml.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
+    expect(
+      afterHtml.bookmarks.some(
+        (b) => b.categoryId === htmlFeTools.id && b.url === 'https://github.com',
+      ),
+    ).toBe(true);
+    expect(
+      afterHtml.bookmarks.some(
+        (b) => b.categoryId === htmlBeTools.id && b.url === 'https://docker.com',
+      ),
+    ).toBe(true);
+
+    // Re-importing the exact same HTML is idempotent (no duplicate categories or bookmarks)
+    const htmlReimport = await apiFetch('/transfer/import?format=html', {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'text/html' },
+      body: exportedHtml,
+    });
+    expect(htmlReimport.status).toBe(200);
+    expect(await htmlReimport.json<ImportSummary>()).toMatchObject({
+      bookmarksCreated: 0,
+      bookmarksSkipped: 3,
+    });
   });
 });

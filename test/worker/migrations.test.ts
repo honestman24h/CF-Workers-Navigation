@@ -90,12 +90,12 @@ describe('4-table database schema and constraints', () => {
     expect(common).not.toBeNull();
     await expect(
       env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(common!.id).run(),
-    ).rejects.toThrow('system_category_protected');
+    ).rejects.toThrow('system_category_delete_protected');
     await expect(
       env.DB.prepare('UPDATE categories SET parent_id = ? WHERE id = ?')
         .bind(rootA.id, common!.id)
         .run(),
-    ).rejects.toThrow('system_category_protected');
+    ).rejects.toThrow('system_category_parent_protected');
   });
 
   it('uses bookmarks_url_normalized_idx for import URL lookups', async () => {

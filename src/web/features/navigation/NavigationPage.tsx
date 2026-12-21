@@ -302,6 +302,7 @@ function NavigationSurface() {
     onError(message) {
       if (alive.current) pushToast(message, 'error');
     },
+    onUnauthorized: unauthorized,
   });
 
   const categoryMutations = useCategoryMutations({
@@ -335,20 +336,26 @@ function NavigationSurface() {
     if (!pendingCategoryDelete) return;
     const target = pendingCategoryDelete;
     const ok = await categoryMutations.remove(target);
-    if (ok && alive.current) {
+    if (!alive.current) return;
+    if (ok) {
       setPendingCategoryDelete(null);
       if (search.category === target.slug) {
         void update({ ...search, category: undefined }, true);
       }
+    } else {
+      snapshot.refresh();
     }
   }
 
   const pendingCategoryDeleteMeta = useMemo(() => {
     if (!pendingCategoryDelete) return null;
+    const latest =
+      snapshot.categories.find((item) => item.id === pendingCategoryDelete.id) ??
+      pendingCategoryDelete;
     const childCount = snapshot.categories.filter(
       (item) => item.parentId === pendingCategoryDelete.id,
     ).length;
-    const bookmarkCount = pendingCategoryDelete.bookmarkCount;
+    const bookmarkCount = latest.bookmarkCount;
     const blocked = childCount > 0 || bookmarkCount > 0;
     const parts: string[] = [];
     if (childCount > 0) parts.push(`${childCount} 个子分类`);

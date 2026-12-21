@@ -273,4 +273,90 @@ describe('planTransferImport', () => {
       slug: beTools.slug,
     });
   });
+
+  it('solidifies bookmark privacy when a deep category under a DB-only private parent flattens into an existing public sibling', () => {
+    const snapshot = emptySnapshot({
+      categories: [
+        {
+          id: 1,
+          slug: 'root',
+          nameKey: 'root',
+          parentId: null,
+          visibility: 'public',
+          sortOrder: 0,
+        },
+        {
+          id: 2,
+          slug: 'mid',
+          nameKey: 'mid',
+          parentId: 1,
+          visibility: 'private',
+          sortOrder: 0,
+        },
+        {
+          id: 3,
+          slug: 'leaf',
+          nameKey: 'leaf',
+          parentId: 1,
+          visibility: 'public',
+          sortOrder: 1,
+        },
+      ],
+    });
+
+    const plan = planTransferImport(
+      snapshot,
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          {
+            name: 'Leaf',
+            slug: 'leaf-deep',
+            parentSlug: 'mid',
+            visibility: 'public',
+          },
+        ],
+        bookmarks: [
+          {
+            title: 'Secret Under Mid',
+            url: 'https://secret-mid.example.com',
+            categorySlug: 'leaf-deep',
+            visibility: 'public',
+          },
+        ],
+      },
+      'skip',
+    );
+
+    expect(plan.summary.categoriesFlattened).toBe(1);
+    expect(plan.bookmarkInserts[0]).toMatchObject({
+      categoryRef: { kind: 'existing', id: 3 },
+      visibility: 'private',
+    });
+  });
+
+  it('emits v1 dangling-parent roots and their nested children in separate creation waves', () => {
+    const plan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 1,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          { name: 'Child', slug: 'child', parentSlug: 'orphan-root', visibility: 'public' },
+          { name: 'OrphanRoot', slug: 'orphan-root', parentSlug: 'missing', visibility: 'public' },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+
+    expect(plan.categoryWaves).toHaveLength(2);
+    expect(plan.categoryWaves[0].map((c) => c.slug)).toEqual(['orphan-root']);
+    expect(plan.categoryWaves[0][0].parentRef).toBeNull();
+    expect(plan.categoryWaves[1].map((c) => c.slug)).toEqual(['child']);
+    expect(plan.categoryWaves[1][0].parentRef).toEqual({ kind: 'new', slug: 'orphan-root' });
+  });
 });

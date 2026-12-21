@@ -5,7 +5,7 @@ import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } fr
 import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
 import { MAX_CATEGORY_DEPTH } from '../../shared/category-rules';
 import { ServiceError } from '../services/errors';
-import { slugify } from '../slug';
+import { sliceCodePoints, slugify } from '../slug';
 import { normalizeUrl } from '../url';
 import {
   computeBookmarkEffectiveVisibility,
@@ -107,8 +107,8 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
   for (const raw of data.categories ?? []) {
     const name = raw.name.trim();
     const rawSlug = raw.slug?.trim();
-    const nameKey = slugify(name).slice(0, MAX_SLUG_LENGTH);
-    const slug = (rawSlug ? slugify(rawSlug) : nameKey).slice(0, MAX_SLUG_LENGTH);
+    const nameKey = sliceCodePoints(slugify(name), MAX_SLUG_LENGTH);
+    const slug = sliceCodePoints(rawSlug ? slugify(rawSlug) : nameKey, MAX_SLUG_LENGTH);
     const resolvedNameKey = nameKey || slug;
     if (
       !slug ||
@@ -126,7 +126,9 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
       nameKey: resolvedNameKey,
       visibility: raw.visibility ?? 'private',
       icon: raw.icon ?? null,
-      parentSlug: rawParentSlug ? slugify(rawParentSlug).slice(0, MAX_SLUG_LENGTH) || null : null,
+      parentSlug: rawParentSlug
+        ? sliceCodePoints(slugify(rawParentSlug), MAX_SLUG_LENGTH) || null
+        : null,
       ...(raw.sortOrder !== undefined ? { sortOrder: raw.sortOrder } : {}),
       ...(raw.systemKey === COMMON_SYSTEM_KEY ? { systemKey: COMMON_SYSTEM_KEY } : {}),
     });
@@ -169,14 +171,14 @@ function allocatePlannedSlug(
   parentSlug: string | null,
   usedSlugs: Set<string>,
 ): string {
-  const candidate = preferredSlug.slice(0, MAX_SLUG_LENGTH);
+  const candidate = sliceCodePoints(preferredSlug, MAX_SLUG_LENGTH);
   if (candidate && candidate !== UNCATEGORIZED_SLUG && !usedSlugs.has(candidate)) {
     usedSlugs.add(candidate);
     return candidate;
   }
   const prefixed = parentSlug
-    ? `${parentSlug}-${nameKey}`.slice(0, MAX_SLUG_LENGTH)
-    : nameKey.slice(0, MAX_SLUG_LENGTH);
+    ? sliceCodePoints(`${parentSlug}-${nameKey}`, MAX_SLUG_LENGTH)
+    : sliceCodePoints(nameKey, MAX_SLUG_LENGTH);
   if (prefixed && prefixed !== UNCATEGORIZED_SLUG && !usedSlugs.has(prefixed)) {
     usedSlugs.add(prefixed);
     return prefixed;
@@ -184,7 +186,7 @@ function allocatePlannedSlug(
   const stem = prefixed || candidate || 'category';
   for (let suffix = 2; ; suffix += 1) {
     const ending = `-${suffix}`;
-    const next = `${stem.slice(0, MAX_SLUG_LENGTH - ending.length)}${ending}`;
+    const next = `${sliceCodePoints(stem, MAX_SLUG_LENGTH - ending.length)}${ending}`;
     if (next !== UNCATEGORIZED_SLUG && !usedSlugs.has(next)) {
       usedSlugs.add(next);
       return next;
@@ -450,7 +452,28 @@ export function planTransferImport(
       if (parentReady) ready.push(entry);
       else deferred.push(entry);
     }
-    const waveEntries = ready.length > 0 ? ready : deferred;
+
+    let waveEntries: NormalizedBackupCategory[];
+    let nextRemaining: NormalizedBackupCategory[];
+    if (ready.length > 0) {
+      waveEntries = ready;
+      nextRemaining = deferred;
+    } else {
+      // v1 备份可能含悬空 parentSlug 及其多层后代：仅将悬空根节点放入本波次并按根处理，后代留待下一波次，避免与新建父级同波次写入。
+      const remainingSlugs = new Set(remaining.map((entry) => entry.slug));
+      const orphanRoots = remaining.filter(
+        (entry) => !entry.parentSlug || !remainingSlugs.has(entry.parentSlug),
+      );
+      if (orphanRoots.length > 0) {
+        const orphanSet = new Set(orphanRoots.map((entry) => entry.slug));
+        waveEntries = orphanRoots.map((entry) => ({ ...entry, parentSlug: null }));
+        nextRemaining = remaining.filter((entry) => !orphanSet.has(entry.slug));
+      } else {
+        waveEntries = remaining.map((entry) => ({ ...entry, parentSlug: null }));
+        nextRemaining = [];
+      }
+    }
+
     const waveCreates: PlannedCategoryCreate[] = [];
 
     for (const entry of waveEntries) {
@@ -472,10 +495,14 @@ export function planTransferImport(
       const parentRefKey = categoryRefKey(parentRef);
       const parentEff: Visibility =
         parentRef !== null ? (refToEffectiveVisibility.get(parentRefKey) ?? 'public') : 'public';
-      const backupEff = backupEffectiveVisibility.get(entry.slug) ?? 'public';
+      const sourceEff: Visibility =
+        backupDepthHierarchy.get(`backup:${entry.slug}`)?.effectiveVisibility === 'private' ||
+        backupEffectiveVisibility.get(entry.slug) === 'private'
+          ? 'private'
+          : 'public';
       const solidifiedVisibility = solidifyVisibility({
         currentVisibility: entry.visibility,
-        sourceEffectiveVisibility: backupEff,
+        sourceEffectiveVisibility: sourceEff,
         targetParentEffectiveVisibility: parentEff,
       });
       const parentActualSlug = parentRef !== null ? (refToSlug.get(parentRefKey) ?? null) : null;
@@ -511,13 +538,13 @@ export function planTransferImport(
     }
 
     if (waveCreates.length > 0) categoryWaves.push(waveCreates);
-    remaining = ready.length > 0 ? deferred : [];
+    remaining = nextRemaining;
   }
 
   // 2. 书签目标分类解析、权限固化与冲突裁决
   const resolveCategoryRef = (bookmark: TransferBookmark): CategoryRef | null => {
     const slug = bookmark.categorySlug
-      ? slugify(bookmark.categorySlug).slice(0, MAX_SLUG_LENGTH)
+      ? sliceCodePoints(slugify(bookmark.categorySlug), MAX_SLUG_LENGTH)
       : '';
     return slug ? (slugToRef.get(slug) ?? null) : null;
   };
@@ -527,9 +554,14 @@ export function planTransferImport(
     targetRef: CategoryRef | null,
   ): TransferBookmark => {
     const slug = bookmark.categorySlug
-      ? slugify(bookmark.categorySlug).slice(0, MAX_SLUG_LENGTH)
+      ? sliceCodePoints(slugify(bookmark.categorySlug), MAX_SLUG_LENGTH)
       : '';
-    const sourceBackupEff = slug ? (backupEffectiveVisibility.get(slug) ?? 'public') : 'public';
+    const sourceBackupEff: Visibility = slug
+      ? backupDepthHierarchy.get(`backup:${slug}`)?.effectiveVisibility === 'private' ||
+        backupEffectiveVisibility.get(slug) === 'private'
+        ? 'private'
+        : 'public'
+      : 'public';
     const targetEff =
       targetRef !== null
         ? (refToEffectiveVisibility.get(categoryRefKey(targetRef)) ?? 'public')

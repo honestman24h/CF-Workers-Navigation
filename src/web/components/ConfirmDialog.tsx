@@ -54,7 +54,11 @@ export function ConfirmDialog({
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
         </AlertDialogHeader>
-        <AlertDialogFooter>
+        <AlertDialogFooter
+          className={
+            hideConfirm ? 'group-data-[size=sm]/alert-dialog-content:grid-cols-1' : undefined
+          }
+        >
           <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>
           {!hideConfirm ? (
             <AlertDialogAction

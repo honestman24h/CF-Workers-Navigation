@@ -227,10 +227,11 @@ export function FeedContent({
               const isPrivate = bookmark.effectiveVisibility === 'private';
               const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
               const secondaryText = bookmark.description || domainOf(bookmark.url);
-              const categoryBadgeLabel =
-                (bookmark.categoryId !== null
-                  ? actions.categoryPathById?.get(bookmark.categoryId)
-                  : undefined) ?? bookmark.categoryName;
+              const categoryBadgeLabel = showCategoryBadge
+                ? ((bookmark.categoryId !== null
+                    ? actions.categoryPathById?.get(bookmark.categoryId)
+                    : undefined) ?? bookmark.categoryName)
+                : bookmark.categoryName;
               const metaSummary =
                 showCategoryBadge && categoryBadgeLabel ? [categoryBadgeLabel] : [];
               const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
@@ -244,6 +245,13 @@ export function FeedContent({
                 ? actions.commonBookmarksByUrl?.get(normalizeUrl(bookmark.url))
                 : undefined;
               const inCommon = Boolean(commonCopy);
+              const statusLabels: string[] = [];
+              if (inCommon) statusLabels.push('已加入常用');
+              if (isPrivate) statusLabels.push(privateLabel);
+              const linkAriaLabel =
+                statusLabels.length > 0
+                  ? `打开 ${bookmark.title}（${statusLabels.join('，')}）`
+                  : `打开 ${bookmark.title}`;
               const itemProps = canReorder ? sortable.getItemProps(bookmark.id) : undefined;
               const handleProps = sortingActive
                 ? sortable.getHandleProps(bookmark, index)
@@ -323,11 +331,7 @@ export function FeedContent({
                           href={bookmark.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={
-                            isPrivate
-                              ? `打开 ${bookmark.title}（${privateLabel}）`
-                              : `打开 ${bookmark.title}`
-                          }
+                          aria-label={linkAriaLabel}
                           className="flex size-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
                         >
                           <span
@@ -351,11 +355,10 @@ export function FeedContent({
                       </TooltipHint>
                       {inCommon ? (
                         <span
-                          aria-label="已加入常用"
-                          title="已加入常用"
+                          aria-hidden="true"
                           className="pointer-events-none absolute bottom-1.5 left-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
                         >
-                          <Star aria-hidden="true" className="size-2.5 fill-current" />
+                          <Star className="size-2.5 fill-current" />
                         </span>
                       ) : null}
                       {isPrivate ? (
@@ -442,7 +445,7 @@ export function FeedContent({
                           href={bookmark.url}
                           target="_blank"
                           rel="noopener noreferrer"
-                          aria-label={`打开 ${bookmark.title}`}
+                          aria-label={linkAriaLabel}
                           className="flex min-w-0 flex-1 items-start gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
                         >
                           <span className="bookmark-card-icon grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60">
@@ -469,11 +472,11 @@ export function FeedContent({
                               </span>
                               {inCommon ? (
                                 <span
-                                  aria-label="已加入常用"
+                                  aria-hidden="true"
                                   title="已加入常用"
                                   className="inline-flex shrink-0 items-center text-primary"
                                 >
-                                  <Star aria-hidden="true" className="size-3.5 fill-current" />
+                                  <Star className="size-3.5 fill-current" />
                                 </span>
                               ) : null}
                             </span>

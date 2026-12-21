@@ -14,7 +14,16 @@ type BookmarkMutationEffects = {
   onContentChange: (change: BookmarkChange) => void;
   onSuccess: (change: BookmarkChange) => void;
   onError: (message: string) => void;
+  onUnauthorized?: () => void;
 };
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
+}
+
+function isUnauthorized(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
 
 /** 前后台共用书签写入与硬删除 Hook，提交成功后统一通知刷新整站快照。 */
 export function useBookmarkMutations(options: BookmarkMutationEffects) {
@@ -40,6 +49,17 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
     }
   }
 
+  function handleMutationError(error: unknown, fallbackMessage: string) {
+    if (isAbortError(error)) return;
+    if (isUnauthorized(error)) {
+      effects.current.onUnauthorized?.();
+      return;
+    }
+    if (mounted.current) {
+      effects.current.onError(error instanceof Error ? error.message : fallbackMessage);
+    }
+  }
+
   async function commit<T extends BookmarkChange>(
     id: number | undefined,
     write: () => Promise<T>,
@@ -52,9 +72,14 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
       const change = await write();
       if (mounted.current) {
         effects.current.onContentChange(change);
+        effects.current.onSuccess(change);
       }
-      effects.current.onSuccess(change);
       return change;
+    } catch (error) {
+      if (isUnauthorized(error)) {
+        effects.current.onUnauthorized?.();
+      }
+      throw error;
     } finally {
       pending.current.delete(key);
       publishPending();
@@ -78,7 +103,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
         return { kind: 'deleted', id } as const;
       });
     } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '删除失败，请重试');
+      handleMutationError(error, '删除失败，请重试');
     }
   }
 
@@ -90,7 +115,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
         bookmark: await api.updateBookmark(bookmark.id, { visibility: next }),
       }));
     } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '切换权限失败，请重试');
+      handleMutationError(error, '切换权限失败，请重试');
     }
   }
 
@@ -116,7 +141,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
         }
       });
     } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '添加到常用失败，请重试');
+      handleMutationError(error, '添加到常用失败，请重试');
     }
   }
 
@@ -135,7 +160,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
         return { kind: 'removedFromCommon', id: commonBookmarkId } as const;
       });
     } catch (error) {
-      effects.current.onError(error instanceof Error ? error.message : '移出常用失败，请重试');
+      handleMutationError(error, '移出常用失败，请重试');
     }
   }
 

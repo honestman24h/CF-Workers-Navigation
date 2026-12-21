@@ -16,7 +16,7 @@ import {
 } from '../../shared/category-rules';
 import { categories } from '../schema';
 import { getDefaultVisibility } from '../settings';
-import { slugify } from '../slug';
+import { sliceCodePoints, slugify } from '../slug';
 import {
   joinedCategoryEffectiveVisibility,
   joinedPublicBookmarkCondition,
@@ -76,7 +76,7 @@ function normalizeName(
   if (input === undefined) throw new ServiceError(400, 'validation_error', `${label}不能为空`);
   const name = input.trim();
   if (!name) throw new ServiceError(400, 'validation_error', `${label}不能为空`);
-  const nameKey = slugify(name).slice(0, MAX_SLUG_LENGTH);
+  const nameKey = sliceCodePoints(slugify(name), MAX_SLUG_LENGTH);
   if (!nameKey) throw new ServiceError(400, 'validation_error', `${label}需包含字母、数字或中文`);
   assertReservedSlug(nameKey);
   return { name, nameKey };
@@ -167,6 +167,40 @@ async function assertRootParent(db: Db, parentId: number, movingId?: number): Pr
   }
 }
 
+function matchConstraintError(error: unknown, needle: string): boolean {
+  let cause: unknown = error;
+  const seen = new Set<unknown>();
+  while (cause instanceof Error && !seen.has(cause)) {
+    seen.add(cause);
+    if (cause.message.includes(needle)) return true;
+    cause = cause.cause;
+  }
+  return false;
+}
+
+function siblingConflictError(parentId: number | null): ServiceError {
+  return new ServiceError(
+    409,
+    'conflict',
+    parentId === null ? '已存在同名一级分类' : '该父分类下已存在同名子分类',
+  );
+}
+
+function isSlugUniqueError(error: unknown): boolean {
+  return (
+    matchConstraintError(error, 'categories.slug') ||
+    matchConstraintError(error, 'categories_slug_idx')
+  );
+}
+
+function isNameKeyUniqueError(error: unknown): boolean {
+  return (
+    matchConstraintError(error, 'categories.name_key') ||
+    matchConstraintError(error, 'categories_root_name_key_idx') ||
+    matchConstraintError(error, 'categories_child_name_key_idx')
+  );
+}
+
 async function assertSiblingNameAvailable(
   db: Db,
   parentId: number | null,
@@ -184,11 +218,7 @@ async function assertSiblingNameAvailable(
     .where(and(...conditions))
     .limit(1);
   if (duplicate) {
-    throw new ServiceError(
-      409,
-      'conflict',
-      parentId === null ? '已存在同名一级分类' : '该父分类下已存在同名子分类',
-    );
+    throw siblingConflictError(parentId);
   }
 }
 
@@ -215,12 +245,14 @@ async function allocateUniqueSlug(
     if (excludeId === undefined || row.id !== excludeId) used.add(row.slug);
   }
 
-  const candidate = baseSlug.slice(0, MAX_SLUG_LENGTH);
+  const candidate = sliceCodePoints(baseSlug, MAX_SLUG_LENGTH);
   if (candidate && candidate !== UNCATEGORIZED_SLUG && !used.has(candidate)) {
     return candidate;
   }
 
-  const prefixed = parentSlug ? `${parentSlug}-${candidate}`.slice(0, MAX_SLUG_LENGTH) : candidate;
+  const prefixed = parentSlug
+    ? sliceCodePoints(`${parentSlug}-${candidate}`, MAX_SLUG_LENGTH)
+    : candidate;
   if (prefixed && prefixed !== UNCATEGORIZED_SLUG && !used.has(prefixed)) {
     return prefixed;
   }
@@ -228,7 +260,7 @@ async function allocateUniqueSlug(
   const stem = prefixed || candidate || 'category';
   for (let suffix = 2; ; suffix += 1) {
     const ending = `-${suffix}`;
-    const next = `${stem.slice(0, MAX_SLUG_LENGTH - ending.length)}${ending}`;
+    const next = `${sliceCodePoints(stem, MAX_SLUG_LENGTH - ending.length)}${ending}`;
     if (next !== UNCATEGORIZED_SLUG && !used.has(next)) {
       return next;
     }
@@ -252,27 +284,37 @@ export async function createCategory(db: Db, input: CategoryInput): Promise<Cate
   const parentId = input.parentId ?? null;
 
   await assertSiblingNameAvailable(db, parentId, nameKey);
-  const [slug, sortOrder, defaultVisibility] = await Promise.all([
-    allocateUniqueSlug(db, nameKey, parentId),
+  const [sortOrder, defaultVisibility] = await Promise.all([
     nextCategorySortOrder(db, parentId),
     input.visibility === undefined
       ? getDefaultVisibility(db, 'default_category_visibility')
       : Promise.resolve(input.visibility),
   ]);
 
-  const [created] = await db
-    .insert(categories)
-    .values({
-      name,
-      slug,
-      nameKey,
-      parentId,
-      icon: input.icon ?? null,
-      sortOrder,
-      visibility: input.visibility ?? defaultVisibility,
-    })
-    .returning({ id: categories.id });
-  return getCategoryDto(db, created.id);
+  const maxSlugRetries = 3;
+  for (let attempt = 0; attempt < maxSlugRetries; attempt += 1) {
+    const slug = await allocateUniqueSlug(db, nameKey, parentId);
+    try {
+      const [created] = await db
+        .insert(categories)
+        .values({
+          name,
+          slug,
+          nameKey,
+          parentId,
+          icon: input.icon ?? null,
+          sortOrder,
+          visibility: input.visibility ?? defaultVisibility,
+        })
+        .returning({ id: categories.id });
+      return getCategoryDto(db, created.id);
+    } catch (error) {
+      if (isNameKeyUniqueError(error)) throw siblingConflictError(parentId);
+      if (isSlugUniqueError(error) && attempt + 1 < maxSlugRetries) continue;
+      throw error;
+    }
+  }
+  throw new ServiceError(409, 'conflict', '分类标识分配冲突，请重试');
 }
 
 /** 从 startId 沿 parentId 上溯，判断 nodeId 是否在祖先链上（含自身），用于循环检测。 */
@@ -350,22 +392,38 @@ export async function updateCategory(
     await assertSiblingNameAvailable(db, targetParent, targetNameKey, id);
   }
 
+  const needsSlugAllocation = Boolean(
+    normalizedName && normalizedName.nameKey !== current.name_key,
+  );
   if (normalizedName) {
     updates.name = normalizedName.name;
     updates.nameKey = normalizedName.nameKey;
-    if (normalizedName.nameKey !== current.name_key) {
-      updates.slug = await allocateUniqueSlug(db, normalizedName.nameKey, targetParent, id);
-    }
   }
 
   if (input.visibility !== undefined) updates.visibility = input.visibility;
   if (input.icon !== undefined) updates.icon = input.icon;
 
   if (Object.keys(updates).length > 0) {
-    await db
-      .update(categories)
-      .set({ ...updates, updatedAt: sql`CURRENT_TIMESTAMP` })
-      .where(eq(categories.id, id));
+    const maxSlugRetries = needsSlugAllocation ? 3 : 1;
+    for (let attempt = 0; attempt < maxSlugRetries; attempt += 1) {
+      if (needsSlugAllocation && normalizedName) {
+        updates.slug = await allocateUniqueSlug(db, normalizedName.nameKey, targetParent, id);
+      }
+      try {
+        await db
+          .update(categories)
+          .set({ ...updates, updatedAt: sql`CURRENT_TIMESTAMP` })
+          .where(eq(categories.id, id));
+        return getCategoryDto(db, id);
+      } catch (error) {
+        if (isNameKeyUniqueError(error)) throw siblingConflictError(targetParent);
+        if (needsSlugAllocation && isSlugUniqueError(error) && attempt + 1 < maxSlugRetries) {
+          continue;
+        }
+        throw error;
+      }
+    }
+    throw new ServiceError(409, 'conflict', '分类标识分配冲突，请重试');
   }
 
   return getCategoryDto(db, id);
@@ -375,6 +433,7 @@ function buildNonEmptyCategoryDeleteMessage(childCount: number, bookmarkCount: n
   const parts: string[] = [];
   if (childCount > 0) parts.push(`${childCount} 个子分类`);
   if (bookmarkCount > 0) parts.push(`${bookmarkCount} 个书签`);
+  if (parts.length === 0) return '分类内容发生并发变更，请刷新后重试';
   return `该分类下还有 ${parts.join('和')}，请先移走或删除后再删除分类`;
 }
 

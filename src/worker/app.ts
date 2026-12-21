@@ -8,7 +8,9 @@ import {
   CATEGORY_DEPTH_CONSTRAINT,
   CATEGORY_DEPTH_MESSAGE,
   COMMON_CATEGORY_DELETE_MESSAGE,
-  SYSTEM_CATEGORY_CONSTRAINT,
+  COMMON_CATEGORY_PARENT_MESSAGE,
+  SYSTEM_CATEGORY_DELETE_CONSTRAINT,
+  SYSTEM_CATEGORY_PARENT_CONSTRAINT,
 } from '../shared/category-rules';
 import { authContext, requireAuth } from './auth';
 import { getDb } from './db';
@@ -114,8 +116,12 @@ app.onError((error, c) => {
     return jsonError(c, 400, 'validation_error', CATEGORY_DEPTH_MESSAGE);
   }
 
-  if (matchErrorChain(error, SYSTEM_CATEGORY_CONSTRAINT)) {
+  if (matchErrorChain(error, SYSTEM_CATEGORY_DELETE_CONSTRAINT)) {
     return jsonError(c, 400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
+  }
+
+  if (matchErrorChain(error, SYSTEM_CATEGORY_PARENT_CONSTRAINT)) {
+    return jsonError(c, 400, 'validation_error', COMMON_CATEGORY_PARENT_MESSAGE);
   }
 
   if (matchErrorChain(error, 'UNIQUE constraint failed')) {
