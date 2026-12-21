@@ -26,7 +26,7 @@
 | 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证 | 新增、编辑与删除空分类（最多两层，同父级唯一，锁定 `common`） |
 | 分类 | `POST /categories/reorder`                                                      | 认证 | 同层分类排序                                                  |
 | 图标 | `GET /icons/proxy`                                                              | 签名 | 同源签名图标代理（私有图标另需管理员认证）                    |
-| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 12 项站点设置与默认策略                              |
+| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 13 项站点设置与默认策略                              |
 | 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —    | 登录、登出与会话检查（`/auth/me` 需认证）                     |
 | 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | 认证 | 查看设备审计清单、单台踢出与一键撤销其他设备                  |
 | 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | 认证 | 导出预检、流式导出与自动识别格式导入                          |
@@ -65,12 +65,12 @@
 
 ### `GET / PUT /api/v1/settings`
 
-完整 `Settings` 对象包含上述 9 项公开字段与 3 项管理策略字段：
+完整 `Settings` 对象包含上述 10 项公开字段与 3 项管理策略字段：
 
 - `defaultCategoryVisibility` / `defaultBookmarkVisibility`：`'public' | 'private'`
 - `faviconProxyEnabled`：`boolean`（服务端内置代理模板，不再通过 API 暴露或接受编辑）
 
-约束：`siteTitle` 1–60 字符，`siteSubtitle` 0–140 字符，`defaultPalette` 为 `'indigo' | 'emerald' | 'amber' | 'rose' | 'custom'`，`customPaletteColor` 为有效 Hex（归一化为 6 位小写），`backgroundImageUrl` 为空串或合法 HTTP(S) URL，`bgBlur` 为 0–32 整数，`bgOverlayOpacity` 为 0.25–0.95，`glassStrength` 为 `'clear' | 'balanced' | 'frosted'`。
+约束：`siteTitle` 1–60 字符，`siteSubtitle` 0–140 字符，`defaultPalette` 为 `'indigo' | 'emerald' | 'amber' | 'rose' | 'custom'`，`customPaletteColor` 为有效 Hex（归一化为 6 位小写），`backgroundImageUrl` 为空串或合法 HTTP(S) URL，`bgBlur` 为 0–32 整数，`bgOverlayOpacity` 为 0.25–0.95，`glassStrength` 为 `'clear' | 'balanced' | 'frosted'`，`uncategorizedViewMode` 为 `'comfortable' | 'compact'`。
 
 ## 关键资源约束
 
@@ -80,16 +80,16 @@
 
 ## 导入导出契约
 
-| 格式                   | 保留字段                                                                         | 适用场景     |
-| ---------------------- | -------------------------------------------------------------------------------- | ------------ |
-| JSON v2                | 12 项站点设置、分类层级/权限/`sortOrder`/`systemKey`、书签（无归档/回收站/标签） | 完整备份迁移 |
-| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述                               | 浏览器互通   |
+| 格式                   | 保留字段                                                                                    | 适用场景     |
+| ---------------------- | ------------------------------------------------------------------------------------------- | ------------ |
+| JSON v2                | 13 项站点设置、分类层级/权限/`sortOrder`/`viewMode`/`systemKey`、书签（无归档/回收站/标签） | 完整备份迁移 |
+| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述                                          | 浏览器互通   |
 
 - **导出**：`GET /transfer/export?format=json|html`（不支持 `auto`），响应头返回 `Content-Security-Policy: sandbox` 与 `Content-Disposition: attachment; filename="nav-export-YYYYMMDD.<ext>"`。
 - **导入**：`POST /transfer/import?format=auto|json|html&strategy=skip|update|create`
   - `format` 默认 `auto`，自动识别 JSON 或 Netscape HTML；`strategy` 默认 `skip`；
   - 实际读取上限 10 MiB（超限返回 `413 too_large`）；
-  - 写入前完成全量校验：JSON 结构与版本（仅支持 v1/v2，拒绝旧嵌套树）、12 项 `settings` 字段校验（自动忽略未知旧字段如 `faviconProxyUrl`）、分类引用完整性与环检测；任一校验失败返回 `400 validation_error` 且**零写入**；
+  - 写入前完成全量校验：JSON 结构与版本（仅支持 v1/v2，拒绝旧嵌套树）、13 项 `settings` 字段校验（自动忽略未知旧字段如 `faviconProxyUrl`）、分类引用完整性与环检测；任一校验失败返回 `400 validation_error` 且**零写入**；
   - 超深层（3+ 层）浏览器书签夹自动平滑提升至两层并固化必要的私有权限（`categoriesFlattened` 计数）；HTML 及未声明权限的旧备份默认导入为私有；
   - 分类导入按「父级 + 规范化名称」匹配复用，支持跨父级同名分类无损导入导出；带 `systemKey: 'common'`（或旧备份顶层 `slug: 'common'`）的分类自动映射到当前站点的系统「常用」分类；
   - 同分类或未分类区内重复 `url_normalized` 默认自动跳过；成功返回 `{ categoriesFlattened, bookmarksCreated, bookmarksSkipped, bookmarksUpdated, settingsUpdated, errors }`；

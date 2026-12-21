@@ -103,6 +103,7 @@ function NavigationSurface() {
   const [loggingOut, setLoggingOut] = useState(false);
   const [guestDensityByScope, setGuestDensityByScope] = useState<Record<string, ViewDensity>>({});
   const viewModeSeqByScopeRef = useRef(new Map<string, number>());
+  const viewModeBaselineByScopeRef = useRef(new Map<string, ViewDensity>());
   const logoutPending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const [highlighted, setHighlighted] = useState(-1);
@@ -235,6 +236,9 @@ function NavigationSurface() {
         ? serverDensity
         : (guestDensityByScope[viewScope.key] ?? serverDensity);
 
+  const { applyCategoryViewMode, applyUncategorizedViewMode, refresh: refreshSnapshot } = snapshot;
+  const viewModeReady = snapshot.data !== null && !browse.invalidCategory;
+
   const changeViewDensity = useCallback(
     (nextMode: ViewDensity, focusFallback: HTMLElement | null) => {
       if (nextMode === activeDensity) return;
@@ -242,6 +246,7 @@ function NavigationSurface() {
         runViewTransition(() => setDensity(nextMode), { kind: 'fade', focusFallback });
         return;
       }
+      if (!viewModeReady) return;
       if (!auth.authed) {
         const key = viewScope.key;
         runViewTransition(
@@ -254,55 +259,28 @@ function NavigationSurface() {
         return;
       }
 
-      const previousMode = serverDensity;
       const scopeKey = viewScope.key;
       const seq = (viewModeSeqByScopeRef.current.get(scopeKey) ?? 0) + 1;
       viewModeSeqByScopeRef.current.set(scopeKey, seq);
-
-      if (viewScope.kind === 'category') {
-        const categoryId = viewScope.category.id;
-        runViewTransition(() => snapshot.applyCategoryViewMode(categoryId, nextMode), {
-          kind: 'fade',
-          focusFallback,
-        });
-        void api
-          .updateCategory(categoryId, { viewMode: nextMode })
-          .then(() => {
-            if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
-              snapshot.refresh();
-            }
-          })
-          .catch((caught: unknown) => {
-            if (
-              (caught instanceof DOMException || caught instanceof Error) &&
-              caught.name === 'AbortError'
-            ) {
-              return;
-            }
-            if (caught instanceof ApiError && caught.status === 401) {
-              unauthorized();
-              return;
-            }
-            if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
-              snapshot.applyCategoryViewMode(categoryId, previousMode);
-              pushToast(
-                caught instanceof Error ? caught.message : '视图模式保存失败，请重试',
-                'error',
-              );
-            }
-          });
-        return;
+      if (!viewModeBaselineByScopeRef.current.has(scopeKey)) {
+        viewModeBaselineByScopeRef.current.set(scopeKey, serverDensity);
       }
 
-      runViewTransition(() => snapshot.applyUncategorizedViewMode(nextMode), {
-        kind: 'fade',
-        focusFallback,
-      });
-      void api
-        .updateSettings({ uncategorizedViewMode: nextMode })
+      const applyOptimistic =
+        viewScope.kind === 'category'
+          ? (mode: ViewDensity) => applyCategoryViewMode(viewScope.category.id, mode)
+          : (mode: ViewDensity) => applyUncategorizedViewMode(mode);
+      const persist =
+        viewScope.kind === 'category'
+          ? () => api.updateCategory(viewScope.category.id, { viewMode: nextMode })
+          : () => api.updateSettings({ uncategorizedViewMode: nextMode });
+
+      runViewTransition(() => applyOptimistic(nextMode), { kind: 'fade', focusFallback });
+      void persist()
         .then(() => {
-          if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
-            snapshot.refresh();
+          if (viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+            viewModeBaselineByScopeRef.current.delete(scopeKey);
+            if (alive.current) refreshSnapshot();
           }
         })
         .catch((caught: unknown) => {
@@ -310,22 +288,42 @@ function NavigationSurface() {
             (caught instanceof DOMException || caught instanceof Error) &&
             caught.name === 'AbortError'
           ) {
+            if (viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+              viewModeBaselineByScopeRef.current.delete(scopeKey);
+            }
             return;
           }
           if (caught instanceof ApiError && caught.status === 401) {
+            viewModeBaselineByScopeRef.current.delete(scopeKey);
             unauthorized();
             return;
           }
-          if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
-            snapshot.applyUncategorizedViewMode(previousMode);
-            pushToast(
-              caught instanceof Error ? caught.message : '视图模式保存失败，请重试',
-              'error',
-            );
+          if (viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+            const baseline = viewModeBaselineByScopeRef.current.get(scopeKey) ?? serverDensity;
+            viewModeBaselineByScopeRef.current.delete(scopeKey);
+            if (alive.current) {
+              applyOptimistic(baseline);
+              refreshSnapshot();
+              pushToast(
+                caught instanceof Error ? caught.message : '视图模式保存失败，请重试',
+                'error',
+              );
+            }
           }
         });
     },
-    [activeDensity, auth.authed, serverDensity, setDensity, snapshot, unauthorized, viewScope],
+    [
+      activeDensity,
+      applyCategoryViewMode,
+      applyUncategorizedViewMode,
+      auth.authed,
+      refreshSnapshot,
+      serverDensity,
+      setDensity,
+      unauthorized,
+      viewModeReady,
+      viewScope,
+    ],
   );
 
   const siteTitle = snapshot.settings?.siteTitle || effectiveSite.siteTitle || '书签柜';
@@ -951,6 +949,7 @@ function NavigationSurface() {
                   aria-label="卡片视图"
                   aria-pressed={activeDensity === 'comfortable'}
                   title="卡片视图"
+                  disabled={!searching && !viewModeReady}
                   onClick={(event) => changeViewDensity('comfortable', event.currentTarget)}
                   className={cn(
                     'min-h-9 gap-1.5 rounded-lg px-2.5 text-xs',
@@ -966,6 +965,7 @@ function NavigationSurface() {
                   aria-label="图标视图"
                   aria-pressed={activeDensity === 'compact'}
                   title="图标视图"
+                  disabled={!searching && !viewModeReady}
                   onClick={(event) => changeViewDensity('compact', event.currentTarget)}
                   className={cn(
                     'min-h-9 gap-1.5 rounded-lg px-2.5 text-xs',

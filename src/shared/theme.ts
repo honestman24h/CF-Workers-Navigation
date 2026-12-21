@@ -120,6 +120,13 @@ export function isViewDensity(value: unknown): value is ViewDensity {
   return value === 'comfortable' || value === 'compact';
 }
 
+export function normalizeViewDensity(
+  value: unknown,
+  fallback: ViewDensity = DEFAULT_VIEW_DENSITY,
+): ViewDensity {
+  return isViewDensity(value) ? value : fallback;
+}
+
 export function isValidHexColor(value: string | null | undefined): boolean {
   if (!value) return false;
   return HEX_COLOR_RE.test(value.trim());

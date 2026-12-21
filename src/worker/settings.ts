@@ -23,6 +23,7 @@ import {
   MIN_BG_BLUR,
   MIN_BG_OVERLAY_OPACITY,
   normalizeHexColor,
+  normalizeViewDensity,
   parseBgBlur,
   parseBgOverlayOpacity,
 } from '../shared/theme';
@@ -143,7 +144,7 @@ function parseValue(key: SettingKey, raw: string): SettingValue {
     return isGlassStrength(raw) ? raw : DEFAULT_SETTINGS.glassStrength;
   }
   if (key === 'uncategorized_view_mode') {
-    return raw === 'compact' ? 'compact' : 'comfortable';
+    return normalizeViewDensity(raw, DEFAULT_SETTINGS.uncategorizedViewMode);
   }
   return raw;
 }

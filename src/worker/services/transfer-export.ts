@@ -6,6 +6,7 @@ import type { Db } from '../types';
 
 import { sql } from 'drizzle-orm';
 
+import { normalizeViewDensity } from '../../shared/theme';
 import { getSettings } from '../settings';
 import {
   HTML_EXPORT_HEADER,
@@ -145,7 +146,7 @@ async function* jsonExport(
     visibility: category.visibility,
     slug: category.slug,
     icon: category.icon,
-    viewMode: category.viewMode === 'compact' ? 'compact' : 'comfortable',
+    viewMode: normalizeViewDensity(category.viewMode),
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
     sortOrder: category.sortOrder,
     ...(category.systemKey ? { systemKey: category.systemKey } : {}),

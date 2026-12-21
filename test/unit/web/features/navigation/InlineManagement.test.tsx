@@ -293,6 +293,13 @@ function createFakeServer() {
     }
 
     if (url.pathname === '/api/v1/settings' && method === 'PUT') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'Unauthorized' } },
+          401,
+          false,
+        );
+      }
       const body = parseBody();
       state.lastSettingsUpdateBody = body;
       if (body.uncategorizedViewMode !== undefined) {
@@ -756,9 +763,7 @@ it('管理员按分类与未分类独立记忆并同步「卡片 / 图标」视�
   expect(state.settings.uncategorizedViewMode).toBe('compact');
 
   // Guest opens in a "new browser": sees synced compact view on 常用, local toggle does NOT call PUT
-  await act(async () => {
-    await router.navigate({ to: '/', search: {}, replace: true });
-  });
+  await resetAppRouter(router);
   await cleanupAll();
   invalidateApiRequests();
   state.authed = false;
@@ -819,7 +824,7 @@ it('访客浏览公开书签时不显示「已加入常用」星标标识与操�
 
 it('支持同分类与未分类内书签重排，以及同层一级/二级分类键盘与按钮排序，并在提交后立即刷新整站快照', async () => {
   const { state, fetchMock } = createFakeServer();
-  // Seed extra bookmarks in 常用 (id=1) and uncategorized (null), plus two child categories under 常用
+  // Seed extra bookmarks in 常用 (id=1) and uncategorized (null), plus two child categories under 私密 (id=2)
   state.bookmarks.push(
     {
       id: 12,

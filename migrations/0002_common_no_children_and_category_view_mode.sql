@@ -5,7 +5,16 @@ SET `icon` = 'star'
 WHERE `icon` = 'Star';
 --> statement-breakpoint
 UPDATE `categories`
-SET `name_key` = `name_key` || '-' || `id`
+SET `name_key` = CASE
+  WHEN NOT EXISTS (
+    SELECT 1 FROM `categories` AS `c`
+    WHERE `c`.`id` != `categories`.`id`
+      AND (`c`.`parent_id` IS NULL OR `c`.`parent_id` = `categories`.`parent_id`)
+      AND `c`.`name_key` = `categories`.`name_key` || '-' || `categories`.`id`
+  )
+  THEN `name_key` || '-' || `id`
+  ELSE `name_key` || '-promoted-' || `id`
+END
 WHERE `parent_id` IN (SELECT `id` FROM `categories` WHERE `system_key` = 'common')
   AND EXISTS (
     SELECT 1 FROM `categories` AS `root`
@@ -25,7 +34,7 @@ SET
     THEN 'private'
     ELSE 'public'
   END,
-  `sort_order` = `sort_order` + COALESCE((SELECT MAX(`sort_order`) + 1 FROM `categories` WHERE `parent_id` IS NULL), 0),
+  `sort_order` = MAX(0, `sort_order`) + MAX(0, COALESCE((SELECT MAX(`sort_order`) + 1 FROM `categories` WHERE `parent_id` IS NULL), 0)),
   `parent_id` = NULL,
   `updated_at` = CURRENT_TIMESTAMP
 WHERE `parent_id` IN (SELECT `id` FROM `categories` WHERE `system_key` = 'common');

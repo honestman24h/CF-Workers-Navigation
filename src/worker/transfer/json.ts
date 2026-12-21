@@ -4,6 +4,7 @@ import type { ViewDensity } from '../../shared/theme';
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
 import { COMMON_SYSTEM_KEY } from '../../shared/api/types';
+import { isViewDensity } from '../../shared/theme';
 import { settingsFieldsSchema } from '../settings';
 import { slugify } from '../slug';
 import { isHttpUrl } from '../validation';
@@ -76,10 +77,9 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
       : undefined;
   const systemKey: CategorySystemKey | undefined =
     record.systemKey === COMMON_SYSTEM_KEY ? COMMON_SYSTEM_KEY : undefined;
-  const viewMode: ViewDensity | undefined =
-    record.viewMode === 'compact' || record.viewMode === 'comfortable'
-      ? record.viewMode
-      : undefined;
+  const viewMode: ViewDensity | undefined = isViewDensity(record.viewMode)
+    ? record.viewMode
+    : undefined;
   return {
     name,
     slug,

@@ -16,6 +16,7 @@ import {
   COMMON_CATEGORY_NO_CHILDREN_MESSAGE,
   COMMON_CATEGORY_PARENT_MESSAGE,
 } from '../../shared/category-rules';
+import { normalizeViewDensity } from '../../shared/theme';
 import { categories } from '../schema';
 import { getDefaultVisibility } from '../settings';
 import { sliceCodePoints, slugify } from '../slug';
@@ -53,7 +54,7 @@ function toDto(row: CategoryRow): CategoryDto {
     name: row.name,
     slug: row.slug,
     icon: row.icon,
-    viewMode: row.view_mode === 'compact' ? 'compact' : 'comfortable',
+    viewMode: normalizeViewDensity(row.view_mode),
     sortOrder: row.sort_order,
     systemKey: row.system_key ?? null,
     bookmarkCount: Number(row.bookmark_count),

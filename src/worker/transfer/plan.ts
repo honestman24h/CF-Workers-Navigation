@@ -5,6 +5,7 @@ import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } fr
 
 import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
 import { MAX_CATEGORY_DEPTH } from '../../shared/category-rules';
+import { DEFAULT_VIEW_DENSITY, isViewDensity } from '../../shared/theme';
 import { ServiceError } from '../services/errors';
 import { sliceCodePoints, slugify } from '../slug';
 import { normalizeUrl } from '../url';
@@ -135,9 +136,7 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
       nameKey: resolvedNameKey,
       visibility: raw.visibility ?? 'private',
       icon: raw.icon ?? null,
-      ...(raw.viewMode === 'compact' || raw.viewMode === 'comfortable'
-        ? { viewMode: raw.viewMode }
-        : {}),
+      ...(isViewDensity(raw.viewMode) ? { viewMode: raw.viewMode } : {}),
       parentSlug: rawParentSlug
         ? sliceCodePoints(slugify(rawParentSlug), MAX_SLUG_LENGTH) || null
         : null,
@@ -447,6 +446,7 @@ export function planTransferImport(
   const plannedBySiblingKey = new Map<string, PlannedCategoryCreate>();
   const categoryWaves: PlannedCategoryCreate[][] = [];
   const categoryViewModeUpdates: PlannedCategoryViewModeUpdate[] = [];
+  const promotedPrivateBackupSlugs = new Set<string>();
   const resolvedBackupSlugs = new Set<string>();
   if (backupCommonSlug && existingCommon) {
     resolvedBackupSlugs.add(backupCommonSlug);
@@ -504,12 +504,19 @@ export function planTransferImport(
         parentRef = null;
         promotedOutOfCommon = true;
         summary.categoriesFlattened += 1;
+        const commonEff =
+          refToEffectiveVisibility.get(
+            categoryRefKey({ kind: 'existing', id: existingCommon.id }),
+          ) ?? 'public';
+        if (commonEff === 'private') {
+          promotedPrivateBackupSlugs.add(entry.slug);
+        }
       }
       const sibKey = siblingKey(parentRef, entry.nameKey);
       const existingMatch = existingBySiblingKey.get(sibKey);
       if (existingMatch) {
         slugToRef.set(entry.slug, { kind: 'existing', id: existingMatch.id });
-        if (entry.viewMode && existingMatch.parentId === null) {
+        if (!promotedOutOfCommon && entry.viewMode && existingMatch.parentId === null) {
           categoryViewModeUpdates.push({ id: existingMatch.id, viewMode: entry.viewMode });
         }
         resolvedBackupSlugs.add(entry.slug);
@@ -525,14 +532,8 @@ export function planTransferImport(
       const parentRefKey = categoryRefKey(parentRef);
       const parentEff: Visibility =
         parentRef !== null ? (refToEffectiveVisibility.get(parentRefKey) ?? 'public') : 'public';
-      const commonEff: Visibility =
-        promotedOutOfCommon && existingCommon
-          ? (refToEffectiveVisibility.get(
-              categoryRefKey({ kind: 'existing', id: existingCommon.id }),
-            ) ?? 'public')
-          : 'public';
       const sourceEff: Visibility =
-        commonEff === 'private' ||
+        promotedPrivateBackupSlugs.has(entry.slug) ||
         backupDepthHierarchy.get(`backup:${entry.slug}`)?.effectiveVisibility === 'private' ||
         backupEffectiveVisibility.get(entry.slug) === 'private'
           ? 'private'
@@ -557,7 +558,7 @@ export function planTransferImport(
         nameKey: entry.nameKey,
         parentRef,
         icon: entry.icon,
-        viewMode: entry.viewMode ?? 'comfortable',
+        viewMode: entry.viewMode ?? DEFAULT_VIEW_DENSITY,
         sortOrder,
         visibility: solidifiedVisibility,
       };
@@ -595,7 +596,8 @@ export function planTransferImport(
       ? sliceCodePoints(slugify(bookmark.categorySlug), MAX_SLUG_LENGTH)
       : '';
     const sourceBackupEff: Visibility = slug
-      ? backupDepthHierarchy.get(`backup:${slug}`)?.effectiveVisibility === 'private' ||
+      ? promotedPrivateBackupSlugs.has(slug) ||
+        backupDepthHierarchy.get(`backup:${slug}`)?.effectiveVisibility === 'private' ||
         backupEffectiveVisibility.get(slug) === 'private'
         ? 'private'
         : 'public'

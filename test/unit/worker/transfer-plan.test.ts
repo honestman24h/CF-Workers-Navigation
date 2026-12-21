@@ -412,4 +412,68 @@ describe('planTransferImport', () => {
       viewMode: 'compact',
     });
   });
+
+  it('solidifies bookmark privacy and preserves existing root viewMode when a legacy child under private common merges into an existing public root', () => {
+    const snapshot = emptySnapshot({
+      categories: [
+        {
+          id: 1,
+          slug: 'common',
+          nameKey: '常用',
+          systemKey: 'common',
+          parentId: null,
+          visibility: 'private',
+          sortOrder: 0,
+        },
+        {
+          id: 2,
+          slug: 'ai',
+          nameKey: 'ai',
+          parentId: null,
+          visibility: 'public',
+          sortOrder: 1,
+        },
+      ],
+    });
+
+    const plan = planTransferImport(
+      snapshot,
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          {
+            name: '常用',
+            slug: 'common',
+            parentSlug: null,
+            visibility: 'public',
+            systemKey: 'common',
+          },
+          {
+            name: 'AI',
+            slug: 'common-ai',
+            parentSlug: 'common',
+            visibility: 'public',
+            viewMode: 'comfortable',
+          },
+        ],
+        bookmarks: [
+          {
+            title: 'Private AI Tool',
+            url: 'https://private-ai.example.com',
+            categorySlug: 'common-ai',
+            visibility: 'public',
+          },
+        ],
+      },
+      'skip',
+    );
+
+    expect(plan.categoryViewModeUpdates).toEqual([]);
+    expect(plan.bookmarkInserts[0]).toMatchObject({
+      categoryRef: { kind: 'existing', id: 2 },
+      visibility: 'private',
+    });
+  });
 });

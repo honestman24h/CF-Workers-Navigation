@@ -87,7 +87,7 @@ node .github/scripts/deployment.mjs smoke
 
 ## 备份、恢复与回滚
 
-- **离线备份**：在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 12 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。重构移除 FTS5 虚拟表后，也可按需辅以 `wrangler d1 export DB --remote --output=backup.sql`。
+- **离线备份**：在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 13 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。重构移除 FTS5 虚拟表后，也可按需辅以 `wrangler d1 export DB --remote --output=backup.sql`。
 - **代码回滚**（仅回退 Worker 版本，不回退 D1；先确认旧代码兼容当前 schema）：
 
 ```bash

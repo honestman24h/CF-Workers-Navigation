@@ -56,7 +56,7 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 | 存储位置       | 键 / 作用域                   | 职责与写入规则                                                                             |
 | -------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
-| Cloudflare D1  | 业务四表                      | 唯一持久化真相来源：书签、分类、12 项站点设置与登录会话                                    |
+| Cloudflare D1  | 业务四表                      | 唯一持久化真相来源：书签、分类、13 项站点设置与登录会话                                    |
 | `localStorage` | `nav-local-prefs`（唯一写入） | 仅存本机显示覆盖 `{ theme, density, sidebarOpen }`，支持跨标签页 `storage` 事件同步        |
 | `localStorage` | `nav-site-appearance`（只读） | 仅在收到服务端权威 `PublicSettings` 时刷新，供 `src/web/index.html` 内联脚本首屏防闪烁水合 |
 | `IndexedDB`    | `public` / `private` 离线快照 | 仅作离线只读回退；访客始终写入 `public`，管理员仅 `persistent === true` 写入 `private`     |
@@ -72,7 +72,7 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 - **权限继承与固化**：分类与书签均存储显式 `public`/`private`（数据库默认 `private`，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代 `public` 不可覆盖祖先 `private`。移动私有祖先下的子分类/书签，或将书签复制添加到「常用」时均自动按有效可见性固化私有权限。纯规则与 DB 逻辑位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
 - **单管理员 Cookie 会话与 0 秒撤销**：仅接受经服务端签发并落库的 `HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`），彻底移除裸密码 Bearer 认证通道。每次携带会话的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 isolate 内存校验缓存），撤销即刻生效；校验通过后按 5 分钟节流异步更新 `last_seen_at`。
-- **写入原子性与导入校验**：常规增删改与排序按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/json.ts` / `html.ts`（含 12 项站点设置 Zod 校验）与 `src/worker/transfer/plan.ts` 完成零 I/O 引用/环检测、两层拍平与权限固化（非法返回 400 且零写入），再分批写入（非整文件事务，冲突默认 `skip`）；JSON 导出由 `src/worker/services/transfer-export.ts` 流式输出并包含完整 12 项站点设置与分类顺序。
+- **写入原子性与导入校验**：常规增删改与排序按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/json.ts` / `html.ts`（含 13 项站点设置 Zod 校验）与 `src/worker/transfer/plan.ts` 完成零 I/O 引用/环检测、两层拍平与权限固化（非法返回 400 且零写入），再分批写入（非整文件事务，冲突默认 `skip`）；JSON 导出由 `src/worker/services/transfer-export.ts` 流式输出并包含完整 13 项站点设置与分类顺序。
 - **同源签名图标代理**：经 `GET /api/v1/icons/proxy` 代理公网书签图标并校验 HMAC 签名与 SSRF（拦截内网/环回/链路本地/云元数据地址）。公开图标允许边缘缓存与 1 小时 404 负缓存；私有图标需认证且禁止共享缓存；SVG 附加 sandbox CSP。上游代理模板固定内置在服务端（`DEFAULT_FAVICON_PROXY_URL`），不再对前端暴露编辑器。
 
 ## 液态玻璃视觉与无障碍基线
