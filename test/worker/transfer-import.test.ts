@@ -420,4 +420,46 @@ describe('transfer import api', () => {
       bookmarksSkipped: 3,
     });
   });
+
+  it('imports >15 categories and >15 bookmarks in one request without exceeding D1 bound parameter limits', async () => {
+    const categories = [
+      ...Array.from({ length: 20 }, (_, i) => ({
+        name: `批量一级-${i + 1}`,
+        slug: `bulk-root-${i + 1}`,
+        parentSlug: null,
+        visibility: 'public' as const,
+        viewMode: i % 2 === 0 ? ('compact' as const) : ('comfortable' as const),
+        sortOrder: i + 1,
+      })),
+      ...Array.from({ length: 20 }, (_, i) => ({
+        name: `批量子级-${i + 1}`,
+        slug: `bulk-child-${i + 1}`,
+        parentSlug: `bulk-root-${(i % 20) + 1}`,
+        visibility: 'public' as const,
+        sortOrder: 0,
+      })),
+    ];
+    const bookmarks = Array.from({ length: 25 }, (_, i) => ({
+      title: `批量书签-${i + 1}`,
+      url: `https://bulk-${i + 1}.example.com`,
+      categorySlug: `bulk-child-${(i % 20) + 1}`,
+      visibility: 'public' as const,
+    }));
+
+    const res = await apiFetch('/transfer/import?format=json', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ version: 2, categories, bookmarks }),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json<ImportSummary>()).toMatchObject({
+      bookmarksCreated: 25,
+      bookmarksSkipped: 0,
+    });
+
+    const snap = await getSnapshot(adminHeaders);
+    // 1 seeded 常用 + 20 roots + 20 children
+    expect(snap.categories).toHaveLength(41);
+    expect(snap.bookmarks).toHaveLength(25);
+  });
 });

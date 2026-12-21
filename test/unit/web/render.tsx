@@ -47,6 +47,15 @@ export async function cleanupAll() {
   }
 }
 
+/** 复位共享单例 TanStack Router 的位置状态，避免用例间 URL / search 参数串扰。 */
+export async function resetAppRouter(router: {
+  navigate: (opts: { to: '/'; search: Record<string, never>; replace: true }) => Promise<unknown>;
+}) {
+  await act(async () => {
+    await router.navigate({ to: '/', search: {}, replace: true });
+  });
+}
+
 export async function fill(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   const prototype =
     input instanceof HTMLTextAreaElement

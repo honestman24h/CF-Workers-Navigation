@@ -40,6 +40,16 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 受 D1 单条 SQL 100 绑定参数限制，批量排序（单次上限 500 ID）与批量导入均按参数预算分块。
 
+### 新增分类 / 设置字段联动清单
+
+修改 `categories` 或 `settings` 持久化字段时，按序核对以下位置避免跨层遗漏：
+
+1. **存储与迁移**：`migrations/000N_*.sql`（附 `test/unit/worker/migration-upgrade.test.ts` 非空旧库升级用例）与 `src/worker/schema.ts`
+2. **跨端契约**：`src/shared/api/types.ts`、`src/shared/settings.ts`（含 `toPublicSettings` 投影）与 `test/unit/shared/settings.test.ts`
+3. **Worker 校验与服务**：`src/worker/routes/*.ts`、`src/worker/services/*.ts`、`src/worker/settings.ts`（含 `DEFAULTS`/`KEY_MAP`/`REVERSE_MAP`）
+4. **备份导入导出**：`src/worker/transfer/{types,json,plan}.ts`、`src/worker/services/transfer-export.ts` 与 `src/worker/services/transfer.ts`（同步重算 `CATEGORY_INSERT_CHUNK_SIZE` 满足 `列数 × 分块 <= 100`）
+5. **测试夹具与文档**：`test/worker/_helpers.ts`、`test/worker/{migrations,settings,snapshot,transfer-*}.test.ts` 及 `docs/{architecture,api}.md`
+
 ## 存储边界与 Network-First 数据流
 
 状态管理基于 React 原生 `useSyncExternalStore`（无外部原子状态库），严格划清三层存储边界：

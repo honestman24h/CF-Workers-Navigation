@@ -10,7 +10,7 @@ import { invalidateApiRequests } from '@/api/client';
 import App from '@/App';
 import { router } from '@/router';
 
-import { buttonWithText, cleanupAll, click, fill, mount } from '../../render';
+import { buttonWithText, cleanupAll, click, fill, mount, resetAppRouter } from '../../render';
 
 function jsonResponse(body: unknown, status = 200, authed = true) {
   return new Response(JSON.stringify(body), {
@@ -410,9 +410,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => {
-    await router.navigate({ to: '/', search: {}, replace: true });
-  });
+  await resetAppRouter(router);
   await cleanupAll();
   invalidateApiRequests();
   vi.unstubAllGlobals();
