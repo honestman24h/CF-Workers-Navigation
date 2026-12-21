@@ -103,7 +103,7 @@ function staticHeaders(): Plugin {
       this.emitFile({
         type: 'asset',
         fileName: '_headers',
-        source: `/*\n  Content-Security-Policy: ${policy}\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=(), microphone=(), focus-without-user-activation=()\n  Cross-Origin-Opener-Policy: same-origin-allow-popups\n  Cross-Origin-Resource-Policy: same-origin\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/favicon.ico\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n/hm-light.svg\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n/hm-dark.svg\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n/icons/*\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n`,
+        source: `/*\n  Content-Security-Policy: ${policy}\n  X-Content-Type-Options: nosniff\n  X-Frame-Options: DENY\n  Referrer-Policy: no-referrer\n  Permissions-Policy: camera=(), geolocation=(), microphone=(), focus-without-user-activation=()\n  Cross-Origin-Opener-Policy: same-origin-allow-popups\n  Cross-Origin-Resource-Policy: same-origin\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/hm-light.svg\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n/hm-dark.svg\n  Cache-Control: public, max-age=604800, stale-while-revalidate=2592000\n`,
       });
     },
   };
