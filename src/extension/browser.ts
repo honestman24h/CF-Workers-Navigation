@@ -46,16 +46,19 @@ interface WebExtensionGlobal {
   tabs?: BrowserTabsApi;
 }
 
-function getExtensionApi(): WebExtensionGlobal | undefined {
+function getExtensionRuntime(): { api: WebExtensionGlobal; promiseOnly: boolean } | null {
   const scope = globalThis as typeof globalThis & {
     browser?: WebExtensionGlobal;
     chrome?: WebExtensionGlobal;
   };
-  return scope.browser ?? scope.chrome;
+  // Firefox 的 browser.* 为严格 Promise-only API，不可传入额外回调参数
+  if (scope.browser) return { api: scope.browser, promiseOnly: true };
+  if (scope.chrome) return { api: scope.chrome, promiseOnly: false };
+  return null;
 }
 
-function callCompat<T>(
-  api: WebExtensionGlobal | undefined,
+function callChromeCompat<T>(
+  api: WebExtensionGlobal,
   invoke: (callback: (result: T) => void) => Promise<T> | void,
 ): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -71,7 +74,7 @@ function callCompat<T>(
     };
     try {
       const maybePromise = invoke((result) => {
-        const runtimeError = api?.runtime?.lastError;
+        const runtimeError = api.runtime?.lastError;
         if (runtimeError) {
           finish(new Error(runtimeError.message ?? 'Browser API error'));
         } else {
@@ -101,37 +104,50 @@ function parseStoredConfig(raw: unknown): ExtensionConfig | null {
 }
 
 export function createBrowserEnvironment(): ExtensionEnvironment {
-  const api = getExtensionApi();
+  const runtime = getExtensionRuntime();
 
   return {
     async getActiveTab() {
-      const tabsApi = api?.tabs;
-      if (!tabsApi) return null;
-      const tabs = await callCompat<ActiveTabInfo[]>(api, (cb) =>
-        tabsApi.query({ active: true, currentWindow: true }, cb),
-      );
+      const tabsApi = runtime?.api.tabs;
+      if (!runtime || !tabsApi) return null;
+      const queryInfo = { active: true, currentWindow: true };
+      const tabs = runtime.promiseOnly
+        ? await (tabsApi.query(queryInfo) as Promise<ActiveTabInfo[]>)
+        : await callChromeCompat<ActiveTabInfo[]>(runtime.api, (cb) =>
+            tabsApi.query(queryInfo, cb),
+          );
       return tabs?.[0] ?? null;
     },
 
     async loadConfig() {
-      const local = api?.storage?.local;
-      if (!local) return null;
-      const items = await callCompat<Record<string, unknown>>(api, (cb) =>
-        local.get(STORAGE_KEY, cb),
-      );
+      const local = runtime?.api.storage?.local;
+      if (!runtime || !local) return null;
+      const items = runtime.promiseOnly
+        ? await (local.get(STORAGE_KEY) as Promise<Record<string, unknown>>)
+        : await callChromeCompat<Record<string, unknown>>(runtime.api, (cb) =>
+            local.get(STORAGE_KEY, cb),
+          );
       return parseStoredConfig(items?.[STORAGE_KEY]);
     },
 
     async saveConfig(config) {
-      const local = api?.storage?.local;
-      if (!local) throw new Error('浏览器本地存储不可用');
-      await callCompat<void>(api, (cb) => local.set({ [STORAGE_KEY]: config }, cb));
+      const local = runtime?.api.storage?.local;
+      if (!runtime || !local) throw new Error('浏览器本地存储不可用');
+      if (runtime.promiseOnly) {
+        await (local.set({ [STORAGE_KEY]: config }) as Promise<void>);
+      } else {
+        await callChromeCompat<void>(runtime.api, (cb) => local.set({ [STORAGE_KEY]: config }, cb));
+      }
     },
 
     async clearConfig() {
-      const local = api?.storage?.local;
-      if (!local) return;
-      await callCompat<void>(api, (cb) => local.remove(STORAGE_KEY, cb));
+      const local = runtime?.api.storage?.local;
+      if (!runtime || !local) return;
+      if (runtime.promiseOnly) {
+        await (local.remove(STORAGE_KEY) as Promise<void>);
+      } else {
+        await callChromeCompat<void>(runtime.api, (cb) => local.remove(STORAGE_KEY, cb));
+      }
     },
 
     fetch: globalThis.fetch.bind(globalThis),

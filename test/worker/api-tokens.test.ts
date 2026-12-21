@@ -412,6 +412,46 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
       headers: { Origin: chromeOrigin, 'Access-Control-Request-Method': 'GET' },
     });
     expect(settingsPreflight.headers.get('Access-Control-Allow-Origin')).toBeNull();
+
+    // Forged Bearer from an extension origin MUST NOT bypass CSRF on /auth/login or /auth/logout
+    const forgedLoginCsrf = await apiFetch('/auth/login', {
+      method: 'POST',
+      headers: {
+        Origin: chromeOrigin,
+        'Sec-Fetch-Site': 'cross-site',
+        Authorization: 'Bearer hmn_forged',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password: 'dev-password' }),
+    });
+    expect(forgedLoginCsrf.status).toBe(403);
+
+    const forgedLogoutCsrf = await apiFetch('/auth/logout', {
+      method: 'POST',
+      headers: {
+        Origin: chromeOrigin,
+        'Sec-Fetch-Site': 'cross-site',
+        Cookie: authOnlyHeaders.Cookie,
+        Authorization: 'Bearer hmn_forged',
+      },
+    });
+    expect(forgedLogoutCsrf.status).toBe(403);
+    expect(forgedLogoutCsrf.headers.get('Set-Cookie')).toBeNull();
+    expect(forgedLogoutCsrf.headers.get('Clear-Site-Data')).toBeNull();
+
+    // Even same-origin, invalid Bearer on /auth/logout returns 401 and does NOT clear or revoke Cookie
+    const sameOriginBadBearerLogout = await apiFetch('/auth/logout', {
+      method: 'POST',
+      headers: {
+        Origin: 'https://example.com',
+        Cookie: authOnlyHeaders.Cookie,
+        Authorization: 'Bearer hmn_forged',
+      },
+    });
+    expect(sameOriginBadBearerLogout.status).toBe(401);
+    expect(sameOriginBadBearerLogout.headers.get('Set-Cookie')).toBeNull();
+    expect(sameOriginBadBearerLogout.headers.get('Clear-Site-Data')).toBeNull();
+    expect((await apiFetch('/auth/me', { headers: authOnlyHeaders })).status).toBe(200);
   });
 
   it('adds uncategorized bookmark with site default visibility and icon via extension token and returns 409 on duplicate', async () => {

@@ -9,7 +9,7 @@
   --muted: light-dark(#475569, #94a3b8);
   --primary: light-dark(#4f5ef7, #7b8cff);
   --primary-hover: light-dark(#4150e8, #8e9dff);
-  --primary-fg: #ffffff;
+  --primary-fg: light-dark(#ffffff, #0c101b);
   --danger-bg: light-dark(rgba(220, 38, 38, 0.08), rgba(248, 113, 113, 0.14));
   --danger-border: light-dark(rgba(220, 38, 38, 0.25), rgba(248, 113, 113, 0.35));
   --danger-text: light-dark(#b91c1c, #fca5a5);

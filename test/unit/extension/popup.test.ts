@@ -1,3 +1,5 @@
+import type { Bookmark } from '@shared/api/types';
+
 import type { ExtensionConfig, ExtensionEnvironment } from '../../../src/extension/browser';
 
 import { readFileSync } from 'node:fs';
@@ -5,6 +7,7 @@ import { resolve } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createBrowserEnvironment } from '../../../src/extension/browser';
 import { mountPopup } from '../../../src/extension/popup';
 
 const popupHtml = readFileSync(resolve(process.cwd(), 'src/extension/popup.html'), 'utf8');
@@ -14,6 +17,26 @@ function jsonResponse(body: unknown, status = 200) {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
+}
+
+function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
+  return {
+    id: 10,
+    visibility: 'private',
+    effectiveVisibility: 'private',
+    title: 'Example',
+    url: 'https://example.com/',
+    description: null,
+    iconUrl: null,
+    iconProxyUrl: '/api/v1/icons/proxy?url=https%3A%2F%2Fexample.com%2F',
+    sortOrder: 0,
+    categoryId: null,
+    categorySlug: null,
+    categoryName: null,
+    createdAt: '2026-12-21 00:00:00',
+    updatedAt: '2026-12-21 00:00:00',
+    ...overrides,
+  };
 }
 
 function createFakeEnv(options?: {
@@ -65,6 +88,32 @@ async function flushMicrotasks() {
   }
 }
 
+function isVisible(element: HTMLElement | null): boolean {
+  if (!element) return false;
+  let current: HTMLElement | null = element;
+  while (current) {
+    if (current.hidden) return false;
+    current = current.parentElement;
+  }
+  return true;
+}
+
+function getInputByLabel(labelText: string): HTMLInputElement {
+  const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
+    (el) => el.textContent?.trim() === labelText,
+  );
+  if (!label?.htmlFor) throw new Error(`Missing label: ${labelText}`);
+  return document.getElementById(label.htmlFor) as HTMLInputElement;
+}
+
+function getButton(name: string): HTMLButtonElement {
+  const match = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (btn) => btn.getAttribute('aria-label')?.trim() === name || btn.textContent?.trim() === name,
+  );
+  if (!match) throw new Error(`Missing button: ${name}`);
+  return match;
+}
+
 function setInputValue(input: HTMLInputElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -82,38 +131,50 @@ describe('HonestMan Nav快速添加 Popup', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+    delete (globalThis as Record<string, unknown>).browser;
+    delete (globalThis as Record<string, unknown>).chrome;
     document.body.innerHTML = '';
   });
 
-  it('未配置时自动进入配置视图，校验连通性（credentials: omit + Bearer）通过后才落盘并支持清除配置', async () => {
-    let shouldSucceed = false;
+  it('未配置时自动进入配置视图，校验连通性（含拒绝非 JSON 200 HTML 与 credentials: omit + Bearer）通过后才落盘并支持清除配置', async () => {
+    let mode: '401' | 'html200' | 'ok' = '401';
     const { env, fetchMock, getStoredConfig } = createFakeEnv({
       initialConfig: null,
       activeTab: { title: 'Example Page', url: 'https://example.org/docs' },
-      fetchHandler: async () =>
-        shouldSucceed
-          ? jsonResponse({ ok: true }, 200)
-          : jsonResponse({ error: { code: 'unauthorized', message: 'Invalid token' } }, 401),
+      fetchHandler: async () => {
+        if (mode === '401') {
+          return jsonResponse(
+            { error: { code: 'unauthorized', message: 'Authentication required' } },
+            401,
+          );
+        }
+        if (mode === 'html200') {
+          return new Response('<!doctype html><html><body>Not Nav</body></html>', {
+            status: 200,
+            headers: { 'Content-Type': 'text/html; charset=utf-8' },
+          });
+        }
+        return jsonResponse({ ok: true }, 200);
+      },
     });
 
     await mountPopup(document, env);
 
-    const configView = document.querySelector<HTMLElement>('[data-view="config"]')!;
-    const addView = document.querySelector<HTMLElement>('[data-view="add"]')!;
-    expect(configView.hidden).toBe(false);
-    expect(addView.hidden).toBe(true);
+    const siteInput = getInputByLabel('导航站地址');
+    const tokenInput = getInputByLabel('扩展令牌');
+    const titleInput = getInputByLabel('标题');
+    const urlInput = getInputByLabel('网址');
+    expect(isVisible(siteInput)).toBe(true);
+    expect(isVisible(titleInput)).toBe(false);
+    expect(document.activeElement).toBe(siteInput);
     expect(fetchMock).not.toHaveBeenCalled();
-
-    const siteInput = document.querySelector<HTMLInputElement>('#site-url')!;
-    const tokenInput = document.querySelector<HTMLInputElement>('#api-token')!;
-    const configForm = configView.querySelector<HTMLFormElement>('form')!;
 
     setInputValue(siteInput, 'https://nav.example.com/settings/');
     setInputValue(tokenInput, 'hmn_bad_token');
-    submitForm(configForm);
+    submitForm(siteInput.form!);
     await flushMicrotasks();
 
-    // 校验失败不落盘且保留输入
+    // 401 校验失败不落盘且保留输入
     expect(fetchMock).toHaveBeenCalledWith(
       'https://nav.example.com/api/v1/auth/me',
       expect.objectContaining({
@@ -126,64 +187,68 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(getStoredConfig()).toBeNull();
     expect(siteInput.value).toBe('https://nav.example.com/settings/');
     expect(tokenInput.value).toBe('hmn_bad_token');
-    expect(configView.textContent).toContain('令牌无效');
+    expect(document.body.textContent).toContain('令牌无效');
 
-    // 修正令牌后验证通过并持久化归一化后的站点地址
-    shouldSucceed = true;
+    // 目标站返回 200 HTML（如误填其他 SPA）也不得静默保存
+    mode = 'html200';
+    submitForm(siteInput.form!);
+    await flushMicrotasks();
+    expect(getStoredConfig()).toBeNull();
+    expect(document.body.textContent).toContain('不是有效的导航站 API');
+
+    // 修正后校验通过并持久化归一化后的站点地址
+    mode = 'ok';
     setInputValue(tokenInput, 'hmn_valid_token');
-    submitForm(configForm);
+    submitForm(siteInput.form!);
     await flushMicrotasks();
 
     expect(getStoredConfig()).toEqual({
       siteUrl: 'https://nav.example.com',
       token: 'hmn_valid_token',
     });
-    expect(configView.hidden).toBe(true);
-    expect(addView.hidden).toBe(false);
-    expect(document.querySelector<HTMLInputElement>('#bookmark-title')!.value).toBe('Example Page');
-    expect(document.querySelector<HTMLInputElement>('#bookmark-url')!.value).toBe(
-      'https://example.org/docs',
-    );
+    expect(isVisible(siteInput)).toBe(false);
+    expect(isVisible(titleInput)).toBe(true);
+    expect(titleInput.value).toBe('Example Page');
+    expect(urlInput.value).toBe('https://example.org/docs');
+    expect(document.activeElement).toBe(titleInput);
 
     // 通过右上角设置按钮返回配置视图并清除本机配置
-    document.querySelector<HTMLButtonElement>('[data-action="toggle-config"]')!.click();
-    expect(configView.hidden).toBe(false);
-    document.querySelector<HTMLButtonElement>('[data-action="clear-config"]')!.click();
+    getButton('扩展设置').click();
+    expect(isVisible(siteInput)).toBe(true);
+    getButton('清除配置').click();
     await flushMicrotasks();
     expect(getStoredConfig()).toBeNull();
     expect(siteInput.value).toBe('');
     expect(tokenInput.value).toBe('');
   });
 
-  it('普通 http(s) 页面零预请求打开并自动填充，提交至未分类后展示成功提示并在约 1.2 秒后自动关闭', async () => {
+  it('普通 http(s) 页面零预请求打开并自动聚焦填充，提交至未分类后展示成功提示并在约 1.2 秒后自动关闭', async () => {
     vi.useFakeTimers();
     const { env, fetchMock, closeWindow } = createFakeEnv({
       initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
       activeTab: { title: 'Cloudflare Workers', url: 'https://workers.cloudflare.com/' },
       fetchHandler: async () =>
         jsonResponse(
-          {
-            id: 10,
+          makeBookmark({
             title: 'Cloudflare Workers - Docs',
             url: 'https://workers.cloudflare.com/',
-            categoryId: null,
-          },
+          }),
           201,
         ),
     });
 
     await mountPopup(document, env);
 
-    // 打开弹窗绝不发起预请求
+    // 打开弹窗绝不发起预请求且自动聚焦标题输入框支持回车提交
     expect(fetchMock).not.toHaveBeenCalled();
-
-    const titleInput = document.querySelector<HTMLInputElement>('#bookmark-title')!;
-    const urlInput = document.querySelector<HTMLInputElement>('#bookmark-url')!;
+    const titleInput = getInputByLabel('标题');
+    const urlInput = getInputByLabel('网址');
     expect(titleInput.value).toBe('Cloudflare Workers');
     expect(urlInput.value).toBe('https://workers.cloudflare.com/');
+    expect(document.activeElement).toBe(titleInput);
 
     setInputValue(titleInput, 'Cloudflare Workers - Docs');
-    submitForm(document.querySelector<HTMLFormElement>('[data-view="add"] form')!);
+    submitForm(titleInput.form!);
     await flushMicrotasks();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -197,10 +262,11 @@ describe('HonestMan Nav快速添加 Popup', () => {
       url: 'https://workers.cloudflare.com/',
     });
 
-    const successView = document.querySelector<HTMLElement>('[data-view="success"]')!;
-    expect(successView.hidden).toBe(false);
-    expect(successView.textContent).toContain('已添加到未分类 ✓');
-    const siteLink = successView.querySelector<HTMLAnchorElement>('a')!;
+    const siteLink = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(
+      (link) => link.textContent?.trim() === '打开导航站',
+    )!;
+    expect(isVisible(siteLink)).toBe(true);
+    expect(document.body.textContent).toContain('已添加到未分类 ✓');
     expect(siteLink.href).toBe('https://nav.example.com/');
 
     vi.advanceTimersByTime(1100);
@@ -209,26 +275,33 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(closeWindow).toHaveBeenCalledTimes(1);
   });
 
-  it('成功提示期间悬停或交互取消自动关闭，按 Esc 立即关闭弹窗', async () => {
+  it('成功提示期间移动光标或交互取消自动关闭，按 Esc 立即关闭弹窗', async () => {
     vi.useFakeTimers();
     const { env, closeWindow } = createFakeEnv({
       initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
       activeTab: { title: '', url: 'https://docs.example.com/guide' },
-      fetchHandler: async () => jsonResponse({ id: 11 }, 201),
+      fetchHandler: async () =>
+        jsonResponse(
+          makeBookmark({
+            id: 11,
+            title: 'docs.example.com',
+            url: 'https://docs.example.com/guide',
+          }),
+          201,
+        ),
     });
 
     await mountPopup(document, env);
 
+    const titleInput = getInputByLabel('标题');
     // 网页标题为空时回退至主机名
-    expect(document.querySelector<HTMLInputElement>('#bookmark-title')!.value).toBe(
-      'docs.example.com',
-    );
+    expect(titleInput.value).toBe('docs.example.com');
 
-    submitForm(document.querySelector<HTMLFormElement>('[data-view="add"] form')!);
+    submitForm(titleInput.form!);
     await flushMicrotasks();
 
-    // 悬停取消自动关闭
-    document.body.dispatchEvent(new Event('pointerenter', { bubbles: true }));
+    // 即使鼠标点击提交时指针已在弹窗内，移动指针即可取消自动关闭
+    document.body.dispatchEvent(new Event('pointermove', { bubbles: true }));
     vi.advanceTimersByTime(3000);
     expect(closeWindow).not.toHaveBeenCalled();
 
@@ -237,12 +310,13 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(closeWindow).toHaveBeenCalledTimes(1);
   });
 
-  it('正确处理 409 重复提示、401 令牌失效引导重配与网络异常保留输入', async () => {
-    let mode: '409' | '401' | 'network' = '409';
+  it('正确处理 409 重复提示、401 令牌失效引导重配、网络异常与请求超时保留输入', async () => {
+    vi.useFakeTimers();
+    let mode: '409' | '401' | 'network' | 'timeout' = '409';
     const { env } = createFakeEnv({
       initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
       activeTab: { title: 'My Site', url: 'https://dup.example.com' },
-      fetchHandler: async () => {
+      fetchHandler: async (_input, init) => {
         if (mode === '409') {
           return jsonResponse(
             { error: { code: 'conflict', message: '未分类中已存在相同网址' } },
@@ -255,14 +329,21 @@ describe('HonestMan Nav快速添加 Popup', () => {
             401,
           );
         }
+        if (mode === 'timeout') {
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => {
+              reject(new DOMException('The operation was aborted', 'AbortError'));
+            });
+          });
+        }
         throw new TypeError('Failed to fetch');
       },
     });
 
     await mountPopup(document, env);
-    const addForm = document.querySelector<HTMLFormElement>('[data-view="add"] form')!;
-    const titleInput = document.querySelector<HTMLInputElement>('#bookmark-title')!;
-    const urlInput = document.querySelector<HTMLInputElement>('#bookmark-url')!;
+    const titleInput = getInputByLabel('标题');
+    const urlInput = getInputByLabel('网址');
+    const addForm = titleInput.form!;
 
     // 409 重复
     submitForm(addForm);
@@ -279,36 +360,54 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(titleInput.value).toBe('My Site');
     expect(urlInput.value).toBe('https://dup.example.com');
 
+    // 请求超时后自动中止并保留输入
+    mode = 'timeout';
+    submitForm(addForm);
+    vi.advanceTimersByTime(10_100);
+    await flushMicrotasks();
+    expect(document.body.textContent).toContain('超时');
+    expect(getButton('添加到未分类').disabled).toBe(false);
+    expect(titleInput.value).toBe('My Site');
+    expect(urlInput.value).toBe('https://dup.example.com');
+
     // 401 令牌失效并提供直达配置视图按钮
     mode = '401';
     submitForm(addForm);
     await flushMicrotasks();
     expect(document.body.textContent).toContain('扩展令牌已失效');
-    const reconfigBtn = document.querySelector<HTMLButtonElement>('[data-action="open-config"]')!;
-    expect(reconfigBtn).not.toBeNull();
-    expect(reconfigBtn.hidden).toBe(false);
+    const reconfigBtn = getButton('前往重新配置');
+    expect(isVisible(reconfigBtn)).toBe(true);
     reconfigBtn.click();
-    expect(document.querySelector<HTMLElement>('[data-view="config"]')!.hidden).toBe(false);
+    expect(isVisible(getInputByLabel('导航站地址'))).toBe(true);
   });
 
-  it('非 http(s) 页面留空并提示，允许用户手动粘贴合法 http(s) 网址后提交', async () => {
+  it('非 http(s) 页面留空并聚焦网址输入框，允许用户手动粘贴合法 http(s) 网址后提交', async () => {
     const { env, fetchMock } = createFakeEnv({
       initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
       activeTab: { title: 'Settings', url: 'chrome://settings/extensions' },
-      fetchHandler: async () => jsonResponse({ id: 22 }, 201),
+      fetchHandler: async () =>
+        jsonResponse(
+          makeBookmark({
+            id: 22,
+            title: '手动收藏',
+            url: 'https://manual.example.com/article',
+          }),
+          201,
+        ),
     });
 
     await mountPopup(document, env);
 
-    const titleInput = document.querySelector<HTMLInputElement>('#bookmark-title')!;
-    const urlInput = document.querySelector<HTMLInputElement>('#bookmark-url')!;
+    const titleInput = getInputByLabel('标题');
+    const urlInput = getInputByLabel('网址');
     expect(titleInput.value).toBe('');
     expect(urlInput.value).toBe('');
+    expect(document.activeElement).toBe(urlInput);
     expect(document.body.textContent).toContain('无法自动读取当前页面');
 
     setInputValue(titleInput, '手动收藏');
     setInputValue(urlInput, 'https://manual.example.com/article');
-    submitForm(document.querySelector<HTMLFormElement>('[data-view="add"] form')!);
+    submitForm(titleInput.form!);
     await flushMicrotasks();
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -316,6 +415,96 @@ describe('HonestMan Nav快速添加 Popup', () => {
       title: '手动收藏',
       url: 'https://manual.example.com/article',
     });
-    expect(document.querySelector<HTMLElement>('[data-view="success"]')!.hidden).toBe(false);
+    const siteLink = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(
+      (link) => link.textContent?.trim() === '打开导航站',
+    )!;
+    expect(isVisible(siteLink)).toBe(true);
+  });
+
+  it('浏览器适配层同时兼容 Firefox Promise-only browser.*（拒绝额外回调参数）与 Chromium 回调式 chrome.*', async () => {
+    // 1. Firefox: browser.* 仅接受单参数并返回 Promise，若传入回调会抛 TypeError
+    const firefoxStore: Record<string, unknown> = {};
+    (globalThis as Record<string, unknown>).browser = {
+      tabs: {
+        query(...args: unknown[]) {
+          if (args.length !== 1) throw new TypeError('Incorrect argument types for tabs.query');
+          return Promise.resolve([{ title: 'Mozilla', url: 'https://www.mozilla.org/' }]);
+        },
+      },
+      storage: {
+        local: {
+          get(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Incorrect argument types for storage.get');
+            const key = String(args[0]);
+            return Promise.resolve({ [key]: firefoxStore[key] });
+          },
+          set(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Incorrect argument types for storage.set');
+            Object.assign(firefoxStore, args[0] as Record<string, unknown>);
+            return Promise.resolve();
+          },
+          remove(...args: unknown[]) {
+            if (args.length !== 1)
+              throw new TypeError('Incorrect argument types for storage.remove');
+            delete firefoxStore[String(args[0])];
+            return Promise.resolve();
+          },
+        },
+      },
+    };
+
+    const ffEnv = createBrowserEnvironment();
+    expect(await ffEnv.getActiveTab()).toEqual({
+      title: 'Mozilla',
+      url: 'https://www.mozilla.org/',
+    });
+    expect(await ffEnv.loadConfig()).toBeNull();
+    await ffEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_ff_token' });
+    expect(await ffEnv.loadConfig()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: 'hmn_ff_token',
+    });
+    await ffEnv.clearConfig();
+    expect(await ffEnv.loadConfig()).toBeNull();
+
+    // 2. Chromium: chrome.* 回调风格 API
+    delete (globalThis as Record<string, unknown>).browser;
+    const chromeStore: Record<string, unknown> = {};
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {},
+      tabs: {
+        query(_query: unknown, cb: (tabs: unknown[]) => void) {
+          cb([{ title: 'Chromium', url: 'https://www.chromium.org/' }]);
+        },
+      },
+      storage: {
+        local: {
+          get(key: string, cb: (items: Record<string, unknown>) => void) {
+            cb({ [key]: chromeStore[key] });
+          },
+          set(items: Record<string, unknown>, cb: () => void) {
+            Object.assign(chromeStore, items);
+            cb();
+          },
+          remove(key: string, cb: () => void) {
+            delete chromeStore[key];
+            cb();
+          },
+        },
+      },
+    };
+
+    const crEnv = createBrowserEnvironment();
+    expect(await crEnv.getActiveTab()).toEqual({
+      title: 'Chromium',
+      url: 'https://www.chromium.org/',
+    });
+    await crEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_cr_token' });
+    expect(await crEnv.loadConfig()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: 'hmn_cr_token',
+    });
+    await crEnv.clearConfig();
+    expect(await crEnv.loadConfig()).toBeNull();
   });
 });

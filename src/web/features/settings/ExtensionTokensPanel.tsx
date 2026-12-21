@@ -11,7 +11,7 @@ import { pushToast } from '@/components/ui/toast';
 import { useAuthContext } from '@/features/auth/useAuthContext';
 
 function isAbortError(error: unknown): boolean {
-  return error instanceof DOMException && error.name === 'AbortError';
+  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
 }
 
 export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }) {
@@ -19,6 +19,8 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
   const authRef = useRef(auth);
   authRef.current = auth;
   const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const refreshControllerRef = useRef<AbortController | null>(null);
 
   const [tokens, setTokens] = useState<ApiToken[]>([]);
   const [loading, setLoading] = useState(false);
@@ -33,33 +35,43 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      refreshControllerRef.current?.abort();
     };
   }, []);
 
-  const refreshTokens = useCallback(async (signal?: AbortSignal) => {
+  const refreshTokens = useCallback(async () => {
     if (!mountedRef.current) return;
+    refreshControllerRef.current?.abort();
+    const controller = new AbortController();
+    refreshControllerRef.current = controller;
+    const seq = ++requestSeqRef.current;
+
     setLoading(true);
     setError(null);
     try {
-      const next = await api.getApiTokens(signal);
-      if (signal?.aborted || !mountedRef.current) return;
+      const next = await api.getApiTokens(controller.signal);
+      if (controller.signal.aborted || !mountedRef.current || seq !== requestSeqRef.current) return;
       setTokens(next);
     } catch (caught) {
-      if (isAbortError(caught) || signal?.aborted || !mountedRef.current) return;
+      if (isAbortError(caught) || controller.signal.aborted || !mountedRef.current) return;
+      if (seq !== requestSeqRef.current) return;
       if (caught instanceof ApiError && caught.status === 401) {
         await authRef.current.logout();
         return;
       }
       setError(caught instanceof Error ? caught.message : '扩展令牌加载失败');
     } finally {
-      if (!signal?.aborted && mountedRef.current) setLoading(false);
+      if (!controller.signal.aborted && mountedRef.current && seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    void refreshTokens(controller.signal);
-    return () => controller.abort();
+    void refreshTokens();
+    return () => {
+      refreshControllerRef.current?.abort();
+    };
   }, [refreshTokens, refreshKey]);
 
   async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
@@ -76,6 +88,10 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
     try {
       const created = await api.createApiToken(trimmed);
       if (!mountedRef.current) return;
+      // 作废任何早于本次创建的在途列表查询，避免旧响应覆盖刚创建的令牌
+      refreshControllerRef.current?.abort();
+      requestSeqRef.current += 1;
+      setLoading(false);
       setCreatedSecret(created);
       setName('');
       setTokens((prev) => [created.item, ...prev.filter((item) => item.id !== created.item.id)]);

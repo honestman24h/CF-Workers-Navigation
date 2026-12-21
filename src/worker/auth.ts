@@ -122,9 +122,18 @@ export async function hmacSignWithPurpose(
   return hmacSign(`${purpose}:${secret}`, payload, byteLength);
 }
 
-async function hashSessionToken(token: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function scheduleBackground(c: Context<AppEnv>, task: Promise<unknown>) {
+  const safeTask = task.catch(() => {});
+  try {
+    c.executionCtx.waitUntil(safeTask);
+  } catch {
+    await safeTask;
+  }
 }
 
 export function formatSessionLocation(cf: unknown): string | null {
@@ -164,7 +173,7 @@ export async function createSession(
     db.delete(authSessions).where(lt(authSessions.expiresAt, now)),
     db.insert(authSessions).values({
       id,
-      tokenHash: await hashSessionToken(token),
+      tokenHash: await sha256Hex(token),
       userAgent: options.userAgent?.slice(0, 512) ?? null,
       ip: options.ip?.trim().slice(0, 128) || 'local',
       location: options.location?.trim().slice(0, 256) || null,
@@ -213,7 +222,7 @@ async function verifySessionToken(
     .where(and(eq(authSessions.id, id), gt(authSessions.expiresAt, now)))
     .limit(1);
   const row = rows[0];
-  if (!row || row.expiresAt !== expiresAt || row.tokenHash !== (await hashSessionToken(token)))
+  if (!row || row.expiresAt !== expiresAt || row.tokenHash !== (await sha256Hex(token)))
     return null;
   return { id, persistent: row.persistent, lastSeenAt: row.lastSeenAt };
 }
@@ -278,7 +287,7 @@ export async function createApiToken(
   crypto.getRandomValues(randomBytes);
   const token = `${API_TOKEN_PREFIX}${toBase64Url(randomBytes)}`;
   const tokenPrefix = `${token.slice(0, 12)}...`;
-  const tokenHash = await hashSessionToken(token);
+  const tokenHash = await sha256Hex(token);
   await getDb(env).insert(apiTokens).values({
     id,
     name,
@@ -333,7 +342,7 @@ async function verifyApiToken(
 ): Promise<{ id: string; lastUsedAt: number } | null> {
   if (!getAdminPassword(env)) return null;
   if (!rawToken.startsWith(API_TOKEN_PREFIX)) return null;
-  const tokenHash = await hashSessionToken(rawToken);
+  const tokenHash = await sha256Hex(rawToken);
   const rows = await getDb(env)
     .select({
       id: apiTokens.id,
@@ -402,18 +411,12 @@ export const authContext = createMiddleware<AppEnv>(async (c, next) => {
       if (apiToken) {
         c.set('authed', true);
         c.set('authMethod', 'token');
-        c.set('apiTokenId', apiToken.id);
         const now = Math.floor(Date.now() / 1000);
         if (
           apiToken.lastUsedAt === 0 ||
           now - apiToken.lastUsedAt >= API_TOKEN_TOUCH_INTERVAL_SECONDS
         ) {
-          const touch = touchApiTokenLastUsed(c.env, apiToken.id, now).catch(() => {});
-          try {
-            c.executionCtx.waitUntil(touch);
-          } catch {
-            await touch;
-          }
+          await scheduleBackground(c, touchApiTokenLastUsed(c.env, apiToken.id, now));
         }
       }
     }
@@ -431,12 +434,7 @@ export const authContext = createMiddleware<AppEnv>(async (c, next) => {
         c.set('sessionPersistent', session.persistent);
         const now = Math.floor(Date.now() / 1000);
         if (now - session.lastSeenAt >= SESSION_TOUCH_INTERVAL_SECONDS) {
-          const touch = touchSessionLastSeen(c.env, session.id, now).catch(() => {});
-          try {
-            c.executionCtx.waitUntil(touch);
-          } catch {
-            await touch;
-          }
+          await scheduleBackground(c, touchSessionLastSeen(c.env, session.id, now));
         }
       }
     }

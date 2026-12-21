@@ -16,7 +16,6 @@ export type Variables = {
   authMethod: AuthMethod;
   hasBearerAuth: boolean;
   sessionId?: string;
-  apiTokenId?: string;
   sessionPersistent: boolean;
   db: Db;
   iconSigner: IconProxySigner;

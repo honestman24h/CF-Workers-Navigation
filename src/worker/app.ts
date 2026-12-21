@@ -40,7 +40,11 @@ api.route('/settings', settingsRoutes);
 api.route('/snapshot', snapshotRoutes);
 api.route('/transfer', transferRoutes);
 
-const EXTENSION_CORS_PATHS = new Set([`${API_V1_PREFIX}/auth/me`, `${API_V1_PREFIX}/bookmarks`]);
+const EXTENSION_ALLOWED_ROUTES = new Map<string, string>([
+  [`${API_V1_PREFIX}/auth/me`, 'GET'],
+  [`${API_V1_PREFIX}/bookmarks`, 'POST'],
+]);
+const EXTENSION_CORS_ALLOW_METHODS = `${[...new Set(EXTENSION_ALLOWED_ROUTES.values()), 'OPTIONS'].join(', ')}`;
 const EXTENSION_ORIGIN_PATTERN = /^(?:chrome|moz)-extension:\/\/[a-z0-9._-]+$/i;
 
 function normalizePath(url: string): string {
@@ -51,16 +55,13 @@ function isExtensionOrigin(origin: string | undefined): origin is string {
   return Boolean(origin && EXTENSION_ORIGIN_PATTERN.test(origin));
 }
 
-function isExtensionTokenAllowed(method: string, path: string): boolean {
-  return (
-    (method === 'GET' && path === `${API_V1_PREFIX}/auth/me`) ||
-    (method === 'POST' && path === `${API_V1_PREFIX}/bookmarks`)
-  );
+function isExtensionRouteMethodAllowed(method: string, path: string): boolean {
+  return EXTENSION_ALLOWED_ROUTES.get(path) === method;
 }
 
 function applyExtensionCorsHeaders(c: Context<AppEnv>): string | undefined {
   const path = normalizePath(c.req.url);
-  if (!EXTENSION_CORS_PATHS.has(path)) return undefined;
+  if (!EXTENSION_ALLOWED_ROUTES.has(path)) return undefined;
   const origin = c.req.header('Origin')?.trim();
   c.header('Vary', 'Origin');
   if (!isExtensionOrigin(origin)) return undefined;
@@ -92,7 +93,7 @@ app.use('*', async (c, next) => {
 app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   const extensionOrigin = applyExtensionCorsHeaders(c);
   if (extensionOrigin && c.req.method.toUpperCase() === 'OPTIONS') {
-    c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    c.header('Access-Control-Allow-Methods', EXTENSION_CORS_ALLOW_METHODS);
     c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
     c.header('Access-Control-Max-Age', '86400');
     return c.body(null, 204);
@@ -112,8 +113,12 @@ app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
   if (!isSafeMethod) {
     c.header('Vary', 'Origin, Sec-Fetch-Site');
+    const path = normalizePath(c.req.url);
     const origin = c.req.header('Origin')?.trim();
-    const bypassCsrf = c.get('hasBearerAuth') && isExtensionOrigin(origin);
+    const bypassCsrf =
+      c.get('hasBearerAuth') &&
+      isExtensionOrigin(origin) &&
+      isExtensionRouteMethodAllowed(method, path);
     if (!bypassCsrf) {
       const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
       if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
@@ -135,7 +140,7 @@ app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   const method = c.req.method.toUpperCase();
   const path = normalizePath(c.req.url);
   if (c.get('authMethod') === 'token') {
-    if (!isExtensionTokenAllowed(method, path)) {
+    if (!isExtensionRouteMethodAllowed(method, path)) {
       return jsonError(c, 403, 'forbidden', 'Extension token is not permitted for this endpoint');
     }
     await next();
@@ -149,6 +154,9 @@ app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
     return;
   }
   if (path === `${API_V1_PREFIX}/auth/login` || path === `${API_V1_PREFIX}/auth/logout`) {
+    if (c.get('hasBearerAuth')) {
+      return jsonError(c, 401, 'unauthorized', 'Authentication required');
+    }
     await next();
     return;
   }

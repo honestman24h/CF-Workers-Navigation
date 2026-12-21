@@ -1,13 +1,17 @@
 import type { Bookmark, BookmarkInput } from '@shared/api/types';
 import type { ApiErrorShape } from '@shared/errors';
 
-import type { ExtensionEnvironment } from './browser';
+import type { ExtensionConfig, ExtensionEnvironment } from './browser';
 
 import { ENDPOINTS, joinUrl } from '@shared/api/endpoints';
+
+const REQUEST_TIMEOUT_MS = 10_000;
 
 export type ApiCallResult<T> =
   | { ok: true; data: T }
   | { ok: false; status: number; code?: string; message: string };
+
+type RequestEnv = Pick<ExtensionEnvironment, 'fetch' | 'setTimeout' | 'clearTimeout'>;
 
 async function readJsonSafely<T>(response: Response): Promise<T | null> {
   const contentType = response.headers.get('Content-Type') ?? '';
@@ -19,30 +23,54 @@ async function readJsonSafely<T>(response: Response): Promise<T | null> {
   }
 }
 
+async function fetchWithTimeout(
+  env: RequestEnv,
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = env.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await env.fetch(url, {
+      ...init,
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+  } finally {
+    env.clearTimeout(timer);
+  }
+}
+
 export async function verifyConnection(
-  env: Pick<ExtensionEnvironment, 'fetch'>,
-  siteUrl: string,
-  token: string,
+  env: RequestEnv,
+  config: ExtensionConfig,
 ): Promise<ApiCallResult<{ ok: true }>> {
   let response: Response;
   try {
-    response = await env.fetch(joinUrl(siteUrl, ENDPOINTS.authMe), {
+    response = await fetchWithTimeout(env, joinUrl(config.siteUrl, ENDPOINTS.authMe), {
       method: 'GET',
-      credentials: 'omit',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${config.token}`,
       },
     });
   } catch {
     return {
       ok: false,
       status: 0,
-      message: '无法连接到导航站，请检查站点地址与网络连接',
+      message: '无法连接到导航站或请求超时，请检查站点地址与网络连接',
     };
   }
 
   if (response.ok) {
-    return { ok: true, data: { ok: true } };
+    const body = await readJsonSafely<{ ok?: unknown }>(response);
+    if (body && body.ok === true) {
+      return { ok: true, data: { ok: true } };
+    }
+    return {
+      ok: false,
+      status: response.status,
+      message: '目标地址不是有效的导航站 API，请检查站点地址',
+    };
   }
 
   const shape = await readJsonSafely<ApiErrorShape>(response);
@@ -72,18 +100,16 @@ export async function verifyConnection(
 }
 
 export async function submitBookmark(
-  env: Pick<ExtensionEnvironment, 'fetch'>,
-  siteUrl: string,
-  token: string,
+  env: RequestEnv,
+  config: ExtensionConfig,
   input: Pick<BookmarkInput, 'title' | 'url'>,
 ): Promise<ApiCallResult<Bookmark>> {
   let response: Response;
   try {
-    response = await env.fetch(joinUrl(siteUrl, ENDPOINTS.bookmarks), {
+    response = await fetchWithTimeout(env, joinUrl(config.siteUrl, ENDPOINTS.bookmarks), {
       method: 'POST',
-      credentials: 'omit',
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
@@ -101,7 +127,7 @@ export async function submitBookmark(
 
   if (response.ok) {
     const bookmark = await readJsonSafely<Bookmark>(response);
-    if (bookmark) {
+    if (bookmark && typeof bookmark.id === 'number') {
       return { ok: true, data: bookmark };
     }
     return {

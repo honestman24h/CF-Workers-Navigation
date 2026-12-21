@@ -1,35 +1,22 @@
 import { z } from 'zod';
 
-// eslint-disable-next-line no-control-regex
-const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/;
+import { hasControlCharacters, isHttpUrl, MAX_HTTP_URL_LENGTH } from '../shared/url';
 
-export function hasControlCharacters(value: string): boolean {
-  return CONTROL_CHAR_PATTERN.test(value);
-}
+export { hasControlCharacters, isHttpUrl };
 
 export function stripControlCharacters(value: string): string {
   // eslint-disable-next-line no-control-regex
   return value.replace(/[\u0000-\u001f\u007f]+/g, ' ');
 }
 
-export function isHttpUrl(value: string): boolean {
-  if (!value || hasControlCharacters(value)) return false;
-  try {
-    const parsed = new URL(value);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
-  } catch {
-    return false;
-  }
-}
-
-export function httpUrlSchema(maxLength = 2048) {
+export function httpUrlSchema(maxLength = MAX_HTTP_URL_LENGTH) {
   return z
     .string()
     .trim()
     .max(maxLength)
     .refine((value) => !hasControlCharacters(value), 'URL must not contain control characters')
     .url()
-    .refine(isHttpUrl, 'URL must use http or https');
+    .refine((value) => isHttpUrl(value, maxLength), 'URL must use http or https');
 }
 
 function parseIpv4(hostname: string): [number, number, number, number] | null {

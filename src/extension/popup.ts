@@ -78,6 +78,18 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     addFeedbackBox.hidden = false;
   }
 
+  function focusCurrentView() {
+    if (currentView === 'config') {
+      siteUrlInput.focus();
+    } else if (currentView === 'add') {
+      if (urlInput.value.trim()) {
+        titleInput.focus();
+      } else {
+        urlInput.focus();
+      }
+    }
+  }
+
   function setView(view: 'config' | 'add' | 'success') {
     currentView = view;
     if (view !== 'success') cancelAutoClose();
@@ -97,6 +109,8 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       toggleConfigBtn.hidden = true;
       clearConfigBtn.hidden = true;
     }
+
+    focusCurrentView();
   }
 
   async function initActiveTab() {
@@ -131,8 +145,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     if (busy) return;
     if (currentView === 'config' && currentConfig) {
       showAddFeedback(null);
-      setView('add');
-      void initActiveTab();
+      void initActiveTab().then(() => setView('add'));
     } else {
       openConfigView();
     }
@@ -173,22 +186,23 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       return;
     }
 
+    const candidateConfig: ExtensionConfig = {
+      siteUrl: normalizedOrigin,
+      token: trimmedToken,
+    };
+
     busy = true;
     configSubmitBtn.disabled = true;
     configSubmitBtn.textContent = '验证中…';
     showConfigFeedback(null);
     try {
-      const check = await verifyConnection(env, normalizedOrigin, trimmedToken);
+      const check = await verifyConnection(env, candidateConfig);
       if (!check.ok) {
         showConfigFeedback(check.message);
         return;
       }
-      const nextConfig: ExtensionConfig = {
-        siteUrl: normalizedOrigin,
-        token: trimmedToken,
-      };
-      await env.saveConfig(nextConfig);
-      currentConfig = nextConfig;
+      await env.saveConfig(candidateConfig);
+      currentConfig = candidateConfig;
       showConfigFeedback(null);
       showAddFeedback(null);
       await initActiveTab();
@@ -218,7 +232,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     addSubmitBtn.textContent = '添加中…';
     showAddFeedback(null);
     try {
-      const result = await submitBookmark(env, currentConfig.siteUrl, currentConfig.token, {
+      const result = await submitBookmark(env, currentConfig, {
         title: trimmedTitle,
         url: trimmedUrl,
       });
@@ -267,6 +281,8 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   doc.addEventListener('keydown', onKeyDown);
   doc.body.addEventListener('pointerenter', onUserInteraction);
   doc.body.addEventListener('mouseenter', onUserInteraction);
+  doc.body.addEventListener('pointermove', onUserInteraction);
+  doc.body.addEventListener('mousemove', onUserInteraction);
   doc.body.addEventListener('pointerdown', onUserInteraction);
   doc.body.addEventListener('focusin', onUserInteraction);
 
@@ -290,6 +306,8 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     doc.removeEventListener('keydown', onKeyDown);
     doc.body.removeEventListener('pointerenter', onUserInteraction);
     doc.body.removeEventListener('mouseenter', onUserInteraction);
+    doc.body.removeEventListener('pointermove', onUserInteraction);
+    doc.body.removeEventListener('mousemove', onUserInteraction);
     doc.body.removeEventListener('pointerdown', onUserInteraction);
     doc.body.removeEventListener('focusin', onUserInteraction);
   };

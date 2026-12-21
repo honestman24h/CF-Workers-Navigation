@@ -33,6 +33,11 @@ describe('extension build artifacts and MV3 manifest contract', () => {
           expect(existsSync(path.join(dir, rel)), `Missing ${target}/${rel}`).toBe(true);
         }
 
+        // 128px 图标须为有效 PNG 且含实际品牌字标笔画（非纯白空白块）
+        const icon128 = readFileSync(path.join(dir, 'icons/icon-128.png'));
+        expect(icon128.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+        expect(icon128.length).toBeGreaterThan(800);
+
         const zipPath = result.zips[target];
         expect(existsSync(zipPath), `Missing zip ${zipPath}`).toBe(true);
         const zipBuf = readFileSync(zipPath);

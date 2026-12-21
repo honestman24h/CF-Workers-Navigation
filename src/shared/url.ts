@@ -1,3 +1,27 @@
+export const MAX_HTTP_URL_LENGTH = 2048;
+
+export function hasControlCharacters(value: string): boolean {
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) return true;
+  }
+  return false;
+}
+
+function parseHttpUrl(raw: string, maxLength = MAX_HTTP_URL_LENGTH): URL | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > maxLength || hasControlCharacters(trimmed)) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 /** 规范化网址用于同分类查重与跨端「是否在常用中」匹配。 */
 export function normalizeUrl(raw: string): string {
   try {
@@ -12,31 +36,12 @@ export function normalizeUrl(raw: string): string {
   }
 }
 
-/** 校验给定字符串是否为合法的 http(s) 绝对网址。 */
-export function isHttpUrl(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (!trimmed) return false;
-  try {
-    const parsed = new URL(trimmed);
-    return (
-      (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.hostname)
-    );
-  } catch {
-    return false;
-  }
+/** 跨端统一校验合法的 http(s) 绝对网址（无控制字符、含主机名且不超过长度上限）。 */
+export function isHttpUrl(raw: string, maxLength = MAX_HTTP_URL_LENGTH): boolean {
+  return parseHttpUrl(raw, maxLength) !== null;
 }
 
 /** 校验并归一化自部署导航站根来源（去掉尾部斜杠、路径、查询串与哈希）。 */
 export function normalizeSiteOrigin(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  try {
-    const parsed = new URL(trimmed);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
-      return null;
-    }
-    return parsed.origin;
-  } catch {
-    return null;
-  }
+  return parseHttpUrl(raw)?.origin ?? null;
 }
