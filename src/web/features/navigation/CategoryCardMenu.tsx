@@ -66,7 +66,7 @@ export function CategoryCardMenu({
             aria-label={`菜单：${category.name}`}
             className="front-surface glass-surface overlay-popup w-44 max-w-[calc(100dvw-1.5rem)] origin-(--transform-origin) rounded-2xl border border-border/80 bg-popover/96 p-1.5 text-popover-foreground shadow-xl outline-none"
           >
-            {category.parentId === null && onCreateChild ? (
+            {!isSystemCommon && category.parentId === null && onCreateChild ? (
               <Menu.Item
                 disabled={disabled}
                 className={menuItemClass}

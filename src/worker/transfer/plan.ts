@@ -1,4 +1,5 @@
 import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
+import type { ViewDensity } from '../../shared/theme';
 
 import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } from './types';
 
@@ -56,8 +57,14 @@ export type PlannedCategoryCreate = {
   nameKey: string;
   parentRef: CategoryRef | null;
   icon: string | null;
+  viewMode: ViewDensity;
   sortOrder: number;
   visibility: Visibility;
+};
+
+export type PlannedCategoryViewModeUpdate = {
+  id: number;
+  viewMode: ViewDensity;
 };
 
 export type PlannedBookmarkInsert = {
@@ -85,6 +92,7 @@ export type PlannedBookmarkUpdate = {
 
 export type TransferImportPlan = {
   categoryWaves: PlannedCategoryCreate[][];
+  categoryViewModeUpdates: PlannedCategoryViewModeUpdate[];
   bookmarkInserts: PlannedBookmarkInsert[];
   bookmarkUpdates: PlannedBookmarkUpdate[];
   settingsUpdate: Partial<Settings> | null;
@@ -96,6 +104,7 @@ type NormalizedBackupCategory = {
   slug: string;
   nameKey: string;
   icon: string | null;
+  viewMode?: ViewDensity;
   parentSlug: string | null;
   visibility: Visibility;
   sortOrder?: number;
@@ -126,6 +135,9 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
       nameKey: resolvedNameKey,
       visibility: raw.visibility ?? 'private',
       icon: raw.icon ?? null,
+      ...(raw.viewMode === 'compact' || raw.viewMode === 'comfortable'
+        ? { viewMode: raw.viewMode }
+        : {}),
       parentSlug: rawParentSlug
         ? sliceCodePoints(slugify(rawParentSlug), MAX_SLUG_LENGTH) || null
         : null,
@@ -434,9 +446,17 @@ export function planTransferImport(
 
   const plannedBySiblingKey = new Map<string, PlannedCategoryCreate>();
   const categoryWaves: PlannedCategoryCreate[][] = [];
+  const categoryViewModeUpdates: PlannedCategoryViewModeUpdate[] = [];
   const resolvedBackupSlugs = new Set<string>();
   if (backupCommonSlug && existingCommon) {
     resolvedBackupSlugs.add(backupCommonSlug);
+    const commonBackupEntry = flattenedBackupEntries.get(backupCommonSlug);
+    if (commonBackupEntry?.viewMode) {
+      categoryViewModeUpdates.push({
+        id: existingCommon.id,
+        viewMode: commonBackupEntry.viewMode,
+      });
+    }
   }
 
   let remaining = orderedEntries.filter((entry) => !resolvedBackupSlugs.has(entry.slug));
@@ -477,11 +497,21 @@ export function planTransferImport(
     const waveCreates: PlannedCategoryCreate[] = [];
 
     for (const entry of waveEntries) {
-      const parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
+      let parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
+      let promotedOutOfCommon = false;
+      if (existingCommon && parentRef?.kind === 'existing' && parentRef.id === existingCommon.id) {
+        // 「常用」不允许包含子分类：旧备份中挂载在其下的分类自动提升为一级分类并固化权限。
+        parentRef = null;
+        promotedOutOfCommon = true;
+        summary.categoriesFlattened += 1;
+      }
       const sibKey = siblingKey(parentRef, entry.nameKey);
       const existingMatch = existingBySiblingKey.get(sibKey);
       if (existingMatch) {
         slugToRef.set(entry.slug, { kind: 'existing', id: existingMatch.id });
+        if (entry.viewMode && existingMatch.parentId === null) {
+          categoryViewModeUpdates.push({ id: existingMatch.id, viewMode: entry.viewMode });
+        }
         resolvedBackupSlugs.add(entry.slug);
         continue;
       }
@@ -495,7 +525,14 @@ export function planTransferImport(
       const parentRefKey = categoryRefKey(parentRef);
       const parentEff: Visibility =
         parentRef !== null ? (refToEffectiveVisibility.get(parentRefKey) ?? 'public') : 'public';
+      const commonEff: Visibility =
+        promotedOutOfCommon && existingCommon
+          ? (refToEffectiveVisibility.get(
+              categoryRefKey({ kind: 'existing', id: existingCommon.id }),
+            ) ?? 'public')
+          : 'public';
       const sourceEff: Visibility =
+        commonEff === 'private' ||
         backupDepthHierarchy.get(`backup:${entry.slug}`)?.effectiveVisibility === 'private' ||
         backupEffectiveVisibility.get(entry.slug) === 'private'
           ? 'private'
@@ -520,6 +557,7 @@ export function planTransferImport(
         nameKey: entry.nameKey,
         parentRef,
         icon: entry.icon,
+        viewMode: entry.viewMode ?? 'comfortable',
         sortOrder,
         visibility: solidifiedVisibility,
       };
@@ -663,6 +701,7 @@ export function planTransferImport(
 
   return {
     categoryWaves,
+    categoryViewModeUpdates,
     bookmarkInserts,
     bookmarkUpdates,
     settingsUpdate,

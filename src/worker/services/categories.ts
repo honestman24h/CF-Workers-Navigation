@@ -4,6 +4,7 @@ import type {
   CategorySystemKey,
   Visibility,
 } from '../../shared/api/types';
+import type { ViewDensity } from '../../shared/theme';
 import type { Db } from '../types';
 
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -12,6 +13,7 @@ import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
 import {
   CATEGORY_DEPTH_MESSAGE,
   COMMON_CATEGORY_DELETE_MESSAGE,
+  COMMON_CATEGORY_NO_CHILDREN_MESSAGE,
   COMMON_CATEGORY_PARENT_MESSAGE,
 } from '../../shared/category-rules';
 import { categories } from '../schema';
@@ -36,6 +38,7 @@ type CategoryRow = {
   name: string;
   slug: string;
   icon: string | null;
+  view_mode: ViewDensity;
   sort_order: number;
   system_key: CategorySystemKey | null;
   bookmark_count: number;
@@ -50,6 +53,7 @@ function toDto(row: CategoryRow): CategoryDto {
     name: row.name,
     slug: row.slug,
     icon: row.icon,
+    viewMode: row.view_mode === 'compact' ? 'compact' : 'comfortable',
     sortOrder: row.sort_order,
     systemKey: row.system_key ?? null,
     bookmarkCount: Number(row.bookmark_count),
@@ -61,6 +65,7 @@ export type CategoryWrite = {
   name?: string;
   parentId?: number | null;
   icon?: string | null;
+  viewMode?: ViewDensity;
 };
 
 function assertReservedSlug(slug: string): void {
@@ -91,7 +96,7 @@ export function categorySelect(authed = true) {
   return sql`
     SELECT c.id, c.visibility,
       ${joinedCategoryEffectiveVisibility({ category: 'c', parent: 'cp' })} AS effective_visibility,
-      c.parent_id, c.name, c.slug, c.icon, c.sort_order, c.system_key,
+      c.parent_id, c.name, c.slug, c.icon, c.view_mode, c.sort_order, c.system_key,
       COUNT(CASE WHEN b.id IS NOT NULL ${authed ? sql`` : sql`AND ${publicCountCondition}`} THEN 1 END) AS bookmark_count
     FROM categories c
     LEFT JOIN categories cp ON cp.id = c.parent_id
@@ -142,10 +147,13 @@ export async function getCategoryEffectiveVisibility(db: Db, id: number): Promis
 
 async function assertRootParent(db: Db, parentId: number, movingId?: number): Promise<void> {
   const [parent] = await db
-    .select({ parentId: categories.parentId })
+    .select({ parentId: categories.parentId, systemKey: categories.systemKey })
     .from(categories)
     .where(eq(categories.id, parentId));
   if (!parent) throw new ServiceError(404, 'not_found', '分类不存在');
+  if (parent.systemKey === COMMON_SYSTEM_KEY) {
+    throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_NO_CHILDREN_MESSAGE);
+  }
   if (movingId !== undefined && parent.parentId === movingId) {
     throw new ServiceError(400, 'validation_error', '不能移动到自己的子分类内部');
   }
@@ -303,6 +311,7 @@ export async function createCategory(db: Db, input: CategoryInput): Promise<Cate
           nameKey,
           parentId,
           icon: input.icon ?? null,
+          viewMode: input.viewMode ?? 'comfortable',
           sortOrder,
           visibility: input.visibility ?? defaultVisibility,
         })
@@ -402,6 +411,7 @@ export async function updateCategory(
 
   if (input.visibility !== undefined) updates.visibility = input.visibility;
   if (input.icon !== undefined) updates.icon = input.icon;
+  if (input.viewMode !== undefined) updates.viewMode = input.viewMode;
 
   if (Object.keys(updates).length > 0) {
     const maxSlugRetries = needsSlugAllocation ? 3 : 1;

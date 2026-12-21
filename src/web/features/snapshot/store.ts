@@ -1,4 +1,5 @@
 import type { PublicSettings, Settings, SnapshotPayload } from '@shared/api/types';
+import type { ViewDensity } from '@shared/theme';
 
 import { toPublicSettings } from '@shared';
 import { useSyncExternalStore } from 'react';
@@ -282,4 +283,25 @@ export function applySnapshotCategoriesOrder(parentId: number | null, orderedIds
     return a.id - b.id;
   });
   setState({ data: { ...current, categories: nextCategories } });
+}
+
+/** 原地乐观更新整站快照内单个分类的视图模式（卡片 / 图标）。 */
+export function applySnapshotCategoryViewMode(categoryId: number, viewMode: ViewDensity) {
+  const current = state.data;
+  if (!current) return;
+  const nextCategories = current.categories.map((item) =>
+    item.id === categoryId ? { ...item, viewMode } : item,
+  );
+  setState({ data: { ...current, categories: nextCategories } });
+}
+
+/** 原地乐观更新整站快照内「未分类」的视图模式（卡片 / 图标）。 */
+export function applySnapshotUncategorizedViewMode(viewMode: ViewDensity) {
+  const current = state.data;
+  if (!current) return;
+  const nextSettings: PublicSettings = { ...current.settings, uncategorizedViewMode: viewMode };
+  setState({
+    standaloneSettings: nextSettings,
+    data: { ...current, settings: nextSettings },
+  });
 }

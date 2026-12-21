@@ -25,16 +25,16 @@ SPA 仅保留 3 条路由：
 
 Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/0000_init.sql` 维护（含 4 张精简表）：
 
-- `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（全局唯一，用于 URL 与备份引用）、`name_key`（同父级唯一，允许跨目录同名）、`system_key`（仅 `'common'` 或 `NULL`，部分唯一索引）、`icon`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
+- `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（全局唯一，用于 URL 与备份引用）、`name_key`（同父级唯一，允许跨目录同名）、`system_key`（仅 `'common'` 或 `NULL`，部分唯一索引）、`icon`、`view_mode`（`'comfortable'`/`'compact'`，按分类持久化跨浏览器同步的卡片/图标展示模式）、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
   - 分类最多两层，由服务层校验与 SQLite 触发器（`categories_depth_insert` / `categories_depth_update`）双重保护；同父级名称唯一由 `categories_root_name_key_idx` / `categories_child_name_key_idx` 约束。
-  - 初始化/迁移保留一个带 `system_key = 'common'` 的顶层「常用」分类，其名称、图标、排序、可见性与二级子分类能力均与普通一级分类一致，仅由服务层与触发器（`categories_system_protect_delete` / `categories_system_protect_update`）锁定不可删除或降级为子分类，作为书签「添加到常用」的稳定落点。
+  - 初始化/迁移保留一个带 `system_key = 'common'` 的顶层平铺「常用」分类，其名称、图标、视图模式、排序与可见性均与普通一级分类一致，由服务层与触发器（`categories_system_protect_delete` / `categories_system_protect_update` / `categories_common_no_children_*`）锁定不可删除、不可降级且不可包含子分类，前端采用与「未分类」一致的简洁平铺布局，作为书签「添加到常用」的稳定落点。
   - 删除分类要求目录为空（无子分类且无直属书签），非空分类由服务端条件删除与前置校验拒绝并返回 `409 conflict`。
 - `bookmarks`：`id`、`category_id`（可空，删除分类时 `ON DELETE SET NULL` 归入未分类）、`title`、`url`、`url_normalized`、`description`、`icon_url`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
   - 通过部分唯一索引保证同分类与未分类区内 `url_normalized` 不重复。
   - 删除即为二次确认后的硬删除，不包含归档、回收站、标签或 FTS5 虚拟表。
-- `settings`：键值对存储全部跨设备与公开生效的 12 项配置：
+- `settings`：键值对存储全部跨设备与公开生效的 13 项配置：
   - 站点名片：`site_title`、`site_subtitle`
-  - 站点默认外观：`default_palette`、`custom_palette_color`、`background_image_enabled`、`background_image_url`、`bg_blur`、`bg_overlay_opacity`、`glass_strength`
+  - 站点默认外观与视图：`default_palette`、`custom_palette_color`、`background_image_enabled`、`background_image_url`、`bg_blur`、`bg_overlay_opacity`、`glass_strength`、`uncategorized_view_mode`
   - 默认策略：`default_category_visibility`、`default_bookmark_visibility`、`favicon_proxy_enabled`
 - `auth_sessions`：`id`（UUID 主键）、`token_hash`（SHA-256 唯一索引）、`user_agent`、`ip`、`location`、`created_at`、`last_seen_at`、`expires_at`、`persistent`。
 

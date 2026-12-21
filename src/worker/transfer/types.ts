@@ -1,4 +1,5 @@
 import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
+import type { ViewDensity } from '../../shared/theme';
 
 export type TransferBookmark = {
   visibility?: Visibility;
@@ -16,6 +17,7 @@ export type TransferCategory = {
   name: string;
   slug?: string;
   icon?: string | null;
+  viewMode?: ViewDensity;
   parentSlug?: string | null;
   sortOrder?: number;
   systemKey?: CategorySystemKey | null;

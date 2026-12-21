@@ -16,6 +16,7 @@ const categoryInputSchema = z.object({
   name: z.string().trim().min(1).max(40),
   parentId: z.number().int().positive().nullable().optional(),
   icon: z.string().trim().min(1).max(40).nullable().optional(),
+  viewMode: z.enum(['comfortable', 'compact']).optional(),
 });
 
 const categoryUpdateSchema = categoryInputSchema

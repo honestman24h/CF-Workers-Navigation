@@ -1,4 +1,4 @@
-import type { GlassStrength, Palette } from '../theme';
+import type { GlassStrength, Palette, ViewDensity } from '../theme';
 
 /** 跨端 API DTO：Worker 与 Web 的唯一契约。 */
 
@@ -46,6 +46,8 @@ export type Category = {
   name: string;
   slug: string;
   icon: string | null;
+  /** 分类书签展示视图模式（卡片 / 图标），跨设备同步并对访客生效。 */
+  viewMode?: ViewDensity;
   sortOrder: number;
   /** 系统锚点标记（如 'common' 表示系统保留的「常用」分类，不可删除或降级）。 */
   systemKey?: CategorySystemKey | null;
@@ -58,6 +60,7 @@ export type CategoryInput = {
   name: string;
   parentId?: number | null;
   icon?: string | null;
+  viewMode?: ViewDensity;
 };
 
 export type MetadataPreview = {
@@ -104,6 +107,8 @@ export type Settings = {
   bgOverlayOpacity: number;
   /** 液态玻璃通透度档位。 */
   glassStrength: GlassStrength;
+  /** 「未分类」区域的默认书签展示视图模式（卡片 / 图标），跨设备同步。 */
+  uncategorizedViewMode: ViewDensity;
   /** 新建分类默认可见性。 */
   defaultCategoryVisibility: Visibility;
   /** 新建书签默认可见性。 */
@@ -135,6 +140,7 @@ export type PublicSettings = Pick<
   | 'bgBlur'
   | 'bgOverlayOpacity'
   | 'glassStrength'
+  | 'uncategorizedViewMode'
 >;
 
 export type SnapshotPayload = {

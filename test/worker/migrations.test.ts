@@ -21,7 +21,7 @@ describe('4-table database schema and constraints', () => {
       name: string;
     }>();
     expect(categoryCols.results.map((c) => c.name)).toEqual(
-      expect.arrayContaining(['system_key', 'name_key']),
+      expect.arrayContaining(['system_key', 'name_key', 'view_mode']),
     );
 
     const bookmarkCols = await env.DB.prepare('PRAGMA table_info(bookmarks)').all<{
@@ -43,6 +43,8 @@ describe('4-table database schema and constraints', () => {
       `SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name`,
     ).all<{ name: string }>();
     expect(triggers.results.map((t) => t.name)).toEqual([
+      'categories_common_no_children_insert',
+      'categories_common_no_children_update',
       'categories_depth_insert',
       'categories_depth_update',
       'categories_system_protect_delete',
@@ -96,6 +98,18 @@ describe('4-table database schema and constraints', () => {
         .bind(rootA.id, common!.id)
         .run(),
     ).rejects.toThrow('system_category_parent_protected');
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('UnderCommon','under-common','under-common',?)",
+      )
+        .bind(common!.id)
+        .run(),
+    ).rejects.toThrow('common_category_no_children');
+    await expect(
+      env.DB.prepare('UPDATE categories SET parent_id = ? WHERE id = ?')
+        .bind(common!.id, rootA.id)
+        .run(),
+    ).rejects.toThrow('common_category_no_children');
   });
 
   it('uses bookmarks_url_normalized_idx for import URL lookups', async () => {

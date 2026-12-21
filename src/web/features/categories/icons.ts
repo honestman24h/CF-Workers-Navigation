@@ -49,6 +49,11 @@ export const CATEGORY_ICONS: Record<string, LucideIcon> = {
 
 export const CATEGORY_ICON_KEYS = Object.keys(CATEGORY_ICONS);
 
+export function normalizeCategoryIconKey(key: string | null | undefined): string {
+  const normalized = key?.trim().toLowerCase();
+  return normalized && normalized in CATEGORY_ICONS ? normalized : 'folder';
+}
+
 export function categoryIcon(key: string | null | undefined): LucideIcon {
-  return (key ? CATEGORY_ICONS[key] : undefined) ?? Folder;
+  return CATEGORY_ICONS[normalizeCategoryIconKey(key)] ?? Folder;
 }

@@ -56,8 +56,8 @@ export async function resetDatabase(options: { authenticate?: boolean; db?: D1Da
     db.prepare('UPDATE categories SET system_key = NULL'),
     db.prepare('DELETE FROM categories'),
     db.prepare(
-      `INSERT INTO categories (name, slug, name_key, icon, parent_id, sort_order, visibility, system_key)
-       VALUES ('常用', 'common', '常用', 'Star', NULL, 0, 'public', 'common')`,
+      `INSERT INTO categories (name, slug, name_key, icon, view_mode, parent_id, sort_order, visibility, system_key)
+       VALUES ('常用', 'common', '常用', 'star', 'comfortable', NULL, 0, 'public', 'common')`,
     ),
   ]);
   if (options.authenticate === false) {

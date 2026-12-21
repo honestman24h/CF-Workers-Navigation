@@ -197,10 +197,15 @@ describe('categories api', () => {
     expect(moved.name).toBe('工具');
   });
 
-  it('protects the system 常用 category from deletion and parent downgrade while allowing normal category attributes and children', async () => {
+  it('protects the system 常用 category from deletion, downgrade and child categories while persisting per-category viewMode', async () => {
     const initial = await getSnapshot(adminHeaders);
     const common = initial.categories.find((c) => c.systemKey === 'common')!;
-    expect(common).toMatchObject({ name: '常用', systemKey: 'common', parentId: null });
+    expect(common).toMatchObject({
+      name: '常用',
+      systemKey: 'common',
+      parentId: null,
+      viewMode: 'comfortable',
+    });
 
     const otherRoot = await createCategory({ name: '研发', visibility: 'public' });
 
@@ -219,23 +224,45 @@ describe('categories api', () => {
     });
     expect(downgrade.status).toBe(400);
 
-    // Can freely rename, change icon, toggle visibility, and create child categories under 常用
+    // Cannot create or move child categories under 常用
+    const createUnderCommon = await apiFetch('/categories', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: 'AI 工具', parentId: common.id }),
+    });
+    expect(createUnderCommon.status).toBe(400);
+
+    const moveUnderCommon = await apiFetch(`/categories/${otherRoot.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ parentId: common.id }),
+    });
+    expect(moveUnderCommon.status).toBe(400);
+
+    // Can freely rename, change icon, toggle visibility and persist per-category viewMode
     const updated = await apiJson<Category>(`/categories/${common.id}`, {
       method: 'PUT',
       headers: adminHeaders,
-      body: JSON.stringify({ name: '快捷常用', icon: 'Sparkles', visibility: 'private' }),
+      body: JSON.stringify({
+        name: '快捷常用',
+        icon: 'sparkles',
+        visibility: 'public',
+        viewMode: 'compact',
+      }),
     });
     expect(updated).toMatchObject({
       id: common.id,
       name: '快捷常用',
-      icon: 'Sparkles',
-      visibility: 'private',
+      icon: 'sparkles',
+      visibility: 'public',
+      viewMode: 'compact',
       systemKey: 'common',
       parentId: null,
     });
 
-    const childUnderCommon = await createCategory({ name: 'AI 工具', parentId: common.id });
-    expect(childUnderCommon.parentId).toBe(common.id);
-    expect(childUnderCommon.effectiveVisibility).toBe('private');
+    // Synced viewMode is visible to both admin and guests independently per category
+    const guestSnap = await getSnapshot();
+    expect(guestSnap.categories.find((c) => c.id === common.id)?.viewMode).toBe('compact');
+    expect(guestSnap.categories.find((c) => c.id === otherRoot.id)?.viewMode).toBe('comfortable');
   });
 });

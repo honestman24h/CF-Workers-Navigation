@@ -4,6 +4,8 @@ import type { CSSProperties } from 'react';
 import type { CategoryNode } from '@/features/categories/tree';
 import type { Bookmark } from '@shared/api/types';
 
+import type { CategoryManageActions } from './CategoryGroups';
+
 import {
   ArrowUpDown,
   ChevronLeft,
@@ -30,6 +32,7 @@ import { normalizeUrl } from '@shared/url';
 
 import { BookmarkCardMenu } from './BookmarkCardMenu';
 import { categorySectionId } from './categoryBrowse';
+import { CategoryCardMenu } from './CategoryCardMenu';
 import { FrontButton } from './controls';
 
 export type BookmarkActions = {
@@ -631,6 +634,7 @@ export function BookmarkSection({
   selectedSlug,
   items,
   actions,
+  categoryActions,
   searching = false,
   reorderable = false,
   highlighted,
@@ -643,6 +647,7 @@ export function BookmarkSection({
   selectedSlug?: string;
   items: Bookmark[];
   actions: BookmarkActions;
+  categoryActions?: CategoryManageActions;
   searching?: boolean;
   reorderable?: boolean;
   highlighted?: number;
@@ -694,11 +699,24 @@ export function BookmarkSection({
               清除搜索
             </FrontButton>
           ) : null}
-          {!searching && selectedSlug === 'uncategorized' && actions.authed && actions.onCreate ? (
+          {!searching &&
+          actions.authed &&
+          actions.onCreate &&
+          (root || selectedSlug === 'uncategorized') ? (
             <CategoryAddButton
-              label="添加书签到未分类"
+              label={root ? `添加书签到「${root.name}」` : '添加书签到未分类'}
               onPreload={actions.onPreloadEditor}
-              onClick={() => actions.onCreate?.(null)}
+              onClick={() => actions.onCreate?.(root ? root.id : null)}
+            />
+          ) : null}
+          {!searching && root && actions.authed && categoryActions ? (
+            <CategoryCardMenu
+              category={root}
+              ariaLabel={`管理分类：${root.name}`}
+              disabled={categoryActions.busy}
+              onEdit={categoryActions.onEdit}
+              onToggleVisibility={categoryActions.onToggleVisibility}
+              onDelete={categoryActions.onDelete}
             />
           ) : null}
           {canReorder ? (
@@ -734,14 +752,34 @@ export function BookmarkSection({
 
       <FeedContent
         items={items}
-        scopeKey={searching ? `search:${activeQuery ?? ''}` : `cat:${selectedSlug ?? 'all'}`}
+        scopeKey={
+          searching
+            ? `search:${activeQuery ?? ''}`
+            : root
+              ? `cat:${root.id}`
+              : `cat:${selectedSlug ?? 'all'}`
+        }
         categoryId={selectedSlug === 'uncategorized' ? null : (root?.id ?? null)}
         actions={actions}
         highlighted={highlighted}
         showCategoryBadge={searching || selectedSlug === 'uncategorized'}
         reorderable={reorderable}
         sortMode={sortMode && canReorder}
-        emptyMessage={searching ? '没有找到匹配的书签' : '这里还没有网站'}
+        emptyMessage={
+          searching ? '没有找到匹配的书签' : root ? '这个分类还没有网站。' : '这里还没有网站'
+        }
+        emptyAction={
+          !searching &&
+          actions.authed &&
+          actions.onCreate &&
+          (root || selectedSlug === 'uncategorized')
+            ? {
+                label: root ? `添加到「${root.name}」` : '添加到未分类',
+                onPreload: actions.onPreloadEditor,
+                onClick: () => actions.onCreate?.(root ? root.id : null),
+              }
+            : undefined
+        }
       />
     </section>
   );

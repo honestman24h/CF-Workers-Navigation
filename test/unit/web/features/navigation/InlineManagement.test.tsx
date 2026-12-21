@@ -40,6 +40,8 @@ function createFakeServer() {
   const state = {
     authed: true,
     snapshotRequests: 0,
+    settings: { ...DEFAULT_PUBLIC_SETTINGS },
+    lastSettingsUpdateBody: null as Record<string, unknown> | null,
     lastBookmarkCreateBody: null as Record<string, unknown> | null,
     lastBookmarkUpdateBody: null as Record<string, unknown> | null,
     lastDeletedBookmarkId: null as number | null,
@@ -54,6 +56,7 @@ function createFakeServer() {
         slug: 'common',
         parentId: null,
         icon: 'star',
+        viewMode: 'comfortable' as const,
         sortOrder: 0,
         systemKey: 'common' as const,
         bookmarkCount: 1,
@@ -66,6 +69,7 @@ function createFakeServer() {
         slug: 'secret',
         parentId: null,
         icon: 'folder',
+        viewMode: 'comfortable' as const,
         sortOrder: 1,
         bookmarkCount: 1,
         visibility: 'private' as Visibility,
@@ -138,7 +142,7 @@ function createFakeServer() {
     return {
       authed: state.authed,
       persistent: true,
-      settings: { ...DEFAULT_PUBLIC_SETTINGS },
+      settings: { ...state.settings },
       categories: cats.map((c) => ({ ...c, bookmarkCount: counts.get(c.id) ?? 0 })),
       bookmarks: bms,
       visibilityDefaults: {
@@ -282,9 +286,29 @@ function createFakeServer() {
       if (!target) return jsonResponse({ error: { code: 'not_found', message: '404' } }, 404);
       if (body.name !== undefined) target.name = String(body.name);
       if (body.icon !== undefined) target.icon = body.icon as string | null;
+      if (body.viewMode !== undefined) target.viewMode = body.viewMode as 'comfortable' | 'compact';
       if (body.parentId !== undefined) target.parentId = body.parentId as number | null;
       if (body.visibility !== undefined) target.visibility = body.visibility as Visibility;
       return jsonResponse(target, 200);
+    }
+
+    if (url.pathname === '/api/v1/settings' && method === 'PUT') {
+      const body = parseBody();
+      state.lastSettingsUpdateBody = body;
+      if (body.uncategorizedViewMode !== undefined) {
+        state.settings.uncategorizedViewMode = body.uncategorizedViewMode as
+          | 'comfortable'
+          | 'compact';
+      }
+      return jsonResponse(
+        {
+          ...state.settings,
+          defaultCategoryVisibility: 'public',
+          defaultBookmarkVisibility: 'public',
+          faviconProxyEnabled: true,
+        },
+        200,
+      );
     }
 
     if (catMatch && method === 'DELETE') {
@@ -369,7 +393,11 @@ async function mountHome() {
     history: createMemoryHistory({ initialEntries: ['/'] }),
   });
   const app = await mount(<App />);
-  await waitFor(() => app.container.textContent?.includes('Cloudflare') ?? false);
+  await waitFor(
+    () =>
+      (app.container.textContent?.includes('Cloudflare') ?? false) ||
+      Boolean(app.container.querySelector('a[aria-label*="Cloudflare"]')),
+  );
   await act(async () => {
     await router.load();
   });
@@ -615,7 +643,8 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   expect(commonBookmarkMenuTexts).not.toContain('添加到常用');
   expect(commonBookmarkMenuTexts).not.toContain('移出常用');
 
-  // 2. 常用 category menu hides 删除分类 and locks parent selector when editing
+  // 2. 常用 renders flat like 未分类 (no 直属书签 heading), hides 新建子分类 and 删除分类, and locks parent selector
+  expect(container.textContent).not.toContain('直属书签');
   await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：常用"]')!);
   await waitFor(() =>
     [...document.querySelectorAll('[role="menuitem"]')].some((el) =>
@@ -625,6 +654,7 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   const commonCatMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
     el.textContent?.trim(),
   );
+  expect(commonCatMenuTexts).not.toContain('新建子分类');
   expect(commonCatMenuTexts).not.toContain('删除分类');
   await click(
     [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
@@ -680,6 +710,75 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   );
   expect(container.textContent).toContain('前端 / 工具');
   expect(container.textContent).toContain('后端 / 工具');
+});
+
+it('管理员按分类与未分类独立记忆并同步「卡片 / 图标」视图模式，访客继承已同步视图且本地临时切换不改库', async () => {
+  const { state, fetchMock } = createFakeServer();
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome();
+
+  // Switch 常用 (id=1) to icon view -> persists to PUT /api/v1/categories/1
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => state.lastCategoryUpdateBody?.viewMode === 'compact');
+  expect(state.categories.find((c) => c.id === 1)?.viewMode).toBe('compact');
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // Switch to 私密 (id=2) -> stays on its own comfortable view
+  await click(buttonWithText(container, '私密'));
+  await waitFor(() => container.textContent?.includes('内网面板') ?? false);
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // Switch back to 常用 -> remembers compact icon view (icon-only mode renders link aria-label without visible title text)
+  await click(buttonWithText(container, '常用'));
+  await waitFor(() => Boolean(container.querySelector('a[aria-label*="Cloudflare"]')));
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // Switch to 未分类 and toggle to icon view -> persists via PUT /api/v1/settings
+  await click(buttonWithText(container, '未分类'));
+  await waitFor(
+    () =>
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+        ?.getAttribute('aria-pressed') === 'true',
+  );
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => state.lastSettingsUpdateBody?.uncategorizedViewMode === 'compact');
+  expect(state.settings.uncategorizedViewMode).toBe('compact');
+
+  // Guest opens in a "new browser": sees synced compact view on 常用, local toggle does NOT call PUT
+  await act(async () => {
+    await router.navigate({ to: '/', search: {}, replace: true });
+  });
+  await cleanupAll();
+  invalidateApiRequests();
+  state.authed = false;
+  state.lastCategoryUpdateBody = null;
+
+  const guestApp = await mountHome();
+  expect(
+    guestApp.container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+  await click(guestApp.container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
+  expect(
+    guestApp.container
+      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+  expect(state.lastCategoryUpdateBody).toBeNull();
 });
 
 it('访客浏览公开书签时不显示「已加入常用」星标标识与操作菜单', async () => {
@@ -775,7 +874,7 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
       id: 3,
       name: '文档',
       slug: 'docs',
-      parentId: 1,
+      parentId: 2,
       icon: 'book',
       sortOrder: 0,
       bookmarkCount: 0,
@@ -786,7 +885,7 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
       id: 4,
       name: '博客',
       slug: 'blogs',
-      parentId: 1,
+      parentId: 2,
       icon: 'globe',
       sortOrder: 1,
       bookmarkCount: 0,

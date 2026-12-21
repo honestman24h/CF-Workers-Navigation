@@ -1,4 +1,5 @@
 import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
+import type { ViewDensity } from '../../shared/theme';
 import type { TransferLog } from '../observability';
 import type { ExportFormat, TransferBookmark, TransferCategory } from '../transfer/types';
 import type { Db } from '../types';
@@ -21,6 +22,7 @@ type ExportCategory = {
   name: string;
   slug: string;
   icon: string | null;
+  viewMode: ViewDensity;
   visibility: Visibility;
   sortOrder: number;
   systemKey: CategorySystemKey | null;
@@ -41,7 +43,7 @@ type ExportBookmarkRow = {
 
 function readExportCategories(db: Db): Promise<ExportCategory[]> {
   return db.all<ExportCategory>(sql`
-    SELECT id, parent_id AS parentId, name, slug, icon, visibility, sort_order AS sortOrder, system_key AS systemKey
+    SELECT id, parent_id AS parentId, name, slug, icon, view_mode AS viewMode, visibility, sort_order AS sortOrder, system_key AS systemKey
     FROM categories
     ORDER BY sort_order, name COLLATE NOCASE, id
   `);
@@ -143,6 +145,7 @@ async function* jsonExport(
     visibility: category.visibility,
     slug: category.slug,
     icon: category.icon,
+    viewMode: category.viewMode === 'compact' ? 'compact' : 'comfortable',
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
     sortOrder: category.sortOrder,
     ...(category.systemKey ? { systemKey: category.systemKey } : {}),

@@ -17,9 +17,9 @@ import { planTransferImport } from '../transfer/plan';
 import { normalizeUrl } from '../url';
 
 // D1 limits bound parameters per statement. Each bookmark insert binds 9 values,
-// so 10 rows stay safely below 100 (10 * 9 = 90). Category inserts bind 7 values -> 14 rows = 98.
+// so 10 rows stay safely below 100 (10 * 9 = 90). Category inserts bind 8 values -> 12 rows = 96.
 const INSERT_CHUNK_SIZE = 10;
-const CATEGORY_INSERT_CHUNK_SIZE = 14;
+const CATEGORY_INSERT_CHUNK_SIZE = 12;
 const UPDATE_CHUNK_SIZE = 25;
 const MATCH_CHUNK_SIZE = 90;
 
@@ -120,6 +120,7 @@ export async function importTransferData(
             nameKey: entry.nameKey,
             parentId: resolveCategoryRefId(entry.parentRef, createdSlugToId),
             icon: entry.icon,
+            viewMode: entry.viewMode,
             sortOrder: entry.sortOrder,
             visibility: entry.visibility,
           })),
@@ -128,6 +129,16 @@ export async function importTransferData(
       for (const row of created) createdSlugToId.set(row.slug, row.id);
       log?.count('categoriesCreated', created.length);
     }
+  }
+
+  for (const chunk of chunks(plan.categoryViewModeUpdates, UPDATE_CHUNK_SIZE)) {
+    const statements = chunk.map((item) =>
+      db
+        .update(categories)
+        .set({ viewMode: item.viewMode, updatedAt: sql`CURRENT_TIMESTAMP` })
+        .where(eq(categories.id, item.id)),
+    );
+    await db.batch(statements as [(typeof statements)[number], ...typeof statements]);
   }
 
   for (const chunk of chunks(plan.bookmarkInserts, INSERT_CHUNK_SIZE)) {

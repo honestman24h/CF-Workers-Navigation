@@ -48,7 +48,8 @@
     "backgroundImageEnabled": false,
     "bgBlur": 12,
     "bgOverlayOpacity": 0.72,
-    "glassStrength": "balanced"
+    "glassStrength": "balanced",
+    "uncategorizedViewMode": "comfortable"
   },
   "categories": [],
   "bookmarks": [],
@@ -73,7 +74,7 @@
 
 ## 关键资源约束
 
-- **分类与书签**：分类最多 2 层，支持跨父目录同名（同父级名称唯一返回 `409 conflict`，`slug` 自动保证全局唯一）；`systemKey = 'common'` 的「常用」分类允许改名、改图标、切可见性、重排与新建子分类，但禁止删除或移为子分类（`400 validation_error`）；非空分类（含任意子分类或直属书签）禁止删除（`409 conflict`）。同分类/未分类区内 `url_normalized` 冲突返回 `409 conflict`，不同分类（含「常用」）允许存在同一网址的独立副本；排序单次最多 500 个同父/同分类唯一 ID。
+- **分类与书签**：分类最多 2 层，支持跨父目录同名（同父级名称唯一返回 `409 conflict`，`slug` 自动保证全局唯一），并支持按分类持久化 `viewMode`（`'comfortable' | 'compact'`）跨设备同步；`systemKey = 'common'` 的「常用」分类采用平铺布局，允许改名、改图标、改视图模式、切可见性与重排，但禁止删除、移为子分类或在其下新建/移入子分类（`400 validation_error`）；非空分类（含任意子分类或直属书签）禁止删除（`409 conflict`）。同分类/未分类区内 `url_normalized` 冲突返回 `409 conflict`，不同分类（含「常用」）允许存在同一网址的独立副本；排序单次最多 500 个同父/同分类唯一 ID。
 - **网页元数据抓取**：单次最多 8 秒、5 跳重定向、512 KiB 实际读取（声明 >5 MiB 拒收），每跳拦截私网/环回/链路本地/云元数据地址；失败降级返回 `partial: true`。
 - **图标代理**：公开图标享边缘缓存（7 天 + SWR），上游失败负缓存 1 小时；私有图标需认证且 `Cache-Control: private`；SVG 响应附加 sandbox CSP。
 

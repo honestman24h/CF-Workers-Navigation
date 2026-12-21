@@ -21,6 +21,9 @@ export const categories = sqliteTable(
     nameKey: text('name_key').notNull().default(''),
     systemKey: text('system_key', { enum: ['common'] }),
     icon: text('icon'),
+    viewMode: text('view_mode', { enum: ['comfortable', 'compact'] })
+      .notNull()
+      .default('comfortable'),
     visibility: text('visibility', { enum: ['public', 'private'] })
       .notNull()
       .default('private'),

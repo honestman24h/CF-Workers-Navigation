@@ -25,6 +25,7 @@ describe('transfer import api', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.55,
       glassStrength: 'clear',
+      uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'private',
       faviconProxyEnabled: false,
@@ -276,7 +277,25 @@ describe('transfer import api', () => {
   it('round-trips cross-parent same-name subcategories, duplicate URLs in 常用, and maps common onto a renamed local 常用 category', async () => {
     const initial = await getSnapshot(adminHeaders);
     const common = initial.categories.find((c) => c.systemKey === 'common')!;
+    expect(
+      (
+        await apiFetch(`/categories/${common.id}`, {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ viewMode: 'compact' }),
+        })
+      ).status,
+    ).toBe(200);
     const frontend = await createCategory({ name: '前端', visibility: 'public' });
+    expect(
+      (
+        await apiFetch(`/categories/${frontend.id}`, {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ viewMode: 'compact' }),
+        })
+      ).status,
+    ).toBe(200);
     const backend = await createCategory({ name: '后端', visibility: 'public' });
     const feTools = await createCategory({
       name: '工具',
@@ -345,6 +364,9 @@ describe('transfer import api', () => {
     // Common bookmarks landed in the renamed local 常用 without creating a duplicate common root
     const restoredCommon = afterJson.categories.find((c) => c.systemKey === 'common')!;
     expect(restoredCommon.name).toBe('我的常用');
+    expect(restoredCommon.viewMode).toBe('compact');
+    expect(afterJson.categories.find((c) => c.name === '前端')?.viewMode).toBe('compact');
+    expect(afterJson.categories.find((c) => c.name === '后端')?.viewMode).toBe('comfortable');
     expect(afterJson.categories.filter((c) => c.name === '工具')).toHaveLength(2);
     expect(afterJson.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
     expect(

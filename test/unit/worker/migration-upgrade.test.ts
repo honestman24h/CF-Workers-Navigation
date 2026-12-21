@@ -9,6 +9,10 @@ const upgradeSql = readFileSync(
   resolve(process.cwd(), 'migrations/0001_common_favorites_and_scoped_categories.sql'),
   'utf8',
 );
+const upgrade0002Sql = readFileSync(
+  resolve(process.cwd(), 'migrations/0002_common_no_children_and_category_view_mode.sql'),
+  'utf8',
+);
 
 function execStatements(db: DatabaseSync, sqlText: string) {
   for (const statement of sqlText.split('--> statement-breakpoint')) {
@@ -109,6 +113,43 @@ describe('0001 migration upgrade safety on pre-existing databases', () => {
     expect(rows).toEqual([
       { name: '常用', slug: '常用', name_key: '常用', visibility: 'private', system_key: 'common' },
     ]);
+    db.close();
+  });
+
+  it('0002 promotes pre-existing children under private common with solidified privacy, normalizes Star icon and adds view_mode', () => {
+    const db = new DatabaseSync(':memory:');
+    execStatements(db, initSql);
+    execStatements(db, upgradeSql);
+
+    // Simulate pre-0002 state: private common with a public child whose name_key collides with an existing root
+    db.exec("UPDATE categories SET visibility = 'private' WHERE system_key = 'common'");
+    db.exec(
+      "INSERT INTO categories (name, slug, name_key, icon, parent_id, sort_order, visibility) VALUES ('工具', 'tools-root', '工具', 'wrench', NULL, 1, 'public')",
+    );
+    db.exec(
+      "INSERT INTO categories (name, slug, name_key, icon, parent_id, sort_order, visibility) VALUES ('工具', 'common-tools', '工具', 'wrench', 1, 0, 'public')",
+    );
+
+    execStatements(db, upgrade0002Sql);
+
+    const common = db
+      .prepare("SELECT icon, view_mode FROM categories WHERE system_key = 'common'")
+      .get() as { icon: string; view_mode: string };
+    expect(common).toEqual({ icon: 'star', view_mode: 'comfortable' });
+
+    const promoted = db
+      .prepare("SELECT parent_id, visibility, name_key FROM categories WHERE slug = 'common-tools'")
+      .get() as { parent_id: number | null; visibility: string; name_key: string };
+    expect(promoted.parent_id).toBeNull();
+    expect(promoted.visibility).toBe('private');
+    expect(promoted.name_key).toMatch(/^工具-\d+$/);
+
+    // Post-0002 triggers forbid inserting a child under common
+    expect(() =>
+      db.exec(
+        "INSERT INTO categories (name, slug, name_key, parent_id) VALUES ('Bad', 'bad', 'bad', 1)",
+      ),
+    ).toThrow('common_category_no_children');
     db.close();
   });
 });

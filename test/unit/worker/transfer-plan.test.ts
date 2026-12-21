@@ -359,4 +359,57 @@ describe('planTransferImport', () => {
     expect(plan.categoryWaves[1].map((c) => c.slug)).toEqual(['child']);
     expect(plan.categoryWaves[1][0].parentRef).toEqual({ kind: 'new', slug: 'orphan-root' });
   });
+
+  it('promotes legacy backup children under common to root with solidified privacy and restores common viewMode', () => {
+    const snapshot = emptySnapshot({
+      categories: [
+        {
+          id: 1,
+          slug: 'common',
+          nameKey: '常用',
+          systemKey: 'common',
+          parentId: null,
+          visibility: 'private',
+          sortOrder: 0,
+        },
+      ],
+    });
+
+    const plan = planTransferImport(
+      snapshot,
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          {
+            name: '常用',
+            slug: 'common',
+            parentSlug: null,
+            visibility: 'public',
+            viewMode: 'compact',
+            systemKey: 'common',
+          },
+          {
+            name: 'AI',
+            slug: 'ai',
+            parentSlug: 'common',
+            visibility: 'public',
+            viewMode: 'compact',
+          },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+
+    expect(plan.categoryViewModeUpdates).toEqual([{ id: 1, viewMode: 'compact' }]);
+    expect(plan.summary.categoriesFlattened).toBe(1);
+    const createdAi = plan.categoryWaves.flat().find((c) => c.slug === 'ai');
+    expect(createdAi).toMatchObject({
+      parentRef: null,
+      visibility: 'private',
+      viewMode: 'compact',
+    });
+  });
 });

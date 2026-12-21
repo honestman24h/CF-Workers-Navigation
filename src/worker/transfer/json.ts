@@ -1,4 +1,5 @@
 import type { CategorySystemKey, Settings } from '../../shared/api/types';
+import type { ViewDensity } from '../../shared/theme';
 
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
@@ -75,6 +76,10 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
       : undefined;
   const systemKey: CategorySystemKey | undefined =
     record.systemKey === COMMON_SYSTEM_KEY ? COMMON_SYSTEM_KEY : undefined;
+  const viewMode: ViewDensity | undefined =
+    record.viewMode === 'compact' || record.viewMode === 'comfortable'
+      ? record.viewMode
+      : undefined;
   return {
     name,
     slug,
@@ -86,6 +91,7 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
     parentSlug: normalizeCategorySlug(record.parentSlug),
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     ...(systemKey !== undefined ? { systemKey } : {}),
+    ...(viewMode !== undefined ? { viewMode } : {}),
   };
 }
 

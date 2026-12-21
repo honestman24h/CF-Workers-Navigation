@@ -15,7 +15,7 @@ import {
   type CategoryTreeTarget,
   type CategoryVirtualItem,
 } from './CategoryTreeSelect';
-import { CATEGORY_ICON_KEYS, categoryIcon } from './icons';
+import { CATEGORY_ICON_KEYS, categoryIcon, normalizeCategoryIconKey } from './icons';
 
 export type CategoryFormPayload = {
   name: string;
@@ -59,10 +59,15 @@ export function CategoryFormDialog({
     [categories, category],
   );
 
-  // 父级候选仅限一级分类（排除自身），满足最多两层约束。
+  // 父级候选仅限普通一级分类（排除自身与不可建子分类的系统「常用」分类），满足最多两层约束。
   const rootCandidates = useMemo(
     () =>
-      categories.filter((item) => item.parentId === null && (!category || item.id !== category.id)),
+      categories.filter(
+        (item) =>
+          item.parentId === null &&
+          item.systemKey !== COMMON_SYSTEM_KEY &&
+          (!category || item.id !== category.id),
+      ),
     [categories, category],
   );
 
@@ -75,7 +80,7 @@ export function CategoryFormDialog({
     if (category) {
       setName(category.name);
       setParentId(category.parentId);
-      setIcon(category.icon || 'folder');
+      setIcon(normalizeCategoryIconKey(category.icon));
       setVisibility(category.visibility);
     } else {
       setName('');
@@ -185,7 +190,7 @@ export function CategoryFormDialog({
                 </div>
                 {isSystemCommon ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    「常用」为系统保留的一级分类，可自由修改名称、图标、排序与权限，但不可移动到其他分类下。
+                    「常用」为系统保留的平铺一级分类，不支持添加子分类或移动到其他分类下，其余属性可自由修改。
                   </p>
                 ) : hasChildren ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">

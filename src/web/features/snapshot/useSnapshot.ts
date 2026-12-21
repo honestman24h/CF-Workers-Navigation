@@ -1,4 +1,5 @@
 import type { Bookmark, Category, PublicSettings, SnapshotPayload } from '@shared/api/types';
+import type { ViewDensity } from '@shared/theme';
 
 import { useCallback, useEffect, useRef } from 'react';
 
@@ -6,6 +7,8 @@ import {
   abortSnapshot,
   applySnapshotBookmarksOrder,
   applySnapshotCategoriesOrder,
+  applySnapshotCategoryViewMode,
+  applySnapshotUncategorizedViewMode,
   loadSnapshot,
   useSnapshotStoreState,
 } from './store';
@@ -28,6 +31,8 @@ export type SnapshotState = {
   refresh: () => void;
   applyBookmarksOrder: (categoryId: number | null, orderedIds: number[]) => void;
   applyCategoriesOrder: (parentId: number | null, orderedIds: number[]) => void;
+  applyCategoryViewMode: (categoryId: number, viewMode: ViewDensity) => void;
+  applyUncategorizedViewMode: (viewMode: ViewDensity) => void;
 };
 
 /**
@@ -99,6 +104,14 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     applySnapshotCategoriesOrder(parentId, orderedIds);
   }, []);
 
+  const applyCategoryViewMode = useCallback((categoryId: number, viewMode: ViewDensity) => {
+    applySnapshotCategoryViewMode(categoryId, viewMode);
+  }, []);
+
+  const applyUncategorizedViewMode = useCallback((viewMode: ViewDensity) => {
+    applySnapshotUncategorizedViewMode(viewMode);
+  }, []);
+
   return {
     data: store.data,
     categories: store.data?.categories ?? [],
@@ -111,5 +124,7 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     refresh,
     applyBookmarksOrder,
     applyCategoriesOrder,
+    applyCategoryViewMode,
+    applyUncategorizedViewMode,
   };
 }

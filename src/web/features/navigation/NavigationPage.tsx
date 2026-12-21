@@ -1,4 +1,5 @@
 import type { Bookmark, BookmarkInput, Category } from '@shared/api/types';
+import type { ViewDensity } from '@shared/theme';
 
 import { Link, useNavigate } from '@tanstack/react-router';
 import {
@@ -20,6 +21,7 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { api, ApiError } from '@/api/client';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { pushToast } from '@/components/ui/toast';
 import {
@@ -99,6 +101,8 @@ function NavigationSurface() {
   const [pendingDelete, setPendingDelete] = useState<Bookmark | null>(null);
   const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [guestDensityByScope, setGuestDensityByScope] = useState<Record<string, ViewDensity>>({});
+  const viewModeSeqByScopeRef = useRef(new Map<string, number>());
   const logoutPending = useRef(false);
   const input = useRef<HTMLInputElement>(null);
   const [highlighted, setHighlighted] = useState(-1);
@@ -182,17 +186,147 @@ function NavigationSurface() {
   const [draft, setDraft] = useState(search.q ?? '');
   const activeQuery = draft.trim() || undefined;
   const searching = Boolean(activeQuery);
+  const isCommonRoot = Boolean(!searching && browse.root?.systemKey === COMMON_SYSTEM_KEY);
 
   // 本地毫秒级过滤整站快照（支持两层分类范围与关键词匹配标题、简介与网址）
   const filteredBookmarks = useMemo(() => {
     if (searching) {
       return filterSnapshotBookmarks(snapshot.bookmarks, { query: activeQuery });
     }
+    if (isCommonRoot && browse.root) {
+      return filterSnapshotBookmarks(snapshot.bookmarks, {
+        categoryIds: new Set([browse.root.id]),
+      });
+    }
     if (search.category === 'uncategorized' || fallbackUncategorized) {
       return filterSnapshotBookmarks(snapshot.bookmarks, { uncategorized: true });
     }
     return snapshot.bookmarks;
-  }, [snapshot.bookmarks, searching, activeQuery, search.category, fallbackUncategorized]);
+  }, [
+    snapshot.bookmarks,
+    searching,
+    activeQuery,
+    isCommonRoot,
+    browse.root,
+    search.category,
+    fallbackUncategorized,
+  ]);
+
+  // 当前展示作用域与按分类记忆同步的视图模式（管理员切换即落库，访客本地临时覆盖不改库）
+  const viewScope = useMemo(() => {
+    if (searching) return { kind: 'search' as const, key: 'search' };
+    if (browse.root) {
+      return { kind: 'category' as const, key: `cat:${browse.root.id}`, category: browse.root };
+    }
+    return { kind: 'uncategorized' as const, key: 'uncategorized' };
+  }, [searching, browse.root]);
+
+  const serverDensity: ViewDensity =
+    viewScope.kind === 'category'
+      ? (viewScope.category.viewMode ?? 'comfortable')
+      : viewScope.kind === 'uncategorized'
+        ? (snapshot.settings?.uncategorizedViewMode ?? 'comfortable')
+        : density;
+
+  const activeDensity: ViewDensity =
+    viewScope.kind === 'search'
+      ? density
+      : auth.authed
+        ? serverDensity
+        : (guestDensityByScope[viewScope.key] ?? serverDensity);
+
+  const changeViewDensity = useCallback(
+    (nextMode: ViewDensity, focusFallback: HTMLElement | null) => {
+      if (nextMode === activeDensity) return;
+      if (viewScope.kind === 'search') {
+        runViewTransition(() => setDensity(nextMode), { kind: 'fade', focusFallback });
+        return;
+      }
+      if (!auth.authed) {
+        const key = viewScope.key;
+        runViewTransition(
+          () => {
+            setDensity(nextMode);
+            setGuestDensityByScope((prev) => ({ ...prev, [key]: nextMode }));
+          },
+          { kind: 'fade', focusFallback },
+        );
+        return;
+      }
+
+      const previousMode = serverDensity;
+      const scopeKey = viewScope.key;
+      const seq = (viewModeSeqByScopeRef.current.get(scopeKey) ?? 0) + 1;
+      viewModeSeqByScopeRef.current.set(scopeKey, seq);
+
+      if (viewScope.kind === 'category') {
+        const categoryId = viewScope.category.id;
+        runViewTransition(() => snapshot.applyCategoryViewMode(categoryId, nextMode), {
+          kind: 'fade',
+          focusFallback,
+        });
+        void api
+          .updateCategory(categoryId, { viewMode: nextMode })
+          .then(() => {
+            if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+              snapshot.refresh();
+            }
+          })
+          .catch((caught: unknown) => {
+            if (
+              (caught instanceof DOMException || caught instanceof Error) &&
+              caught.name === 'AbortError'
+            ) {
+              return;
+            }
+            if (caught instanceof ApiError && caught.status === 401) {
+              unauthorized();
+              return;
+            }
+            if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+              snapshot.applyCategoryViewMode(categoryId, previousMode);
+              pushToast(
+                caught instanceof Error ? caught.message : '视图模式保存失败，请重试',
+                'error',
+              );
+            }
+          });
+        return;
+      }
+
+      runViewTransition(() => snapshot.applyUncategorizedViewMode(nextMode), {
+        kind: 'fade',
+        focusFallback,
+      });
+      void api
+        .updateSettings({ uncategorizedViewMode: nextMode })
+        .then(() => {
+          if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+            snapshot.refresh();
+          }
+        })
+        .catch((caught: unknown) => {
+          if (
+            (caught instanceof DOMException || caught instanceof Error) &&
+            caught.name === 'AbortError'
+          ) {
+            return;
+          }
+          if (caught instanceof ApiError && caught.status === 401) {
+            unauthorized();
+            return;
+          }
+          if (alive.current && viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
+            snapshot.applyUncategorizedViewMode(previousMode);
+            pushToast(
+              caught instanceof Error ? caught.message : '视图模式保存失败，请重试',
+              'error',
+            );
+          }
+        });
+    },
+    [activeDensity, auth.authed, serverDensity, setDensity, snapshot, unauthorized, viewScope],
+  );
 
   const siteTitle = snapshot.settings?.siteTitle || effectiveSite.siteTitle || '书签柜';
   const siteSubtitle =
@@ -392,7 +526,7 @@ function NavigationSurface() {
 
   const actions: BookmarkActions = {
     authed: auth.authed,
-    density,
+    density: activeDensity,
     pendingIds: mutations.pendingIds,
     commonCategoryId: commonCategory?.id ?? null,
     commonBookmarksByUrl,
@@ -815,17 +949,12 @@ function NavigationSurface() {
               >
                 <FrontButton
                   aria-label="卡片视图"
-                  aria-pressed={density === 'comfortable'}
+                  aria-pressed={activeDensity === 'comfortable'}
                   title="卡片视图"
-                  onClick={(event) =>
-                    runViewTransition(() => setDensity('comfortable'), {
-                      kind: 'fade',
-                      focusFallback: event.currentTarget,
-                    })
-                  }
+                  onClick={(event) => changeViewDensity('comfortable', event.currentTarget)}
                   className={cn(
                     'min-h-9 gap-1.5 rounded-lg px-2.5 text-xs',
-                    density === 'comfortable'
+                    activeDensity === 'comfortable'
                       ? 'bg-card font-semibold text-foreground shadow-2xs'
                       : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
                   )}
@@ -835,17 +964,12 @@ function NavigationSurface() {
                 </FrontButton>
                 <FrontButton
                   aria-label="图标视图"
-                  aria-pressed={density === 'compact'}
+                  aria-pressed={activeDensity === 'compact'}
                   title="图标视图"
-                  onClick={(event) =>
-                    runViewTransition(() => setDensity('compact'), {
-                      kind: 'fade',
-                      focusFallback: event.currentTarget,
-                    })
-                  }
+                  onClick={(event) => changeViewDensity('compact', event.currentTarget)}
                   className={cn(
                     'min-h-9 gap-1.5 rounded-lg px-2.5 text-xs',
-                    density === 'compact'
+                    activeDensity === 'compact'
                       ? 'bg-card font-semibold text-foreground shadow-2xs'
                       : 'text-muted-foreground hover:bg-transparent hover:text-foreground',
                   )}
@@ -999,7 +1123,7 @@ function NavigationSurface() {
           ) : null}
 
           {snapshot.data && !browse.invalidCategory ? (
-            browse.root && !searching ? (
+            browse.root && !searching && !isCommonRoot ? (
               <CategoryGroups
                 root={browse.root}
                 bookmarks={snapshot.bookmarks}
@@ -1025,6 +1149,13 @@ function NavigationSurface() {
                   </div>
                 ) : null}
                 <BookmarkSection
+                  key={
+                    searching
+                      ? 'search'
+                      : isCommonRoot
+                        ? `common:${browse.root?.id ?? ''}`
+                        : 'uncategorized'
+                  }
                   root={searching ? undefined : browse.root}
                   selectedSlug={
                     searching
@@ -1036,9 +1167,13 @@ function NavigationSurface() {
                   items={filteredBookmarks}
                   searching={searching}
                   reorderable={
-                    (search.category === 'uncategorized' || fallbackUncategorized) && !searching
+                    (isCommonRoot ||
+                      search.category === 'uncategorized' ||
+                      fallbackUncategorized) &&
+                    !searching
                   }
                   actions={actions}
+                  categoryActions={auth.authed && isCommonRoot ? categoryActions : undefined}
                   highlighted={highlighted}
                   activeQuery={activeQuery}
                   onRemoveQuery={clearSearch}

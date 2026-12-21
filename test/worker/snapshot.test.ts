@@ -81,6 +81,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 12,
       bgOverlayOpacity: 0.72,
       glassStrength: 'balanced',
+      uncategorizedViewMode: 'comfortable',
     });
     expect(guest.settings).not.toHaveProperty('defaultCategoryVisibility');
     expect(guest.settings).not.toHaveProperty('faviconProxyEnabled');
@@ -173,6 +174,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.6,
       glassStrength: 'clear',
+      uncategorizedViewMode: 'comfortable',
     });
     expect(guest.visibilityDefaults).toBeUndefined();
   });

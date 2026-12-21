@@ -33,6 +33,7 @@ describe('toPublicSettings', () => {
       bgBlur: 18,
       bgOverlayOpacity: 0.65,
       glassStrength: 'frosted',
+      uncategorizedViewMode: 'comfortable',
     });
     expect(Object.keys(publicSettings).sort()).toEqual(Object.keys(DEFAULT_PUBLIC_SETTINGS).sort());
     expect(publicSettings).not.toHaveProperty('defaultCategoryVisibility');
