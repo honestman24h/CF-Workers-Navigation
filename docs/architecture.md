@@ -25,9 +25,10 @@ SPA 仅保留 3 条路由：
 
 Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/0000_init.sql` 维护（含 4 张精简表）：
 
-- `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（唯一）、`icon`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
-  - 分类最多两层，由服务层校验与 SQLite 触发器（`categories_depth_insert` / `categories_depth_update`）双重保护。
-  - 初始化时预置一个普通的「常用」分类（`slug = 'common'`，`public`），无 `system_key` 锁定，可与其他分类一样自由改名、重排或删除。
+- `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（全局唯一，用于 URL 与备份引用）、`name_key`（同父级唯一，允许跨目录同名）、`system_key`（仅 `'common'` 或 `NULL`，部分唯一索引）、`icon`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
+  - 分类最多两层，由服务层校验与 SQLite 触发器（`categories_depth_insert` / `categories_depth_update`）双重保护；同父级名称唯一由 `categories_root_name_key_idx` / `categories_child_name_key_idx` 约束。
+  - 初始化/迁移保留一个带 `system_key = 'common'` 的顶层「常用」分类，其名称、图标、排序、可见性与二级子分类能力均与普通一级分类一致，仅由服务层与触发器（`categories_system_protect_delete` / `categories_system_protect_update`）锁定不可删除或降级为子分类，作为书签「添加到常用」的稳定落点。
+  - 删除分类要求目录为空（无子分类且无直属书签），非空分类由服务端条件删除与前置校验拒绝并返回 `409 conflict`。
 - `bookmarks`：`id`、`category_id`（可空，删除分类时 `ON DELETE SET NULL` 归入未分类）、`title`、`url`、`url_normalized`、`description`、`icon_url`、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
   - 通过部分唯一索引保证同分类与未分类区内 `url_normalized` 不重复。
   - 删除即为二次确认后的硬删除，不包含归档、回收站、标签或 FTS5 虚拟表。
@@ -59,7 +60,7 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 ## 核心业务与安全设计
 
-- **权限继承与固化**：分类与书签均存储显式 `public`/`private`（数据库默认 `private`，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代 `public` 不可覆盖祖先 `private`。移动或删除私有祖先分类时自动固化受影响子项的私有权限。纯规则与 DB 逻辑位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
+- **权限继承与固化**：分类与书签均存储显式 `public`/`private`（数据库默认 `private`，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代 `public` 不可覆盖祖先 `private`。移动私有祖先下的子分类/书签，或将书签复制添加到「常用」时均自动按有效可见性固化私有权限。纯规则与 DB 逻辑位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
 - **单管理员 Cookie 会话与 0 秒撤销**：仅接受经服务端签发并落库的 `HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`），彻底移除裸密码 Bearer 认证通道。每次携带会话的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 isolate 内存校验缓存），撤销即刻生效；校验通过后按 5 分钟节流异步更新 `last_seen_at`。
 - **写入原子性与导入校验**：常规增删改与排序按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/json.ts` / `html.ts`（含 12 项站点设置 Zod 校验）与 `src/worker/transfer/plan.ts` 完成零 I/O 引用/环检测、两层拍平与权限固化（非法返回 400 且零写入），再分批写入（非整文件事务，冲突默认 `skip`）；JSON 导出由 `src/worker/services/transfer-export.ts` 流式输出并包含完整 12 项站点设置与分类顺序。
 - **同源签名图标代理**：经 `GET /api/v1/icons/proxy` 代理公网书签图标并校验 HMAC 签名与 SSRF（拦截内网/环回/链路本地/云元数据地址）。公开图标允许边缘缓存与 1 小时 404 负缓存；私有图标需认证且禁止共享缓存；SVG 附加 sandbox CSP。上游代理模板固定内置在服务端（`DEFAULT_FAVICON_PROXY_URL`），不再对前端暴露编辑器。

@@ -272,4 +272,97 @@ describe('transfer import api', () => {
     expect(admin.bookmarks.find((b) => b.title === 'Deep Link')?.visibility).toBe('private');
     expect((await getSnapshot()).bookmarks).toHaveLength(0);
   });
+
+  it('round-trips cross-parent same-name subcategories, duplicate URLs in 常用, and maps common onto a renamed local 常用 category', async () => {
+    const initial = await getSnapshot(adminHeaders);
+    const common = initial.categories.find((c) => c.systemKey === 'common')!;
+    const frontend = await createCategory({ name: '前端', visibility: 'public' });
+    const backend = await createCategory({ name: '后端', visibility: 'public' });
+    const feTools = await createCategory({
+      name: '工具',
+      parentId: frontend.id,
+      visibility: 'public',
+    });
+    const beTools = await createCategory({
+      name: '工具',
+      parentId: backend.id,
+      visibility: 'public',
+    });
+
+    await createBookmark({
+      title: 'GitHub',
+      url: 'https://github.com',
+      categoryId: feTools.id,
+      visibility: 'public',
+    });
+    await createBookmark({
+      title: 'GitHub',
+      url: 'https://github.com',
+      categoryId: common.id,
+      visibility: 'public',
+    });
+    await createBookmark({
+      title: 'Docker',
+      url: 'https://docker.com',
+      categoryId: beTools.id,
+      visibility: 'public',
+    });
+
+    const exportedJson = await (
+      await apiFetch('/transfer/export?format=json', { headers: adminHeaders })
+    ).text();
+    const exportedHtml = await (
+      await apiFetch('/transfer/export?format=html', { headers: adminHeaders })
+    ).text();
+
+    // Reset and rename local 常用 before importing JSON backup
+    await resetDatabase();
+    const freshCommon = (await getSnapshot(adminHeaders)).categories.find(
+      (c) => c.systemKey === 'common',
+    )!;
+    expect(
+      (
+        await apiFetch(`/categories/${freshCommon.id}`, {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ name: '我的常用' }),
+        })
+      ).status,
+    ).toBe(200);
+
+    const jsonImport = await apiFetch('/transfer/import?format=json', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: exportedJson,
+    });
+    expect(jsonImport.status).toBe(200);
+    expect(await jsonImport.json<ImportSummary>()).toMatchObject({
+      bookmarksCreated: 3,
+      bookmarksSkipped: 0,
+    });
+
+    const afterJson = await getSnapshot(adminHeaders);
+    // Common bookmarks landed in the renamed local 常用 without creating a duplicate common root
+    const restoredCommon = afterJson.categories.find((c) => c.systemKey === 'common')!;
+    expect(restoredCommon.name).toBe('我的常用');
+    expect(afterJson.categories.filter((c) => c.name === '工具')).toHaveLength(2);
+    expect(afterJson.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
+    expect(
+      afterJson.bookmarks.some(
+        (b) => b.categoryId === restoredCommon.id && b.url === 'https://github.com',
+      ),
+    ).toBe(true);
+
+    // HTML roundtrip also preserves cross-parent same-name folders
+    await resetDatabase();
+    const htmlImport = await apiFetch('/transfer/import?format=html', {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'text/html' },
+      body: exportedHtml,
+    });
+    expect(htmlImport.status).toBe(200);
+    const afterHtml = await getSnapshot(adminHeaders);
+    expect(afterHtml.categories.filter((c) => c.name === '工具')).toHaveLength(2);
+    expect(afterHtml.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
+  });
 });

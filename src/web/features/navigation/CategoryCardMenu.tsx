@@ -5,6 +5,7 @@ import { Ellipsis, Eye, FolderPlus, LockKeyhole, Pencil, Trash2 } from 'lucide-r
 import { useState } from 'react';
 
 import { cn } from '@/lib/utils';
+import { COMMON_SYSTEM_KEY } from '@shared/api/types';
 
 import { FrontButton } from './controls';
 
@@ -33,6 +34,7 @@ export function CategoryCardMenu({
 }) {
   const [open, setOpen] = useState(false);
   const isPrivate = category.visibility === 'private';
+  const isSystemCommon = category.systemKey === COMMON_SYSTEM_KEY;
 
   return (
     <Menu.Root open={open} onOpenChange={setOpen}>
@@ -94,18 +96,22 @@ export function CategoryCardMenu({
               )}
               {isPrivate ? '设为公开' : '设为私有'}
             </Menu.Item>
-            <Menu.Separator className="my-1.5 h-px bg-border/70" />
-            <Menu.Item
-              disabled={disabled}
-              className={cn(
-                menuItemClass,
-                'text-destructive data-highlighted:bg-destructive/12 data-highlighted:text-destructive',
-              )}
-              onClick={() => onDelete(category)}
-            >
-              <Trash2 aria-hidden="true" className="size-4" />
-              删除分类
-            </Menu.Item>
+            {!isSystemCommon ? (
+              <>
+                <Menu.Separator className="my-1.5 h-px bg-border/70" />
+                <Menu.Item
+                  disabled={disabled}
+                  className={cn(
+                    menuItemClass,
+                    'text-destructive data-highlighted:bg-destructive/12 data-highlighted:text-destructive',
+                  )}
+                  onClick={() => onDelete(category)}
+                >
+                  <Trash2 aria-hidden="true" className="size-4" />
+                  删除分类
+                </Menu.Item>
+              </>
+            ) : null}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

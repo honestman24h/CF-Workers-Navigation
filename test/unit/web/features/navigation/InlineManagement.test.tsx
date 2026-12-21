@@ -40,7 +40,9 @@ function createFakeServer() {
   const state = {
     authed: true,
     snapshotRequests: 0,
+    lastBookmarkCreateBody: null as Record<string, unknown> | null,
     lastBookmarkUpdateBody: null as Record<string, unknown> | null,
+    lastDeletedBookmarkId: null as number | null,
     lastCategoryCreateBody: null as Record<string, unknown> | null,
     lastCategoryUpdateBody: null as Record<string, unknown> | null,
     lastBookmarksReorderIds: null as number[] | null,
@@ -53,6 +55,7 @@ function createFakeServer() {
         parentId: null,
         icon: 'star',
         sortOrder: 0,
+        systemKey: 'common' as const,
         bookmarkCount: 1,
         visibility: 'public' as Visibility,
         effectiveVisibility: 'public' as Visibility,
@@ -182,6 +185,7 @@ function createFakeServer() {
 
     if (url.pathname === '/api/v1/bookmarks' && method === 'POST') {
       const body = parseBody();
+      state.lastBookmarkCreateBody = body;
       const created: Bookmark = {
         id: nextBookmarkId++,
         title: String(body.title),
@@ -202,6 +206,14 @@ function createFakeServer() {
     }
 
     const bmMatch = url.pathname.match(/^\/api\/v1\/bookmarks\/(\d+)$/);
+    if (bmMatch && method === 'DELETE') {
+      const id = Number(bmMatch[1]);
+      state.lastDeletedBookmarkId = id;
+      const exists = state.bookmarks.some((b) => b.id === id);
+      if (!exists) return jsonResponse({ error: { code: 'not_found', message: '404' } }, 404);
+      state.bookmarks = state.bookmarks.filter((b) => b.id !== id);
+      return new Response(null, { status: 204, headers: { 'X-Nav-Authenticated': 'true' } });
+    }
     if (bmMatch && method === 'PUT') {
       const id = Number(bmMatch[1]);
       const body = parseBody();
@@ -279,18 +291,19 @@ function createFakeServer() {
       const id = Number(catMatch[1]);
       const target = state.categories.find((c) => c.id === id);
       if (!target) return jsonResponse({ error: { code: 'not_found', message: '404' } }, 404);
-      const targetWasPrivate = target.visibility === 'private';
-      for (const child of state.categories) {
-        if (child.parentId === id) {
-          child.parentId = target.parentId;
-          if (targetWasPrivate) child.visibility = 'private';
-        }
+      if (target.systemKey === 'common') {
+        return jsonResponse(
+          { error: { code: 'validation_error', message: '「常用」为系统保留分类，不支持删除' } },
+          400,
+        );
       }
-      for (const bm of state.bookmarks) {
-        if (bm.categoryId === id) {
-          bm.categoryId = null;
-          if (targetWasPrivate) bm.visibility = 'private';
-        }
+      const hasChildren = state.categories.some((c) => c.parentId === id);
+      const hasBookmarks = state.bookmarks.some((b) => b.categoryId === id);
+      if (hasChildren || hasBookmarks) {
+        return jsonResponse(
+          { error: { code: 'conflict', message: '请先移走或删除该分类下的内容后再删除分类' } },
+          409,
+        );
       }
       state.categories = state.categories.filter((c) => c.id !== id);
       return new Response(null, { status: 204, headers: { 'X-Nav-Authenticated': 'true' } });
@@ -369,6 +382,9 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  await act(async () => {
+    await router.navigate({ to: '/', search: {}, replace: true });
+  });
   await cleanupAll();
   invalidateApiRequests();
   vi.unstubAllGlobals();
@@ -474,24 +490,225 @@ it('管理员可在首页原地新建一级/二级分类、编辑重命名换图
     return updated && Boolean(trigger && !trigger.disabled);
   });
 
-  // Delete category with confirmation (no legacy 回收站 text)
+  // Attempting to delete non-empty category (has child 前端) is blocked with clear notice
   await openMenuAndClick(
     container,
     '[aria-label="分类操作：工程"]',
     (el) => el.textContent?.trim() === '删除分类',
   );
-  expect(document.body.textContent).not.toContain('回收站');
-  expect(document.body.textContent).toContain('自动固化');
+  expect(document.body.textContent).toContain('无法删除分类「工程」');
+  expect(document.body.textContent).toContain('1 个子分类');
+  await click(buttonWithText(document.body, '知道了'));
+
+  // Delete empty child 前端 first, then empty 工程 succeeds
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：前端"]',
+    (el) => el.textContent?.trim() === '删除分类',
+  );
+  await click(buttonWithText(document.body, '确认删除'));
+  await waitFor(() => !state.categories.some((c) => c.name === '前端'));
+
+  await openMenuAndClick(
+    container,
+    '[aria-label="分类操作：工程"]',
+    (el) => el.textContent?.trim() === '删除分类',
+  );
+  expect(document.body.textContent).toContain('删除此空分类');
   await click(buttonWithText(document.body, '确认删除'));
   await waitFor(
     () =>
       !state.categories.some((c) => c.id === rootDev.id) &&
       !(container.textContent?.includes('工程') ?? true),
   );
-  // Child promoted to top-level and solidified as private
-  const promoted = state.categories.find((c) => c.name === '前端')!;
-  expect(promoted.parentId).toBeNull();
-  expect(promoted.visibility).toBe('private');
+});
+
+it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗移出常用，并保护系统常用分类且在搜索结果区分跨目录同名分类', async () => {
+  const { state, fetchMock } = createFakeServer();
+  state.categories.push(
+    {
+      id: 3,
+      name: '前端',
+      slug: 'frontend',
+      parentId: null,
+      icon: 'code',
+      sortOrder: 2,
+      bookmarkCount: 0,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+    {
+      id: 4,
+      name: '后端',
+      slug: 'backend',
+      parentId: null,
+      icon: 'server',
+      sortOrder: 3,
+      bookmarkCount: 0,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+    {
+      id: 5,
+      name: '工具',
+      slug: 'frontend-tools',
+      parentId: 3,
+      icon: 'wrench',
+      sortOrder: 0,
+      bookmarkCount: 1,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+    {
+      id: 6,
+      name: '工具',
+      slug: 'backend-tools',
+      parentId: 4,
+      icon: 'wrench',
+      sortOrder: 0,
+      bookmarkCount: 1,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+  );
+  state.bookmarks.push(
+    {
+      id: 30,
+      title: 'Vite',
+      url: 'https://vite.dev',
+      description: 'Frontend build tool',
+      iconUrl: null,
+      categoryId: 5,
+      categorySlug: 'frontend-tools',
+      categoryName: '工具',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+    },
+    {
+      id: 31,
+      title: 'Docker',
+      url: 'https://docker.com',
+      description: 'Container platform',
+      iconUrl: null,
+      categoryId: 6,
+      categorySlug: 'backend-tools',
+      categoryName: '工具',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+    },
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome();
+
+  // 1. Inside 常用, bookmark card menu does not show 添加到常用 / 移出常用
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
+  await waitFor(() => document.querySelectorAll('[role="menuitem"]').length > 0);
+  const commonBookmarkMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
+    el.textContent?.trim(),
+  );
+  expect(commonBookmarkMenuTexts).not.toContain('添加到常用');
+  expect(commonBookmarkMenuTexts).not.toContain('移出常用');
+
+  // 2. 常用 category menu hides 删除分类 and locks parent selector when editing
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：常用"]')!);
+  await waitFor(() =>
+    [...document.querySelectorAll('[role="menuitem"]')].some((el) =>
+      el.textContent?.includes('编辑分类'),
+    ),
+  );
+  const commonCatMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
+    el.textContent?.trim(),
+  );
+  expect(commonCatMenuTexts).not.toContain('删除分类');
+  await click(
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
+      el.textContent?.includes('编辑分类'),
+    )!,
+  );
+  await waitFor(() => Boolean(document.body.querySelector('#category-parent')));
+  expect(document.body.querySelector<HTMLButtonElement>('#category-parent')!.disabled).toBe(true);
+  await click(buttonWithText(document.body, '取消'));
+
+  // 3. Switch to 私密 category and add 内网面板 (effectiveVisibility=private) to 常用
+  await click(buttonWithText(container, '私密'));
+  await waitFor(() => container.textContent?.includes('内网面板') ?? false);
+  expect(container.querySelector('[aria-label="已加入常用"]')).toBeNull();
+
+  await openMenuAndClick(
+    container,
+    '[aria-label="更多操作：内网面板"]',
+    (el) => el.textContent?.trim() === '添加到常用',
+  );
+  await waitFor(() => Boolean(container.querySelector('[aria-label="已加入常用"]')));
+  expect(state.lastBookmarkCreateBody).toMatchObject({
+    title: '内网面板',
+    url: 'https://panel.internal',
+    categoryId: 1,
+    visibility: 'private',
+  });
+  const createdCommonCopy = state.bookmarks.find(
+    (b) => b.categoryId === 1 && b.url === 'https://panel.internal',
+  )!;
+  expect(createdCommonCopy).toBeDefined();
+
+  // 4. Remove from 常用 via menu without confirmation dialog; original bookmark remains
+  await openMenuAndClick(
+    container,
+    '[aria-label="更多操作：内网面板"]',
+    (el) => el.textContent?.trim() === '移出常用',
+  );
+  await waitFor(() => state.lastDeletedBookmarkId === createdCommonCopy.id);
+  await waitFor(() => !container.querySelector('[aria-label="已加入常用"]'));
+  expect(state.bookmarks.some((b) => b.id === 11)).toBe(true);
+
+  // 5. Search results show parent / child path badges for cross-parent same-name categories
+  await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, 'tool');
+  await waitFor(() => container.textContent?.includes('前端 / 工具') ?? false);
+  expect(container.textContent).toContain('前端 / 工具');
+});
+
+it('访客浏览公开书签时不显示「已加入常用」星标标识与操作菜单', async () => {
+  const { state, fetchMock } = createFakeServer();
+  state.authed = false;
+  state.categories.push({
+    id: 3,
+    name: '研发',
+    slug: 'dev',
+    parentId: null,
+    icon: 'code',
+    sortOrder: 1,
+    bookmarkCount: 1,
+    visibility: 'public',
+    effectiveVisibility: 'public',
+  });
+  state.bookmarks.push({
+    id: 40,
+    title: 'Cloudflare',
+    url: 'https://cloudflare.com',
+    description: 'Duplicate in dev',
+    iconUrl: null,
+    categoryId: 3,
+    categorySlug: 'dev',
+    categoryName: '研发',
+    visibility: 'public',
+    effectiveVisibility: 'public',
+    sortOrder: 0,
+    createdAt: '2026-01-01 00:00:00',
+    updatedAt: '2026-01-01 00:00:00',
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome();
+
+  await click(buttonWithText(container, '研发'));
+  await waitFor(() => container.textContent?.includes('Duplicate in dev') ?? false);
+  expect(container.querySelector('[aria-label="已加入常用"]')).toBeNull();
+  expect(container.querySelector('[aria-label="更多操作：Cloudflare"]')).toBeNull();
 });
 
 it('支持同分类与未分类内书签重排，以及同层一级/二级分类键盘与按钮排序，并在提交后立即刷新整站快照', async () => {

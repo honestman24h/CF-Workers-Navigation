@@ -53,10 +53,11 @@ export async function resetDatabase(options: { authenticate?: boolean; db?: D1Da
     db.prepare('DELETE FROM auth_sessions'),
     db.prepare('DELETE FROM bookmarks'),
     db.prepare('DELETE FROM settings'),
+    db.prepare('UPDATE categories SET system_key = NULL'),
     db.prepare('DELETE FROM categories'),
     db.prepare(
-      `INSERT INTO categories (name, slug, icon, parent_id, sort_order, visibility)
-       VALUES ('常用', 'common', 'Star', NULL, 0, 'public')`,
+      `INSERT INTO categories (name, slug, name_key, icon, parent_id, sort_order, visibility, system_key)
+       VALUES ('常用', 'common', '常用', 'Star', NULL, 0, 'public', 'common')`,
     ),
   ]);
   if (options.authenticate === false) {

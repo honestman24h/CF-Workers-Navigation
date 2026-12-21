@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useVisibilityDefaults, VisibilityField } from '@/features/visibility/VisibilityField';
 import { cn } from '@/lib/utils';
+import { COMMON_SYSTEM_KEY } from '@shared/api/types';
 
 import {
   CategoryTreeSelect,
@@ -52,6 +53,7 @@ export function CategoryFormDialog({
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
 
+  const isSystemCommon = category?.systemKey === COMMON_SYSTEM_KEY;
   const hasChildren = useMemo(
     () => (category ? categories.some((item) => item.parentId === category.id) : false),
     [categories, category],
@@ -111,7 +113,7 @@ export function CategoryFormDialog({
       await onSubmit(
         {
           name: trimmed,
-          parentId: hasChildren ? null : parentId,
+          parentId: hasChildren || isSystemCommon ? null : parentId,
           icon,
           ...(shouldSendVisibility ? { visibility } : {}),
         },
@@ -134,7 +136,7 @@ export function CategoryFormDialog({
       scrollable={false}
       dismissible={!saving}
       title={category ? '编辑分类' : defaultParentId !== null ? '新建子分类' : '新建一级分类'}
-      description="最多支持两层分类结构，所有分类均可自由编辑、排序与删除。"
+      description="最多支持两层分类结构，支持跨目录同名，非空分类需先清空后再删除。"
     >
       <form
         noValidate
@@ -169,7 +171,7 @@ export function CategoryFormDialog({
                 <div>
                   <CategoryTreeSelect
                     id="category-parent"
-                    disabled={saving || hasChildren}
+                    disabled={saving || hasChildren || isSystemCommon}
                     categories={rootCandidates}
                     selected={selectedParentTarget}
                     virtualItems={ROOT_VIRTUAL_ITEM}
@@ -181,7 +183,11 @@ export function CategoryFormDialog({
                     className="mt-1.5 w-full"
                   />
                 </div>
-                {hasChildren ? (
+                {isSystemCommon ? (
+                  <p className="mt-1.5 text-xs text-muted-foreground">
+                    「常用」为系统保留的一级分类，可自由修改名称、图标、排序与权限，但不可移动到其他分类下。
+                  </p>
+                ) : hasChildren ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
                     该分类下包含子分类，为遵守最多两层约束，仅可保留在根目录。
                   </p>

@@ -178,7 +178,7 @@ describe('mixed visibility & auth matrix', () => {
     expect(guest.bookmarks.some((b) => b.id === bmInChild.id)).toBe(false);
   });
 
-  it('hides formerly inherited bookmarks and removes uncategorized URL duplicates when deleting a private parent category', async () => {
+  it('blocks deleting a non-empty private parent category until its children and bookmarks are moved out with solidified privacy', async () => {
     const hidden = await createCategory({ name: 'Private', visibility: 'private' });
     const child = await createCategory({
       name: 'Child',
@@ -187,9 +187,34 @@ describe('mixed visibility & auth matrix', () => {
     });
     const direct = await bookmark('direct', { categoryId: hidden.id, visibility: 'public' });
     const nested = await bookmark('nested', { categoryId: child.id, visibility: 'public' });
-    await bookmark('clash', { categoryId: null, visibility: 'public' });
-    await bookmark('clash', { categoryId: hidden.id, visibility: 'private' });
 
+    // Non-empty private parent cannot be deleted directly
+    expect(
+      (await apiFetch(`/categories/${hidden.id}`, { method: 'DELETE', headers: adminHeaders }))
+        .status,
+    ).toBe(409);
+
+    // Moving child and direct bookmark out solidifies their privacy before deletion
+    expect(
+      (
+        await apiFetch(`/categories/${child.id}`, {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ parentId: null }),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await apiFetch(`/bookmarks/${direct.id}`, {
+          method: 'PUT',
+          headers: adminHeaders,
+          body: JSON.stringify({ categoryId: null }),
+        })
+      ).status,
+    ).toBe(200);
+
+    // Now empty, hidden can be deleted cleanly
     expect(
       (await apiFetch(`/categories/${hidden.id}`, { method: 'DELETE', headers: adminHeaders }))
         .status,
@@ -209,7 +234,6 @@ describe('mixed visibility & auth matrix', () => {
       parentId: null,
       visibility: 'private',
     });
-    expect(admin.bookmarks.filter((b) => b.url === 'https://clash.example.com')).toHaveLength(1);
   });
 
   it('exports and restores v2 explicit permissions and keeps legacy/HTML imports private', async () => {

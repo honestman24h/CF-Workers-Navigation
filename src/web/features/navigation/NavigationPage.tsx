@@ -40,7 +40,9 @@ import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/use
 import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
+import { COMMON_SYSTEM_KEY } from '@shared/api/types';
 import { filterSnapshotBookmarks } from '@shared/bookmarks';
+import { normalizeUrl } from '@shared/url';
 
 import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
 import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
@@ -151,6 +153,29 @@ function NavigationSurface() {
   });
   const roots = useMemo(() => buildCategoryTree(snapshot.categories), [snapshot.categories]);
   const totals = useMemo(() => descendantTotals(snapshot.categories), [snapshot.categories]);
+  const commonCategory = useMemo(
+    () => snapshot.categories.find((item) => item.systemKey === COMMON_SYSTEM_KEY) ?? null,
+    [snapshot.categories],
+  );
+  const commonBookmarksByUrl = useMemo(() => {
+    const map = new Map<string, Bookmark>();
+    if (!auth.authed || !commonCategory) return map;
+    for (const item of snapshot.bookmarks) {
+      if (item.categoryId === commonCategory.id) {
+        map.set(normalizeUrl(item.url), item);
+      }
+    }
+    return map;
+  }, [auth.authed, commonCategory, snapshot.bookmarks]);
+  const categoryPathById = useMemo(() => {
+    const byId = new Map(snapshot.categories.map((item) => [item.id, item]));
+    const paths = new Map<number, string>();
+    for (const item of snapshot.categories) {
+      const parent = item.parentId !== null ? byId.get(item.parentId) : undefined;
+      paths.set(item.id, parent ? `${parent.name} / ${item.name}` : item.name);
+    }
+    return paths;
+  }, [snapshot.categories]);
   const browse = useCategoryBrowse(roots, snapshot.data !== null);
   const { search, update, fallbackUncategorized } = browse;
 
@@ -268,6 +293,10 @@ function NavigationSurface() {
       } else if (change.kind === 'deleted') {
         setPendingDelete(null);
         pushToast('书签已删除', 'success');
+      } else if (change.kind === 'addedToCommon') {
+        pushToast(change.alreadyExisted ? '该网站已在常用中' : '已添加到常用', 'success');
+      } else if (change.kind === 'removedFromCommon') {
+        pushToast('已从常用移除', 'success');
       }
     },
     onError(message) {
@@ -319,7 +348,12 @@ function NavigationSurface() {
     const childCount = snapshot.categories.filter(
       (item) => item.parentId === pendingCategoryDelete.id,
     ).length;
-    return { childCount, bookmarkCount: pendingCategoryDelete.bookmarkCount };
+    const bookmarkCount = pendingCategoryDelete.bookmarkCount;
+    const blocked = childCount > 0 || bookmarkCount > 0;
+    const parts: string[] = [];
+    if (childCount > 0) parts.push(`${childCount} 个子分类`);
+    if (bookmarkCount > 0) parts.push(`${bookmarkCount} 个书签`);
+    return { childCount, bookmarkCount, blocked, parts };
   }, [pendingCategoryDelete, snapshot.categories]);
 
   const currentDefaultCategoryId = useMemo(() => {
@@ -353,9 +387,21 @@ function NavigationSurface() {
     authed: auth.authed,
     density,
     pendingIds: mutations.pendingIds,
+    commonCategoryId: commonCategory?.id ?? null,
+    commonBookmarksByUrl,
+    categoryPathById,
     onCreate: openCreateBookmark,
     onPreloadEditor: preloadEditor,
     onEdit: (bookmark) => setEditor({ kind: 'edit', bookmark }),
+    onToggleCommon: commonCategory
+      ? (bookmark, existingCommon) => {
+          if (existingCommon) {
+            void mutations.removeFromCommon(bookmark.id, existingCommon.id);
+          } else {
+            void mutations.addToCommon(bookmark, commonCategory.id);
+          }
+        }
+      : undefined,
     onToggleVisibility: (bookmark) => void mutations.toggleVisibility(bookmark),
     onDelete: (bookmark) => setPendingDelete(bookmark),
     onSelectCategory: (slug) => selectCategory(slug),
@@ -1091,12 +1137,20 @@ function NavigationSurface() {
         onOpenChange={(nextOpen) => {
           if (!nextOpen) setPendingCategoryDelete(null);
         }}
-        title={pendingCategoryDelete ? `删除分类「${pendingCategoryDelete.name}」？` : ''}
-        description={
-          pendingCategoryDeleteMeta
-            ? `将 ${pendingCategoryDeleteMeta.childCount} 个子分类上移一级，${pendingCategoryDeleteMeta.bookmarkCount} 个直属书签转为未分类；私有保护将自动固化，避免内容意外公开。此操作无法撤销。`
-            : undefined
+        title={
+          pendingCategoryDelete
+            ? pendingCategoryDeleteMeta?.blocked
+              ? `无法删除分类「${pendingCategoryDelete.name}」`
+              : `删除分类「${pendingCategoryDelete.name}」？`
+            : ''
         }
+        description={
+          pendingCategoryDeleteMeta?.blocked
+            ? `该分类下还有 ${pendingCategoryDeleteMeta.parts.join('和')}，请先将其移走或删除后再删除此分类。`
+            : '删除后无法恢复，请确认是否删除此空分类。'
+        }
+        cancelLabel={pendingCategoryDeleteMeta?.blocked ? '知道了' : '取消'}
+        hideConfirm={Boolean(pendingCategoryDeleteMeta?.blocked)}
         confirmLabel={categoryMutations.busy ? '删除中…' : '确认删除'}
         busy={categoryMutations.busy}
         onConfirm={() => void confirmDeleteCategory()}

@@ -13,6 +13,7 @@ import {
   Inbox,
   LockKeyhole,
   Plus,
+  Star,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -25,6 +26,7 @@ import { bookmarkIconSrc, firstGlyph } from '@/lib/iconCache';
 import { useSortableList } from '@/lib/sortable';
 import { cn } from '@/lib/utils';
 import { domainOf } from '@shared/bookmarks';
+import { normalizeUrl } from '@shared/url';
 
 import { BookmarkCardMenu } from './BookmarkCardMenu';
 import { categorySectionId } from './categoryBrowse';
@@ -34,9 +36,13 @@ export type BookmarkActions = {
   authed: boolean;
   density?: ViewDensity;
   pendingIds: ReadonlySet<number>;
+  commonCategoryId?: number | null;
+  commonBookmarksByUrl?: ReadonlyMap<string, Bookmark>;
+  categoryPathById?: ReadonlyMap<number, string>;
   onCreate?: (categoryId: number | null) => void;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
+  onToggleCommon?: (bookmark: Bookmark, existingCommon?: Bookmark) => void;
   onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
   onSelectCategory?: (slug: string) => void;
@@ -221,9 +227,23 @@ export function FeedContent({
               const isPrivate = bookmark.effectiveVisibility === 'private';
               const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
               const secondaryText = bookmark.description || domainOf(bookmark.url);
+              const categoryBadgeLabel =
+                (bookmark.categoryId !== null
+                  ? actions.categoryPathById?.get(bookmark.categoryId)
+                  : undefined) ?? bookmark.categoryName;
               const metaSummary =
-                showCategoryBadge && bookmark.categoryName ? [bookmark.categoryName] : [];
-              const hasMetaRow = isPrivate || Boolean(bookmark.categoryName);
+                showCategoryBadge && categoryBadgeLabel ? [categoryBadgeLabel] : [];
+              const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
+              const canToggleCommon = Boolean(
+                actions.authed &&
+                actions.commonCategoryId != null &&
+                bookmark.categoryId !== actions.commonCategoryId &&
+                actions.onToggleCommon,
+              );
+              const commonCopy = canToggleCommon
+                ? actions.commonBookmarksByUrl?.get(normalizeUrl(bookmark.url))
+                : undefined;
+              const inCommon = Boolean(commonCopy);
               const itemProps = canReorder ? sortable.getItemProps(bookmark.id) : undefined;
               const handleProps = sortingActive
                 ? sortable.getHandleProps(bookmark, index)
@@ -275,6 +295,12 @@ export function FeedContent({
                               <span className="truncate text-xs leading-snug font-semibold">
                                 {bookmark.title}
                               </span>
+                              {inCommon ? (
+                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
+                                  <Star aria-hidden="true" className="size-2.5 fill-current" />
+                                  常用
+                                </span>
+                              ) : null}
                               {isPrivate ? (
                                 <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
                                   <LockKeyhole aria-hidden="true" className="size-2.5" />
@@ -323,6 +349,15 @@ export function FeedContent({
                           </span>
                         </a>
                       </TooltipHint>
+                      {inCommon ? (
+                        <span
+                          aria-label="已加入常用"
+                          title="已加入常用"
+                          className="pointer-events-none absolute bottom-1.5 left-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
+                        >
+                          <Star aria-hidden="true" className="size-2.5 fill-current" />
+                        </span>
+                      ) : null}
                       {isPrivate ? (
                         <span
                           aria-hidden="true"
@@ -336,8 +371,14 @@ export function FeedContent({
                           bookmark={bookmark}
                           disabled={actions.pendingIds.has(bookmark.id)}
                           variant="icon"
+                          inCommon={inCommon}
                           onPreloadEditor={actions.onPreloadEditor}
                           onEdit={actions.onEdit}
+                          onToggleCommon={
+                            canToggleCommon
+                              ? (target) => actions.onToggleCommon?.(target, commonCopy)
+                              : undefined
+                          }
                           onToggleVisibility={actions.onToggleVisibility}
                           onDelete={actions.onDelete}
                         />
@@ -426,6 +467,15 @@ export function FeedContent({
                               >
                                 {bookmark.title}
                               </span>
+                              {inCommon ? (
+                                <span
+                                  aria-label="已加入常用"
+                                  title="已加入常用"
+                                  className="inline-flex shrink-0 items-center text-primary"
+                                >
+                                  <Star aria-hidden="true" className="size-3.5 fill-current" />
+                                </span>
+                              ) : null}
                             </span>
                             <span
                               className="mt-1 block truncate text-xs leading-4 text-muted-foreground"
@@ -440,8 +490,14 @@ export function FeedContent({
                             bookmark={bookmark}
                             disabled={actions.pendingIds.has(bookmark.id)}
                             variant="card"
+                            inCommon={inCommon}
                             onPreloadEditor={actions.onPreloadEditor}
                             onEdit={actions.onEdit}
+                            onToggleCommon={
+                              canToggleCommon
+                                ? (target) => actions.onToggleCommon?.(target, commonCopy)
+                                : undefined
+                            }
                             onToggleVisibility={actions.onToggleVisibility}
                             onDelete={actions.onDelete}
                           />
@@ -463,26 +519,26 @@ export function FeedContent({
                               {privateLabel}
                             </span>
                           ) : null}
-                          {bookmark.categoryName ? (
+                          {categoryBadgeLabel ? (
                             showCategoryBadge &&
                             bookmark.categorySlug &&
                             actions.onSelectCategory ? (
                               <button
                                 type="button"
                                 onClick={() => actions.onSelectCategory?.(bookmark.categorySlug!)}
-                                title={`查看分类：${bookmark.categoryName}`}
-                                className="inline-flex max-w-36 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
+                                title={`查看分类：${categoryBadgeLabel}`}
+                                className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
                               >
                                 <Folder aria-hidden="true" className="size-3 shrink-0" />
-                                <span className="truncate">{bookmark.categoryName}</span>
+                                <span className="truncate">{categoryBadgeLabel}</span>
                               </button>
                             ) : (
                               <span
-                                title={bookmark.categoryName}
-                                className="inline-flex max-w-36 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                                title={categoryBadgeLabel}
+                                className="inline-flex max-w-48 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
                               >
                                 <Folder aria-hidden="true" className="size-3 shrink-0" />
-                                <span className="truncate">{bookmark.categoryName}</span>
+                                <span className="truncate">{categoryBadgeLabel}</span>
                               </span>
                             )
                           ) : null}

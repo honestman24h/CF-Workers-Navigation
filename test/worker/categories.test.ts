@@ -15,7 +15,7 @@ import {
 describe('categories api', () => {
   beforeEach(() => resetDatabase());
 
-  it('creates, updates, reorders and deletes categories up to two levels', async () => {
+  it('creates, updates, reorders categories up to two levels and blocks deleting non-empty categories', async () => {
     const root = await createCategory({ name: '开发', icon: 'Code' });
     const child = await createCategory({ name: '文档', parentId: root.id });
     const sibling = await createCategory({ name: '工具' });
@@ -38,7 +38,7 @@ describe('categories api', () => {
     });
     expect(reserved.status).toBe(400);
 
-    // Reject duplicate slug
+    // Reject duplicate sibling at root level
     const dup = await apiFetch('/categories', {
       method: 'POST',
       headers: adminHeaders,
@@ -55,7 +55,9 @@ describe('categories api', () => {
     expect(deepMove.status).toBe(400);
 
     // Reorder root categories and confirm persistence in snapshot
-    const common = (await getSnapshot(adminHeaders)).categories.find((c) => c.slug === 'common')!;
+    const common = (await getSnapshot(adminHeaders)).categories.find(
+      (c) => c.systemKey === 'common',
+    )!;
     const reorder = await apiFetch('/categories/reorder', {
       method: 'POST',
       headers: adminHeaders,
@@ -104,32 +106,136 @@ describe('categories api', () => {
     });
     expect(cross.status).toBe(400);
 
-    // Deleting root promotes child and moves bookmarks to uncategorized
+    // Reject deleting category that still has bookmarks or child categories
     const bm = await createBookmark({
       title: 'Docs',
       url: 'https://docs.example.com',
       categoryId: root.id,
     });
-    const del = await apiFetch(`/categories/${root.id}`, {
+    const blockedRoot = await apiFetch(`/categories/${root.id}`, {
       method: 'DELETE',
       headers: adminHeaders,
     });
-    expect(del.status).toBe(204);
+    expect(blockedRoot.status).toBe(409);
+    const blockedBody = await blockedRoot.json<{ error: { code: string; message: string } }>();
+    expect(blockedBody.error.code).toBe('conflict');
+    expect(blockedBody.error.message).toContain('2 个子分类');
+    expect(blockedBody.error.message).toContain('1 个书签');
 
-    const snap = await getSnapshot(adminHeaders);
-    expect(snap.categories.find((c) => c.id === root.id)).toBeUndefined();
-    expect(snap.categories.find((c) => c.id === child.id)?.parentId).toBeNull();
-    expect(snap.bookmarks.find((b) => b.id === bm.id)?.categoryId).toBeNull();
+    // Empty child can be deleted; after emptying all children & bookmarks, root can be deleted
+    expect(
+      (await apiFetch(`/categories/${child.id}`, { method: 'DELETE', headers: adminHeaders }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await apiFetch(`/categories/${childB.id}`, { method: 'DELETE', headers: adminHeaders }))
+        .status,
+    ).toBe(204);
+    // Still blocked because of direct bookmark
+    expect(
+      (await apiFetch(`/categories/${root.id}`, { method: 'DELETE', headers: adminHeaders }))
+        .status,
+    ).toBe(409);
+
+    expect(
+      (await apiFetch(`/bookmarks/${bm.id}`, { method: 'DELETE', headers: adminHeaders })).status,
+    ).toBe(204);
+    expect(
+      (await apiFetch(`/categories/${root.id}`, { method: 'DELETE', headers: adminHeaders }))
+        .status,
+    ).toBe(204);
+    expect(
+      (await getSnapshot(adminHeaders)).categories.find((c) => c.id === root.id),
+    ).toBeUndefined();
   });
 
-  it('allows deleting the seeded 常用 category freely', async () => {
+  it('allows same category name across different parents and between root and child while enforcing sibling uniqueness', async () => {
+    const topTools = await createCategory({ name: '工具' });
+    const frontend = await createCategory({ name: '前端' });
+    const backend = await createCategory({ name: '后端' });
+
+    const feTools = await createCategory({ name: '工具', parentId: frontend.id });
+    const beTools = await createCategory({ name: '工具', parentId: backend.id });
+
+    expect(feTools.name).toBe('工具');
+    expect(beTools.name).toBe('工具');
+    // Globally unique slugs for URL routing & backup references
+    expect(new Set([topTools.slug, feTools.slug, beTools.slug]).size).toBe(3);
+
+    // Duplicate under same parent is rejected (case-insensitive via slugify)
+    const feToolsDup = await apiFetch('/categories', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: '工具', parentId: frontend.id }),
+    });
+    expect(feToolsDup.status).toBe(409);
+
+    // Moving beTools under frontend collides with feTools
+    const moveClash = await apiFetch(`/categories/${beTools.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ parentId: frontend.id }),
+    });
+    expect(moveClash.status).toBe(409);
+
+    // Moving beTools to root collides with topTools
+    const moveRootClash = await apiFetch(`/categories/${beTools.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ parentId: null }),
+    });
+    expect(moveRootClash.status).toBe(409);
+
+    // Moving beTools under a parent without a '工具' child succeeds
+    const design = await createCategory({ name: '设计' });
+    const moved = await apiJson<Category>(`/categories/${beTools.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ parentId: design.id }),
+    });
+    expect(moved.parentId).toBe(design.id);
+    expect(moved.name).toBe('工具');
+  });
+
+  it('protects the system 常用 category from deletion and parent downgrade while allowing normal category attributes and children', async () => {
     const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.slug === 'common')!;
-    const res = await apiFetch(`/categories/${common.id}`, {
+    const common = initial.categories.find((c) => c.systemKey === 'common')!;
+    expect(common).toMatchObject({ name: '常用', systemKey: 'common', parentId: null });
+
+    const otherRoot = await createCategory({ name: '研发', visibility: 'public' });
+
+    // Cannot delete 常用
+    const del = await apiFetch(`/categories/${common.id}`, {
       method: 'DELETE',
       headers: adminHeaders,
     });
-    expect(res.status).toBe(204);
-    expect((await getSnapshot(adminHeaders)).categories).toEqual([]);
+    expect(del.status).toBe(400);
+
+    // Cannot move 常用 under another category
+    const downgrade = await apiFetch(`/categories/${common.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ parentId: otherRoot.id }),
+    });
+    expect(downgrade.status).toBe(400);
+
+    // Can freely rename, change icon, toggle visibility, and create child categories under 常用
+    const updated = await apiJson<Category>(`/categories/${common.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: '快捷常用', icon: 'Sparkles', visibility: 'private' }),
+    });
+    expect(updated).toMatchObject({
+      id: common.id,
+      name: '快捷常用',
+      icon: 'Sparkles',
+      visibility: 'private',
+      systemKey: 'common',
+      parentId: null,
+    });
+
+    const childUnderCommon = await createCategory({ name: 'AI 工具', parentId: common.id });
+    expect(childUnderCommon.parentId).toBe(common.id);
+    expect(childUnderCommon.effectiveVisibility).toBe('private');
   });
 });

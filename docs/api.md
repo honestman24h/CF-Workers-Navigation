@@ -18,18 +18,18 @@
 
 以下路径均带 `/api/v1` 前缀：
 
-| 资源 | 路由                                                                            | 权限 | 用途                                         |
-| ---- | ------------------------------------------------------------------------------- | ---- | -------------------------------------------- |
-| 快照 | `GET /snapshot`                                                                 | 公开 | 返回当前身份可见的完整分类、书签与公开设置   |
-| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证 | 新增、编辑与硬删除书签                       |
-| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | 认证 | 同分类排序、网页元数据抓取与图标解析         |
-| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证 | 新增、编辑与删除分类（最多两层，无内置锁定） |
-| 分类 | `POST /categories/reorder`                                                      | 认证 | 同层分类排序                                 |
-| 图标 | `GET /icons/proxy`                                                              | 签名 | 同源签名图标代理（私有图标另需管理员认证）   |
-| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 12 项站点设置与默认策略             |
-| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —    | 登录、登出与会话检查（`/auth/me` 需认证）    |
-| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | 认证 | 查看设备审计清单、单台踢出与一键撤销其他设备 |
-| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | 认证 | 导出预检、流式导出与自动识别格式导入         |
+| 资源 | 路由                                                                            | 权限 | 用途                                                          |
+| ---- | ------------------------------------------------------------------------------- | ---- | ------------------------------------------------------------- |
+| 快照 | `GET /snapshot`                                                                 | 公开 | 返回当前身份可见的完整分类、书签与公开设置                    |
+| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证 | 新增、编辑与硬删除书签                                        |
+| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | 认证 | 同分类排序、网页元数据抓取与图标解析                          |
+| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证 | 新增、编辑与删除空分类（最多两层，同父级唯一，锁定 `common`） |
+| 分类 | `POST /categories/reorder`                                                      | 认证 | 同层分类排序                                                  |
+| 图标 | `GET /icons/proxy`                                                              | 签名 | 同源签名图标代理（私有图标另需管理员认证）                    |
+| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 12 项站点设置与默认策略                              |
+| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —    | 登录、登出与会话检查（`/auth/me` 需认证）                     |
+| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | 认证 | 查看设备审计清单、单台踢出与一键撤销其他设备                  |
+| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | 认证 | 导出预检、流式导出与自动识别格式导入                          |
 
 ## 整站快照与设置契约
 
@@ -73,16 +73,16 @@
 
 ## 关键资源约束
 
-- **分类与书签**：分类最多 2 层，初始「常用」分类无锁定；同分类/未分类区内 `url_normalized` 冲突返回 `409 conflict`；排序单次最多 500 个同父/同分类唯一 ID；删除分类时子分类级联删除、直属书签置空归入未分类并自动固化必要的私有权限。
+- **分类与书签**：分类最多 2 层，支持跨父目录同名（同父级名称唯一返回 `409 conflict`，`slug` 自动保证全局唯一）；`systemKey = 'common'` 的「常用」分类允许改名、改图标、切可见性、重排与新建子分类，但禁止删除或移为子分类（`400 validation_error`）；非空分类（含任意子分类或直属书签）禁止删除（`409 conflict`）。同分类/未分类区内 `url_normalized` 冲突返回 `409 conflict`，不同分类（含「常用」）允许存在同一网址的独立副本；排序单次最多 500 个同父/同分类唯一 ID。
 - **网页元数据抓取**：单次最多 8 秒、5 跳重定向、512 KiB 实际读取（声明 >5 MiB 拒收），每跳拦截私网/环回/链路本地/云元数据地址；失败降级返回 `partial: true`。
 - **图标代理**：公开图标享边缘缓存（7 天 + SWR），上游失败负缓存 1 小时；私有图标需认证且 `Cache-Control: private`；SVG 响应附加 sandbox CSP。
 
 ## 导入导出契约
 
-| 格式                   | 保留字段                                                             | 适用场景     |
-| ---------------------- | -------------------------------------------------------------------- | ------------ |
-| JSON v2                | 12 项站点设置、分类层级/权限/`sortOrder`、书签（无归档/回收站/标签） | 完整备份迁移 |
-| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述                   | 浏览器互通   |
+| 格式                   | 保留字段                                                                         | 适用场景     |
+| ---------------------- | -------------------------------------------------------------------------------- | ------------ |
+| JSON v2                | 12 项站点设置、分类层级/权限/`sortOrder`/`systemKey`、书签（无归档/回收站/标签） | 完整备份迁移 |
+| Netscape Bookmark HTML | 分类层级、顺序、标题、URL 及可用图标/添加时间/描述                               | 浏览器互通   |
 
 - **导出**：`GET /transfer/export?format=json|html`（不支持 `auto`），响应头返回 `Content-Security-Policy: sandbox` 与 `Content-Disposition: attachment; filename="nav-export-YYYYMMDD.<ext>"`。
 - **导入**：`POST /transfer/import?format=auto|json|html&strategy=skip|update|create`
@@ -90,6 +90,7 @@
   - 实际读取上限 10 MiB（超限返回 `413 too_large`）；
   - 写入前完成全量校验：JSON 结构与版本（仅支持 v1/v2，拒绝旧嵌套树）、12 项 `settings` 字段校验（自动忽略未知旧字段如 `faviconProxyUrl`）、分类引用完整性与环检测；任一校验失败返回 `400 validation_error` 且**零写入**；
   - 超深层（3+ 层）浏览器书签夹自动平滑提升至两层并固化必要的私有权限（`categoriesFlattened` 计数）；HTML 及未声明权限的旧备份默认导入为私有；
+  - 分类导入按「父级 + 规范化名称」匹配复用，支持跨父级同名分类无损导入导出；带 `systemKey: 'common'`（或旧备份顶层 `slug: 'common'`）的分类自动映射到当前站点的系统「常用」分类；
   - 同分类或未分类区内重复 `url_normalized` 默认自动跳过；成功返回 `{ categoriesFlattened, bookmarksCreated, bookmarksSkipped, bookmarksUpdated, settingsUpdated, errors }`；
   - 写入按批次执行（非整文件事务），中断后可用默认 `skip` 策略重试补齐。
 

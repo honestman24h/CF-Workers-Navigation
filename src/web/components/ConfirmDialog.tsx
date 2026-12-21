@@ -22,6 +22,7 @@ export function ConfirmDialog({
   confirmLabel = '确认',
   cancelLabel = '取消',
   destructive = true,
+  hideConfirm = false,
   busy = false,
   onOpenChange,
   onConfirm,
@@ -32,6 +33,7 @@ export function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
   destructive?: boolean;
+  hideConfirm?: boolean;
   busy?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -54,13 +56,15 @@ export function ConfirmDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>
-          <AlertDialogAction
-            variant={destructive ? 'destructive' : 'default'}
-            disabled={busy}
-            onClick={onConfirm}
-          >
-            {confirmLabel}
-          </AlertDialogAction>
+          {!hideConfirm ? (
+            <AlertDialogAction
+              variant={destructive ? 'destructive' : 'default'}
+              disabled={busy}
+              onClick={onConfirm}
+            >
+              {confirmLabel}
+            </AlertDialogAction>
+          ) : null}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

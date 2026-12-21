@@ -72,7 +72,10 @@ describe('transfer export api', () => {
       visibility: 'private',
       sortOrder: parent.sortOrder,
     });
-    expect(payload.categories?.every((c) => !('systemKey' in c))).toBe(true);
+    expect(payload.categories?.find((c) => c.slug === 'common')?.systemKey).toBe('common');
+    expect(
+      payload.categories?.filter((c) => c.slug !== 'common').every((c) => !('systemKey' in c)),
+    ).toBe(true);
     expect(payload.bookmarks).toHaveLength(2);
     for (const bm of payload.bookmarks) {
       expect('tags' in bm).toBe(false);

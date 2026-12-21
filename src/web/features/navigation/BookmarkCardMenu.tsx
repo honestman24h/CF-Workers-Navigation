@@ -1,7 +1,7 @@
 import type { Bookmark } from '@shared/api/types';
 
 import { Menu } from '@base-ui/react/menu';
-import { Ellipsis, Eye, LockKeyhole, Pencil, Trash2 } from 'lucide-react';
+import { Ellipsis, Eye, LockKeyhole, Pencil, Star, StarOff, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 
 import { cn } from '@/lib/utils';
@@ -16,16 +16,20 @@ export function BookmarkCardMenu({
   bookmark,
   disabled = false,
   variant = 'card',
+  inCommon = false,
   onPreloadEditor,
   onEdit,
+  onToggleCommon,
   onToggleVisibility,
   onDelete,
 }: {
   bookmark: Bookmark;
   disabled?: boolean;
   variant?: 'card' | 'icon';
+  inCommon?: boolean;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
+  onToggleCommon?: (bookmark: Bookmark) => void;
   onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
 }) {
@@ -82,6 +86,20 @@ export function BookmarkCardMenu({
               <Pencil aria-hidden="true" className="size-4 text-muted-foreground" />
               编辑书签
             </Menu.Item>
+            {onToggleCommon ? (
+              <Menu.Item
+                disabled={disabled}
+                className={menuItemClass}
+                onClick={() => onToggleCommon(bookmark)}
+              >
+                {inCommon ? (
+                  <StarOff aria-hidden="true" className="size-4 text-muted-foreground" />
+                ) : (
+                  <Star aria-hidden="true" className="size-4 text-muted-foreground" />
+                )}
+                {inCommon ? '移出常用' : '添加到常用'}
+              </Menu.Item>
+            ) : null}
             {onToggleVisibility ? (
               <Menu.Item
                 disabled={disabled}

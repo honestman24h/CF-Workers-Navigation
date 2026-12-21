@@ -1,4 +1,4 @@
-import type { Settings, Visibility } from '../../shared/api/types';
+import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
 
 export type TransferBookmark = {
   visibility?: Visibility;
@@ -18,6 +18,7 @@ export type TransferCategory = {
   icon?: string | null;
   parentSlug?: string | null;
   sortOrder?: number;
+  systemKey?: CategorySystemKey | null;
 };
 
 export type TransferData = {

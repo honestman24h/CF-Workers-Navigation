@@ -2,11 +2,13 @@ import type { Bookmark, BookmarkInput, Visibility } from '@shared/api/types';
 
 import { useEffect, useRef, useState } from 'react';
 
-import { api } from '@/api/client';
+import { api, ApiError } from '@/api/client';
 
 export type BookmarkChange =
   | { kind: 'created' | 'updated'; bookmark: Bookmark }
-  | { kind: 'deleted'; id: number };
+  | { kind: 'deleted'; id: number }
+  | { kind: 'addedToCommon'; bookmark: Bookmark; alreadyExisted?: boolean }
+  | { kind: 'removedFromCommon'; id: number };
 
 type BookmarkMutationEffects = {
   onContentChange: (change: BookmarkChange) => void;
@@ -92,5 +94,50 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
     }
   }
 
-  return { save, remove, toggleVisibility, pendingIds };
+  /** 将书签按当前有效可见性复制一份独立副本到「常用」直属分类。 */
+  async function addToCommon(bookmark: Bookmark, commonCategoryId: number): Promise<void> {
+    try {
+      await commit(bookmark.id, async () => {
+        try {
+          const created = await api.createBookmark({
+            title: bookmark.title,
+            url: bookmark.url,
+            description: bookmark.description,
+            iconUrl: bookmark.iconUrl,
+            categoryId: commonCategoryId,
+            visibility: bookmark.effectiveVisibility,
+          });
+          return { kind: 'addedToCommon', bookmark: created } as const;
+        } catch (error) {
+          if (error instanceof ApiError && error.status === 409) {
+            return { kind: 'addedToCommon', bookmark, alreadyExisted: true } as const;
+          }
+          throw error;
+        }
+      });
+    } catch (error) {
+      effects.current.onError(error instanceof Error ? error.message : '添加到常用失败，请重试');
+    }
+  }
+
+  /** 直接移除「常用」中的对应副本，不影响原分类书签。 */
+  async function removeFromCommon(
+    sourceBookmarkId: number,
+    commonBookmarkId: number,
+  ): Promise<void> {
+    try {
+      await commit(sourceBookmarkId, async () => {
+        try {
+          await api.deleteBookmark(commonBookmarkId);
+        } catch (error) {
+          if (!(error instanceof ApiError && error.status === 404)) throw error;
+        }
+        return { kind: 'removedFromCommon', id: commonBookmarkId } as const;
+      });
+    } catch (error) {
+      effects.current.onError(error instanceof Error ? error.message : '移出常用失败，请重试');
+    }
+  }
+
+  return { save, remove, toggleVisibility, addToCommon, removeFromCommon, pendingIds };
 }

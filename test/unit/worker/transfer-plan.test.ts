@@ -189,4 +189,88 @@ describe('planTransferImport', () => {
     expect(noSettingsPlan.summary.settingsUpdated).toBe(false);
     expect(noSettingsPlan.categoryWaves.flat()[0]?.sortOrder).toBe(5);
   });
+
+  it('maps systemKey=common to existing common category even when renamed and allows same-name subcategories under different parents', () => {
+    const snapshot = emptySnapshot({
+      categories: [
+        {
+          id: 1,
+          slug: 'pinned',
+          nameKey: '快捷入口',
+          systemKey: 'common',
+          parentId: null,
+          visibility: 'public',
+          sortOrder: 0,
+        },
+        {
+          id: 2,
+          slug: 'frontend',
+          nameKey: 'frontend',
+          parentId: null,
+          visibility: 'public',
+          sortOrder: 1,
+        },
+        {
+          id: 3,
+          slug: 'tools',
+          nameKey: 'tools',
+          parentId: 2,
+          visibility: 'public',
+          sortOrder: 0,
+        },
+      ],
+    });
+
+    const plan = planTransferImport(
+      snapshot,
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          {
+            name: '常用',
+            slug: 'common',
+            parentSlug: null,
+            visibility: 'public',
+            systemKey: 'common',
+          },
+          { name: 'Backend', slug: 'backend', parentSlug: null, visibility: 'public' },
+          { name: 'Tools', slug: 'tools', parentSlug: 'backend', visibility: 'public' },
+        ],
+        bookmarks: [
+          {
+            title: 'Fav',
+            url: 'https://fav.example.com',
+            categorySlug: 'common',
+            visibility: 'public',
+          },
+          {
+            title: 'BE Tool',
+            url: 'https://be-tool.example.com',
+            categorySlug: 'tools',
+            visibility: 'public',
+          },
+        ],
+      },
+      'skip',
+    );
+
+    const created = plan.categoryWaves.flat();
+    // Should NOT recreate 'common', should create 'backend' and 'backend/Tools' with non-colliding slug
+    expect(created.map((c) => c.name)).toEqual(['Backend', 'Tools']);
+    const beTools = created.find((c) => c.name === 'Tools')!;
+    expect(beTools.parentRef).toEqual({ kind: 'new', slug: 'backend' });
+    expect(beTools.slug).not.toBe('tools');
+    expect(beTools.nameKey).toBe('tools');
+
+    expect(plan.bookmarkInserts.find((b) => b.title === 'Fav')?.categoryRef).toEqual({
+      kind: 'existing',
+      id: 1,
+    });
+    expect(plan.bookmarkInserts.find((b) => b.title === 'BE Tool')?.categoryRef).toEqual({
+      kind: 'new',
+      slug: beTools.slug,
+    });
+  });
 });

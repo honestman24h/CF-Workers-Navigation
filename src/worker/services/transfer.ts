@@ -17,9 +17,9 @@ import { planTransferImport } from '../transfer/plan';
 import { normalizeUrl } from '../url';
 
 // D1 limits bound parameters per statement. Each bookmark insert binds 9 values,
-// so 10 rows stay safely below 100 (10 * 9 = 90). Category inserts bind 6 values -> 15 rows = 90.
+// so 10 rows stay safely below 100 (10 * 9 = 90). Category inserts bind 7 values -> 14 rows = 98.
 const INSERT_CHUNK_SIZE = 10;
-const CATEGORY_INSERT_CHUNK_SIZE = 15;
+const CATEGORY_INSERT_CHUNK_SIZE = 14;
 const UPDATE_CHUNK_SIZE = 25;
 const MATCH_CHUNK_SIZE = 90;
 
@@ -59,6 +59,8 @@ async function readExistingCategories(db: Db): Promise<ExistingImportCategory[]>
     .select({
       id: categories.id,
       slug: categories.slug,
+      nameKey: categories.nameKey,
+      systemKey: categories.systemKey,
       parentId: categories.parentId,
       visibility: categories.visibility,
       sortOrder: categories.sortOrder,
@@ -115,6 +117,7 @@ export async function importTransferData(
           batch.map((entry) => ({
             name: entry.name,
             slug: entry.slug,
+            nameKey: entry.nameKey,
             parentId: resolveCategoryRefId(entry.parentRef, createdSlugToId),
             icon: entry.icon,
             sortOrder: entry.sortOrder,

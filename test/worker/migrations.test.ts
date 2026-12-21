@@ -6,7 +6,7 @@ import { createCategory, resetDatabase } from './_helpers';
 describe('4-table database schema and constraints', () => {
   beforeEach(() => resetDatabase());
 
-  it('contains only the 4 core tables with no FTS, tags, archive, trash, or system_key artifacts', async () => {
+  it('contains only the 4 core tables with system_key and name_key on categories and no FTS/tags/archive/trash', async () => {
     const tables = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name`,
     ).all<{ name: string }>();
@@ -20,7 +20,9 @@ describe('4-table database schema and constraints', () => {
     const categoryCols = await env.DB.prepare('PRAGMA table_info(categories)').all<{
       name: string;
     }>();
-    expect(categoryCols.results.map((c) => c.name)).not.toContain('system_key');
+    expect(categoryCols.results.map((c) => c.name)).toEqual(
+      expect.arrayContaining(['system_key', 'name_key']),
+    );
 
     const bookmarkCols = await env.DB.prepare('PRAGMA table_info(bookmarks)').all<{
       name: string;
@@ -43,7 +45,57 @@ describe('4-table database schema and constraints', () => {
     expect(triggers.results.map((t) => t.name)).toEqual([
       'categories_depth_insert',
       'categories_depth_update',
+      'categories_system_protect_delete',
+      'categories_system_protect_update',
     ]);
+  });
+
+  it('enforces scoped category name_key uniqueness and protects the common system category via DB triggers', async () => {
+    const rootA = await createCategory({ name: 'Frontend', visibility: 'public' });
+    const rootB = await createCategory({ name: 'Backend', visibility: 'public' });
+
+    // Same name_key under different parents (and vs root) is allowed at DB level
+    await env.DB.prepare(
+      "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('Tools','tools','tools',NULL)",
+    ).run();
+    await env.DB.prepare(
+      "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('Tools','frontend-tools','tools',?)",
+    )
+      .bind(rootA.id)
+      .run();
+    await env.DB.prepare(
+      "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('Tools','backend-tools','tools',?)",
+    )
+      .bind(rootB.id)
+      .run();
+
+    // Duplicate name_key under same parent or at root is rejected
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('Tools 2','tools-dup','tools',NULL)",
+      ).run(),
+    ).rejects.toThrow('UNIQUE constraint failed');
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO categories(name,slug,name_key,parent_id) VALUES('Tools 2','frontend-tools-dup','tools',?)",
+      )
+        .bind(rootA.id)
+        .run(),
+    ).rejects.toThrow('UNIQUE constraint failed');
+
+    // System category triggers block direct DELETE and moving under a parent
+    const common = await env.DB.prepare(
+      "SELECT id FROM categories WHERE system_key = 'common'",
+    ).first<{ id: number }>();
+    expect(common).not.toBeNull();
+    await expect(
+      env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(common!.id).run(),
+    ).rejects.toThrow('system_category_protected');
+    await expect(
+      env.DB.prepare('UPDATE categories SET parent_id = ? WHERE id = ?')
+        .bind(rootA.id, common!.id)
+        .run(),
+    ).rejects.toThrow('system_category_protected');
   });
 
   it('uses bookmarks_url_normalized_idx for import URL lookups', async () => {

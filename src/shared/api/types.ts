@@ -5,6 +5,10 @@ import type { GlassStrength, Palette } from '../theme';
 /** 保留的「未分类」筛选值：任何分类 slug 不得与之相同。 */
 export const UNCATEGORIZED_SLUG = 'uncategorized';
 
+/** 系统锚定分类标识（当前仅保留「常用」作为收藏目标，其余属性与普通分类一致）。 */
+export const COMMON_SYSTEM_KEY = 'common' as const;
+export type CategorySystemKey = typeof COMMON_SYSTEM_KEY;
+
 export type Visibility = 'public' | 'private';
 
 export type Bookmark = {
@@ -43,6 +47,8 @@ export type Category = {
   slug: string;
   icon: string | null;
   sortOrder: number;
+  /** 系统锚点标记（如 'common' 表示系统保留的「常用」分类，不可删除或降级）。 */
+  systemKey?: CategorySystemKey | null;
   /** 该分类下直属书签数。 */
   bookmarkCount: number;
 };

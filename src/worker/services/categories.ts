@@ -1,23 +1,32 @@
-import type { Category as CategoryDto, CategoryInput, Visibility } from '../../shared/api/types';
+import type {
+  Category as CategoryDto,
+  CategoryInput,
+  CategorySystemKey,
+  Visibility,
+} from '../../shared/api/types';
 import type { Db } from '../types';
 
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
-import { UNCATEGORIZED_SLUG } from '../../shared/api/types';
-import { CATEGORY_DEPTH_MESSAGE } from '../../shared/category-rules';
-import { bookmarks, categories } from '../schema';
+import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
+import {
+  CATEGORY_DEPTH_MESSAGE,
+  COMMON_CATEGORY_DELETE_MESSAGE,
+  COMMON_CATEGORY_PARENT_MESSAGE,
+} from '../../shared/category-rules';
+import { categories } from '../schema';
 import { getDefaultVisibility } from '../settings';
 import { slugify } from '../slug';
 import {
   joinedCategoryEffectiveVisibility,
   joinedPublicBookmarkCondition,
   joinedPublicCategoryCondition,
-  solidifyBookmarkVisibilitySql,
-  solidifyCategoryVisibilitySql,
   solidifyVisibility,
 } from '../visibility';
 import { ServiceError } from './errors';
 import { batchUpdateSortOrders } from './reorder';
+
+const MAX_SLUG_LENGTH = 64;
 
 type CategoryRow = {
   id: number;
@@ -28,6 +37,7 @@ type CategoryRow = {
   slug: string;
   icon: string | null;
   sort_order: number;
+  system_key: CategorySystemKey | null;
   bookmark_count: number;
 };
 
@@ -41,6 +51,7 @@ function toDto(row: CategoryRow): CategoryDto {
     slug: row.slug,
     icon: row.icon,
     sortOrder: row.sort_order,
+    systemKey: row.system_key ?? null,
     bookmarkCount: Number(row.bookmark_count),
   };
 }
@@ -58,14 +69,17 @@ function assertReservedSlug(slug: string): void {
   }
 }
 
-function normalizeName(input: string | undefined, label: string): string {
+function normalizeName(
+  input: string | undefined,
+  label: string,
+): { name: string; nameKey: string } {
   if (input === undefined) throw new ServiceError(400, 'validation_error', `${label}不能为空`);
   const name = input.trim();
   if (!name) throw new ServiceError(400, 'validation_error', `${label}不能为空`);
-  const slug = slugify(name);
-  if (!slug) throw new ServiceError(400, 'validation_error', `${label}需包含字母、数字或中文`);
-  assertReservedSlug(slug);
-  return name;
+  const nameKey = slugify(name).slice(0, MAX_SLUG_LENGTH);
+  if (!nameKey) throw new ServiceError(400, 'validation_error', `${label}需包含字母、数字或中文`);
+  assertReservedSlug(nameKey);
+  return { name, nameKey };
 }
 
 export function categorySelect(authed = true) {
@@ -77,7 +91,7 @@ export function categorySelect(authed = true) {
   return sql`
     SELECT c.id, c.visibility,
       ${joinedCategoryEffectiveVisibility({ category: 'c', parent: 'cp' })} AS effective_visibility,
-      c.parent_id, c.name, c.slug, c.icon, c.sort_order,
+      c.parent_id, c.name, c.slug, c.icon, c.sort_order, c.system_key,
       COUNT(CASE WHEN b.id IS NOT NULL ${authed ? sql`` : sql`AND ${publicCountCondition}`} THEN 1 END) AS bookmark_count
     FROM categories c
     LEFT JOIN categories cp ON cp.id = c.parent_id
@@ -153,6 +167,74 @@ async function assertRootParent(db: Db, parentId: number, movingId?: number): Pr
   }
 }
 
+async function assertSiblingNameAvailable(
+  db: Db,
+  parentId: number | null,
+  nameKey: string,
+  excludeId?: number,
+): Promise<void> {
+  const parentCondition =
+    parentId === null ? isNull(categories.parentId) : eq(categories.parentId, parentId);
+  const conditions = [eq(categories.nameKey, nameKey), parentCondition];
+  if (excludeId !== undefined) conditions.push(ne(categories.id, excludeId));
+
+  const [duplicate] = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(...conditions))
+    .limit(1);
+  if (duplicate) {
+    throw new ServiceError(
+      409,
+      'conflict',
+      parentId === null ? '已存在同名一级分类' : '该父分类下已存在同名子分类',
+    );
+  }
+}
+
+/** 分配全局唯一 slug：无冲突时保持简洁基础 slug；跨目录同名时优先使用父级前缀，再追加递增序号。 */
+async function allocateUniqueSlug(
+  db: Db,
+  baseSlug: string,
+  parentId: number | null,
+  excludeId?: number,
+): Promise<string> {
+  let parentSlug: string | null = null;
+  if (parentId !== null) {
+    const [parent] = await db
+      .select({ slug: categories.slug })
+      .from(categories)
+      .where(eq(categories.id, parentId))
+      .limit(1);
+    parentSlug = parent?.slug ?? null;
+  }
+
+  const rows = await db.select({ id: categories.id, slug: categories.slug }).from(categories);
+  const used = new Set<string>();
+  for (const row of rows) {
+    if (excludeId === undefined || row.id !== excludeId) used.add(row.slug);
+  }
+
+  const candidate = baseSlug.slice(0, MAX_SLUG_LENGTH);
+  if (candidate && candidate !== UNCATEGORIZED_SLUG && !used.has(candidate)) {
+    return candidate;
+  }
+
+  const prefixed = parentSlug ? `${parentSlug}-${candidate}`.slice(0, MAX_SLUG_LENGTH) : candidate;
+  if (prefixed && prefixed !== UNCATEGORIZED_SLUG && !used.has(prefixed)) {
+    return prefixed;
+  }
+
+  const stem = prefixed || candidate || 'category';
+  for (let suffix = 2; ; suffix += 1) {
+    const ending = `-${suffix}`;
+    const next = `${stem.slice(0, MAX_SLUG_LENGTH - ending.length)}${ending}`;
+    if (next !== UNCATEGORIZED_SLUG && !used.has(next)) {
+      return next;
+    }
+  }
+}
+
 async function nextCategorySortOrder(db: Db, parentId: number | null): Promise<number> {
   const [orderRow] = await db.all<{ next_order: number }>(sql`
     SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
@@ -163,31 +245,31 @@ async function nextCategorySortOrder(db: Db, parentId: number | null): Promise<n
 }
 
 export async function createCategory(db: Db, input: CategoryInput): Promise<CategoryDto> {
-  const name = normalizeName(input.name, '分类名称');
-  const slug = slugify(name);
+  const { name, nameKey } = normalizeName(input.name, '分类名称');
   if (input.parentId !== undefined && input.parentId !== null) {
     await assertRootParent(db, input.parentId);
   }
   const parentId = input.parentId ?? null;
 
-  const [duplicate] = await db
-    .select({ id: categories.id })
-    .from(categories)
-    .where(eq(categories.slug, slug));
-  if (duplicate) throw new ServiceError(409, 'conflict', '同名分类已存在');
-
-  const sortOrder = await nextCategorySortOrder(db, parentId);
+  await assertSiblingNameAvailable(db, parentId, nameKey);
+  const [slug, sortOrder, defaultVisibility] = await Promise.all([
+    allocateUniqueSlug(db, nameKey, parentId),
+    nextCategorySortOrder(db, parentId),
+    input.visibility === undefined
+      ? getDefaultVisibility(db, 'default_category_visibility')
+      : Promise.resolve(input.visibility),
+  ]);
 
   const [created] = await db
     .insert(categories)
     .values({
       name,
       slug,
+      nameKey,
       parentId,
       icon: input.icon ?? null,
       sortOrder,
-      visibility:
-        input.visibility ?? (await getDefaultVisibility(db, 'default_category_visibility')),
+      visibility: input.visibility ?? defaultVisibility,
     })
     .returning({ id: categories.id });
   return getCategoryDto(db, created.id);
@@ -217,11 +299,13 @@ export async function updateCategory(
   const [current] = await db.all<{
     id: number;
     slug: string;
+    name_key: string;
+    system_key: CategorySystemKey | null;
     parent_id: number | null;
     visibility: Visibility;
     effective_visibility: Visibility;
   }>(sql`
-    SELECT c.id, c.slug, c.parent_id, c.visibility,
+    SELECT c.id, c.slug, c.name_key, c.system_key, c.parent_id, c.visibility,
       ${joinedCategoryEffectiveVisibility({ category: 'c', parent: 'cp' })} AS effective_visibility
     FROM categories c
     LEFT JOIN categories cp ON cp.id = c.parent_id
@@ -231,23 +315,12 @@ export async function updateCategory(
   if (!current) throw new ServiceError(404, 'not_found', '分类不存在');
 
   const updates: Partial<typeof categories.$inferInsert> = {};
-
-  if (input.name !== undefined) {
-    const name = normalizeName(input.name, '分类名称');
-    const slug = slugify(name);
-    if (slug !== current.slug) {
-      const [duplicate] = await db
-        .select({ id: categories.id })
-        .from(categories)
-        .where(and(eq(categories.slug, slug), ne(categories.id, id)));
-      if (duplicate) throw new ServiceError(409, 'conflict', '同名分类已存在');
-    }
-    updates.name = name;
-    updates.slug = slug;
-  }
+  const targetParent = input.parentId !== undefined ? input.parentId : current.parent_id;
 
   if (input.parentId !== undefined) {
-    const targetParent = input.parentId;
+    if (current.system_key === COMMON_SYSTEM_KEY && targetParent !== null) {
+      throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_PARENT_MESSAGE);
+    }
     if (targetParent !== null) {
       if (targetParent === id) {
         throw new ServiceError(400, 'validation_error', '不能移动到自身内部');
@@ -269,6 +342,22 @@ export async function updateCategory(
     }
   }
 
+  const normalizedName =
+    input.name !== undefined ? normalizeName(input.name, '分类名称') : undefined;
+  const targetNameKey = normalizedName ? normalizedName.nameKey : current.name_key;
+
+  if (normalizedName || targetParent !== current.parent_id) {
+    await assertSiblingNameAvailable(db, targetParent, targetNameKey, id);
+  }
+
+  if (normalizedName) {
+    updates.name = normalizedName.name;
+    updates.nameKey = normalizedName.nameKey;
+    if (normalizedName.nameKey !== current.name_key) {
+      updates.slug = await allocateUniqueSlug(db, normalizedName.nameKey, targetParent, id);
+    }
+  }
+
   if (input.visibility !== undefined) updates.visibility = input.visibility;
   if (input.icon !== undefined) updates.icon = input.icon;
 
@@ -282,47 +371,79 @@ export async function updateCategory(
   return getCategoryDto(db, id);
 }
 
+function buildNonEmptyCategoryDeleteMessage(childCount: number, bookmarkCount: number): string {
+  const parts: string[] = [];
+  if (childCount > 0) parts.push(`${childCount} 个子分类`);
+  if (bookmarkCount > 0) parts.push(`${bookmarkCount} 个书签`);
+  return `该分类下还有 ${parts.join('和')}，请先移走或删除后再删除分类`;
+}
+
+async function readCategoryChildAndBookmarkCounts(
+  db: Db,
+  id: number,
+): Promise<{ childCount: number; bookmarkCount: number }> {
+  const [[childRow], [bookmarkRow]] = await Promise.all([
+    db.all<{ count: number }>(
+      sql`SELECT COUNT(*) AS count FROM categories WHERE parent_id = ${id}`,
+    ),
+    db.all<{ count: number }>(
+      sql`SELECT COUNT(*) AS count FROM bookmarks WHERE category_id = ${id}`,
+    ),
+  ]);
+  return {
+    childCount: Number(childRow?.count ?? 0),
+    bookmarkCount: Number(bookmarkRow?.count ?? 0),
+  };
+}
+
 export async function deleteCategory(db: Db, id: number): Promise<void> {
   const [current] = await db
-    .select({ id: categories.id })
+    .select({ id: categories.id, systemKey: categories.systemKey })
     .from(categories)
     .where(eq(categories.id, id));
   if (!current) throw new ServiceError(404, 'not_found', '分类不存在');
+  if (current.systemKey === COMMON_SYSTEM_KEY) {
+    throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
+  }
 
-  // 在删除分类前的单次原子批次内：
-  // 1. 上移子分类并固化私有权限；
-  // 2. 硬删除与未分类 URL 冲突的重复书签（避免违反未分类部分唯一索引）；
-  // 3. 其余直属书签转入未分类、顺接排序并固化私有权限；
-  // 4. 删除目标分类。
-  await db.batch([
-    db
-      .update(categories)
-      .set({
-        parentId: sql`(SELECT parent_id FROM categories WHERE id = ${id})`,
-        sortOrder: sql`${categories.sortOrder} + COALESCE((SELECT MAX(sort_order) + 1 FROM categories WHERE parent_id IS (SELECT parent_id FROM categories WHERE id = ${id})), 0)`,
-        visibility: solidifyCategoryVisibilitySql(categories.id, categories.visibility),
-        updatedAt: sql`CURRENT_TIMESTAMP`,
-      })
-      .where(eq(categories.parentId, id)),
-    db.delete(bookmarks).where(sql`
-      ${bookmarks.categoryId} = ${id}
-      AND EXISTS (
-        SELECT 1 FROM bookmarks uncat
-        WHERE uncat.category_id IS NULL
-          AND uncat.url_normalized = ${bookmarks.urlNormalized}
-      )
-    `),
-    db
-      .update(bookmarks)
-      .set({
-        categoryId: null,
-        sortOrder: sql`${bookmarks.sortOrder} + COALESCE((SELECT MAX(sort_order) + 1 FROM bookmarks WHERE category_id IS NULL), 0)`,
-        visibility: solidifyBookmarkVisibilitySql(bookmarks.categoryId, bookmarks.visibility),
-        updatedAt: sql`CURRENT_TIMESTAMP`,
-      })
-      .where(eq(bookmarks.categoryId, id)),
-    db.delete(categories).where(eq(categories.id, id)),
-  ]);
+  const { childCount, bookmarkCount } = await readCategoryChildAndBookmarkCounts(db, id);
+  if (childCount > 0 || bookmarkCount > 0) {
+    throw new ServiceError(
+      409,
+      'conflict',
+      buildNonEmptyCategoryDeleteMessage(childCount, bookmarkCount),
+    );
+  }
+
+  // 条件删除：即使存在并发写入，也不会删除系统保留分类或刚写入内容的分类。
+  const deleted = await db
+    .delete(categories)
+    .where(
+      and(
+        eq(categories.id, id),
+        isNull(categories.systemKey),
+        sql`NOT EXISTS (SELECT 1 FROM categories c WHERE c.parent_id = ${categories.id})`,
+        sql`NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.category_id = ${categories.id})`,
+      ),
+    )
+    .returning({ id: categories.id });
+
+  if (deleted.length === 0) {
+    const [latest] = await db
+      .select({ id: categories.id, systemKey: categories.systemKey })
+      .from(categories)
+      .where(eq(categories.id, id));
+    if (!latest) throw new ServiceError(404, 'not_found', '分类不存在');
+    if (latest.systemKey === COMMON_SYSTEM_KEY) {
+      throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
+    }
+    const latestCounts = await readCategoryChildAndBookmarkCounts(db, id);
+    throw new ServiceError(
+      409,
+      'conflict',
+      buildNonEmptyCategoryDeleteMessage(latestCounts.childCount, latestCounts.bookmarkCount),
+    );
+  }
 }
 
 export async function reorderCategories(db: Db, ids: number[]): Promise<void> {

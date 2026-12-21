@@ -1,8 +1,8 @@
-import type { Settings, Visibility } from '../../shared/api/types';
+import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
 
 import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } from './types';
 
-import { UNCATEGORIZED_SLUG } from '../../shared/api/types';
+import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
 import { MAX_CATEGORY_DEPTH } from '../../shared/category-rules';
 import { ServiceError } from '../services/errors';
 import { slugify } from '../slug';
@@ -16,9 +16,13 @@ import {
   type CategoryVisibilityNode,
 } from '../visibility-rules';
 
+const MAX_SLUG_LENGTH = 64;
+
 export type ExistingImportCategory = {
   id: number;
   slug: string;
+  nameKey?: string;
+  systemKey?: CategorySystemKey | null;
   parentId: number | null;
   visibility: Visibility;
   sortOrder: number;
@@ -49,6 +53,7 @@ export type CategoryRef = { kind: 'existing'; id: number } | { kind: 'new'; slug
 export type PlannedCategoryCreate = {
   name: string;
   slug: string;
+  nameKey: string;
   parentRef: CategoryRef | null;
   icon: string | null;
   sortOrder: number;
@@ -89,10 +94,12 @@ export type TransferImportPlan = {
 type NormalizedBackupCategory = {
   name: string;
   slug: string;
+  nameKey: string;
   icon: string | null;
   parentSlug: string | null;
   visibility: Visibility;
   sortOrder?: number;
+  systemKey?: CategorySystemKey;
 };
 
 function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBackupCategory> {
@@ -100,16 +107,28 @@ function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBa
   for (const raw of data.categories ?? []) {
     const name = raw.name.trim();
     const rawSlug = raw.slug?.trim();
-    const slug = (rawSlug ? slugify(rawSlug) : slugify(name)).slice(0, 64);
-    if (!slug || slug === UNCATEGORIZED_SLUG || bySlug.has(slug)) continue;
+    const nameKey = slugify(name).slice(0, MAX_SLUG_LENGTH);
+    const slug = (rawSlug ? slugify(rawSlug) : nameKey).slice(0, MAX_SLUG_LENGTH);
+    const resolvedNameKey = nameKey || slug;
+    if (
+      !slug ||
+      !resolvedNameKey ||
+      slug === UNCATEGORIZED_SLUG ||
+      resolvedNameKey === UNCATEGORIZED_SLUG ||
+      bySlug.has(slug)
+    ) {
+      continue;
+    }
     const rawParentSlug = raw.parentSlug?.trim();
     bySlug.set(slug, {
       name,
       slug,
+      nameKey: resolvedNameKey,
       visibility: raw.visibility ?? 'private',
       icon: raw.icon ?? null,
-      parentSlug: rawParentSlug ? slugify(rawParentSlug).slice(0, 64) || null : null,
+      parentSlug: rawParentSlug ? slugify(rawParentSlug).slice(0, MAX_SLUG_LENGTH) || null : null,
       ...(raw.sortOrder !== undefined ? { sortOrder: raw.sortOrder } : {}),
+      ...(raw.systemKey === COMMON_SYSTEM_KEY ? { systemKey: COMMON_SYSTEM_KEY } : {}),
     });
   }
   return bySlug;
@@ -136,8 +155,41 @@ function categoryRefKey(ref: CategoryRef | null): string {
   return ref.kind === 'existing' ? `existing:${ref.id}` : `new:${ref.slug}`;
 }
 
+function siblingKey(parentRef: CategoryRef | null, nameKey: string): string {
+  return `${categoryRefKey(parentRef)}:${nameKey}`;
+}
+
 function liveKey(ref: CategoryRef | null, urlNormalized: string): string {
   return `${categoryRefKey(ref)}:${urlNormalized}`;
+}
+
+function allocatePlannedSlug(
+  preferredSlug: string,
+  nameKey: string,
+  parentSlug: string | null,
+  usedSlugs: Set<string>,
+): string {
+  const candidate = preferredSlug.slice(0, MAX_SLUG_LENGTH);
+  if (candidate && candidate !== UNCATEGORIZED_SLUG && !usedSlugs.has(candidate)) {
+    usedSlugs.add(candidate);
+    return candidate;
+  }
+  const prefixed = parentSlug
+    ? `${parentSlug}-${nameKey}`.slice(0, MAX_SLUG_LENGTH)
+    : nameKey.slice(0, MAX_SLUG_LENGTH);
+  if (prefixed && prefixed !== UNCATEGORIZED_SLUG && !usedSlugs.has(prefixed)) {
+    usedSlugs.add(prefixed);
+    return prefixed;
+  }
+  const stem = prefixed || candidate || 'category';
+  for (let suffix = 2; ; suffix += 1) {
+    const ending = `-${suffix}`;
+    const next = `${stem.slice(0, MAX_SLUG_LENGTH - ending.length)}${ending}`;
+    if (next !== UNCATEGORIZED_SLUG && !usedSlugs.has(next)) {
+      usedSlugs.add(next);
+      return next;
+    }
+  }
 }
 
 /**
@@ -191,15 +243,31 @@ export function planTransferImport(
     existingLive.set(liveKey(ref, normalized), row.id);
   }
 
-  // 1. 分类规划：引用校验、双树环检测、超两层拍平与权限固化
+  // 1. 分类规划：引用校验、双树环检测、超两层拍平、系统「常用」映射与同父级名称复用
   const bySlug = normalizeBackupCategories(data);
   const existingSlugs = new Set(snapshot.categories.map((row) => row.slug));
+  const existingBySlug = new Map(snapshot.categories.map((row) => [row.slug, row]));
   const idToSlug = new Map(snapshot.categories.map((row) => [row.id, row.slug]));
-  const slugToRef = new Map<string, CategoryRef>();
-  for (const row of snapshot.categories) {
-    slugToRef.set(row.slug, { kind: 'existing', id: row.id });
+  const existingCommon = snapshot.categories.find((row) => row.systemKey === COMMON_SYSTEM_KEY);
+
+  // 识别备份中的系统「常用」条目（优先匹配显式 systemKey，兼容旧备份顶层 slug = 'common'）
+  let backupCommonSlug: string | null = null;
+  if (existingCommon) {
+    const explicitCommon = [...bySlug.values()].find(
+      (entry) => entry.systemKey === COMMON_SYSTEM_KEY && entry.parentSlug === null,
+    );
+    const legacyCommon = !explicitCommon
+      ? [...bySlug.values()].find(
+          (entry) => entry.parentSlug === null && entry.slug === COMMON_SYSTEM_KEY,
+        )
+      : undefined;
+    backupCommonSlug = (explicitCommon ?? legacyCommon)?.slug ?? null;
   }
 
+  // 构建合并父级图用于引用校验、环检测与深度判定（优先使用备份树内父级，备份外回退已有库）
+  const backupParents = new Map<string, string | null>(
+    [...bySlug.values()].map((entry) => [entry.slug, entry.parentSlug]),
+  );
   const mergedParents = new Map<string, string | null>(
     snapshot.categories.map((row) => [
       row.slug,
@@ -207,33 +275,35 @@ export function planTransferImport(
     ]),
   );
   for (const entry of bySlug.values()) {
-    if (!existingSlugs.has(entry.slug)) {
+    if (!mergedParents.has(entry.slug)) {
       mergedParents.set(entry.slug, entry.parentSlug);
     }
   }
 
   if (data.version === 2) {
     for (const entry of bySlug.values()) {
-      if (entry.parentSlug && !mergedParents.has(entry.parentSlug)) {
+      if (
+        entry.parentSlug &&
+        !bySlug.has(entry.parentSlug) &&
+        !existingSlugs.has(entry.parentSlug)
+      ) {
         throw new ServiceError(400, 'validation_error', '备份引用了不存在的父分类');
       }
     }
     for (const bookmark of data.bookmarks) {
       const normalizedBookmarkSlug = bookmark.categorySlug
-        ? slugify(bookmark.categorySlug.trim()).slice(0, 64)
+        ? slugify(bookmark.categorySlug.trim()).slice(0, MAX_SLUG_LENGTH)
         : '';
       if (
         bookmark.categorySlug &&
-        (!normalizedBookmarkSlug || !mergedParents.has(normalizedBookmarkSlug))
+        (!normalizedBookmarkSlug ||
+          (!bySlug.has(normalizedBookmarkSlug) && !existingSlugs.has(normalizedBookmarkSlug)))
       ) {
         throw new ServiceError(400, 'validation_error', '备份引用了不存在的分类');
       }
     }
   }
 
-  const backupParents = new Map<string, string | null>(
-    [...bySlug.values()].map((entry) => [entry.slug, entry.parentSlug]),
-  );
   assertNoCycles(backupParents);
   assertNoCycles(mergedParents);
 
@@ -245,59 +315,89 @@ export function planTransferImport(
     })),
   );
 
-  const mergedOwnVisibility = new Map<string, Visibility>(
-    snapshot.categories.map((row) => [row.slug, row.visibility]),
-  );
-  for (const entry of bySlug.values()) {
-    if (!existingSlugs.has(entry.slug)) {
-      mergedOwnVisibility.set(entry.slug, entry.visibility);
-    }
+  // 为备份内每个条目构建用于深度计算的节点图（若父级仅存在于 DB，引入该 DB 祖先链）
+  const depthNodesMap = new Map<string, CategoryVisibilityNode<string>>();
+  for (const row of snapshot.categories) {
+    depthNodesMap.set(`existing:${row.slug}`, {
+      key: `existing:${row.slug}`,
+      parentKey:
+        row.parentId !== null && idToSlug.has(row.parentId)
+          ? `existing:${idToSlug.get(row.parentId)!}`
+          : null,
+      visibility: row.visibility,
+    });
   }
+  for (const entry of bySlug.values()) {
+    const parentKey = entry.parentSlug
+      ? bySlug.has(entry.parentSlug)
+        ? `backup:${entry.parentSlug}`
+        : existingBySlug.has(entry.parentSlug)
+          ? `existing:${entry.parentSlug}`
+          : null
+      : null;
+    depthNodesMap.set(`backup:${entry.slug}`, {
+      key: `backup:${entry.slug}`,
+      parentKey,
+      visibility: entry.visibility,
+    });
+  }
+  const backupDepthHierarchy = resolveCategoryHierarchy([...depthNodesMap.values()]);
 
-  const mergedHierarchy = resolveCategoryHierarchy(
-    [...mergedParents.entries()].map(([slug, parentSlug]) => ({
-      key: slug,
-      parentKey: parentSlug,
-      visibility: mergedOwnVisibility.get(slug) ?? 'public',
-    })),
-  );
-
+  // 拍平备份中超过两层的分类
   let categoriesFlattened = 0;
   const promoted = new Set<string>();
-  const plannedCategoriesBySlug = new Map<string, NormalizedBackupCategory>();
+  const flattenedBackupEntries = new Map<string, NormalizedBackupCategory>();
   for (const rawEntry of bySlug.values()) {
-    if (existingSlugs.has(rawEntry.slug)) continue;
     const entry: NormalizedBackupCategory = { ...rawEntry };
-    const original = mergedHierarchy.get(entry.slug)!;
+    const hierarchy = backupDepthHierarchy.get(`backup:${entry.slug}`);
     const backupEff = backupEffectiveVisibility.get(entry.slug) ?? 'public';
-    if (original.depth > MAX_CATEGORY_DEPTH) {
+    if (hierarchy && hierarchy.depth > MAX_CATEGORY_DEPTH) {
+      const rootNodeKey = hierarchy.root;
+      const rootSlug = rootNodeKey.startsWith('backup:')
+        ? rootNodeKey.slice('backup:'.length)
+        : rootNodeKey.slice('existing:'.length);
       const sourceEff: Visibility =
-        original.effectiveVisibility === 'private' || backupEff === 'private'
+        hierarchy.effectiveVisibility === 'private' || backupEff === 'private'
           ? 'private'
           : 'public';
-      const rootEff = mergedOwnVisibility.get(original.root) ?? 'public';
-      entry.parentSlug = original.root;
+      const rootVisibility = depthNodesMap.get(rootNodeKey)?.visibility ?? 'public';
+      entry.parentSlug = rootSlug;
       entry.visibility = solidifyVisibility({
         currentVisibility: entry.visibility,
         sourceEffectiveVisibility: sourceEff,
-        targetParentEffectiveVisibility: rootEff,
+        targetParentEffectiveVisibility: rootVisibility,
       });
       promoted.add(entry.slug);
       categoriesFlattened += 1;
-    } else {
-      const parentEff = entry.parentSlug
-        ? (mergedHierarchy.get(entry.parentSlug)?.effectiveVisibility ?? 'public')
-        : 'public';
-      entry.visibility = solidifyVisibility({
-        currentVisibility: entry.visibility,
-        sourceEffectiveVisibility: backupEff,
-        targetParentEffectiveVisibility: parentEff,
-      });
     }
-    plannedCategoriesBySlug.set(entry.slug, entry);
-    slugToRef.set(entry.slug, { kind: 'new', slug: entry.slug });
+    flattenedBackupEntries.set(entry.slug, entry);
   }
   summary.categoriesFlattened = categoriesFlattened;
+
+  // 初始化已有分类查找表：支持按 (parentRef, nameKey) 复用与按已占 slug 去重
+  const usedSlugs = new Set<string>(snapshot.categories.map((row) => row.slug));
+  const refToSlug = new Map<string, string>();
+  const refToEffectiveVisibility = new Map<string, Visibility>();
+  const existingBySiblingKey = new Map<string, ExistingImportCategory>();
+  const slugToRef = new Map<string, CategoryRef>();
+
+  for (const row of snapshot.categories) {
+    const ref: CategoryRef = { kind: 'existing', id: row.id };
+    const refKey = categoryRefKey(ref);
+    const parentRef: CategoryRef | null =
+      row.parentId !== null ? { kind: 'existing', id: row.parentId } : null;
+    const rowNameKey = row.nameKey || row.slug;
+    refToSlug.set(refKey, row.slug);
+    refToEffectiveVisibility.set(
+      refKey,
+      existingCategoryEffectiveBefore.get(row.id) ?? row.visibility,
+    );
+    existingBySiblingKey.set(siblingKey(parentRef, rowNameKey), row);
+    slugToRef.set(row.slug, ref);
+  }
+  if (backupCommonSlug && existingCommon) {
+    slugToRef.set(backupCommonSlug, { kind: 'existing', id: existingCommon.id });
+  }
 
   const existingCategoryParents = new Set<string>();
   const nextOrderByParent = new Map<string, number>();
@@ -323,69 +423,102 @@ export function planTransferImport(
     return currentNext;
   };
 
-  const toCreate = [...plannedCategoriesBySlug.values()]
-    .sort((a, b) => {
-      const promotedDiff = Number(promoted.has(a.slug)) - Number(promoted.has(b.slug));
-      if (promotedDiff !== 0) return promotedDiff;
-      return (a.sortOrder ?? Number.POSITIVE_INFINITY) - (b.sortOrder ?? Number.POSITIVE_INFINITY);
-    })
-    .map((entry) => {
-      const parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
-      return {
-        entry,
-        parentRef,
-        sortOrder: allocateCategorySortOrder(categoryRefKey(parentRef), entry.sortOrder),
-      };
-    });
+  // 按波次（父先子后，且同层保持 sortOrder 与非提升项优先）解析每个备份分类的目标 Ref
+  const orderedEntries = [...flattenedBackupEntries.values()].sort((a, b) => {
+    const promotedDiff = Number(promoted.has(a.slug)) - Number(promoted.has(b.slug));
+    if (promotedDiff !== 0) return promotedDiff;
+    return (a.sortOrder ?? Number.POSITIVE_INFINITY) - (b.sortOrder ?? Number.POSITIVE_INFINITY);
+  });
 
-  const knownSlugs = new Set<string>(existingSlugs);
+  const plannedBySiblingKey = new Map<string, PlannedCategoryCreate>();
   const categoryWaves: PlannedCategoryCreate[][] = [];
-  let remaining = toCreate;
+  const resolvedBackupSlugs = new Set<string>();
+  if (backupCommonSlug && existingCommon) {
+    resolvedBackupSlugs.add(backupCommonSlug);
+  }
+
+  let remaining = orderedEntries.filter((entry) => !resolvedBackupSlugs.has(entry.slug));
   while (remaining.length > 0) {
-    const ready: typeof remaining = [];
-    const deferred: typeof remaining = [];
-    for (const item of remaining) {
-      const parentSlug = item.entry.parentSlug;
-      const parentKnown = !parentSlug || knownSlugs.has(parentSlug) || !bySlug.has(parentSlug);
-      if (parentKnown) ready.push(item);
-      else deferred.push(item);
+    const ready: NormalizedBackupCategory[] = [];
+    const deferred: NormalizedBackupCategory[] = [];
+    for (const entry of remaining) {
+      const parentSlug = entry.parentSlug;
+      const parentReady =
+        !parentSlug ||
+        resolvedBackupSlugs.has(parentSlug) ||
+        (!flattenedBackupEntries.has(parentSlug) && existingBySlug.has(parentSlug));
+      if (parentReady) ready.push(entry);
+      else deferred.push(entry);
     }
-    const waveItems = ready.length > 0 ? ready : deferred;
-    categoryWaves.push(
-      waveItems.map(({ entry, parentRef, sortOrder }) => ({
+    const waveEntries = ready.length > 0 ? ready : deferred;
+    const waveCreates: PlannedCategoryCreate[] = [];
+
+    for (const entry of waveEntries) {
+      const parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
+      const sibKey = siblingKey(parentRef, entry.nameKey);
+      const existingMatch = existingBySiblingKey.get(sibKey);
+      if (existingMatch) {
+        slugToRef.set(entry.slug, { kind: 'existing', id: existingMatch.id });
+        resolvedBackupSlugs.add(entry.slug);
+        continue;
+      }
+      const plannedMatch = plannedBySiblingKey.get(sibKey);
+      if (plannedMatch) {
+        slugToRef.set(entry.slug, { kind: 'new', slug: plannedMatch.slug });
+        resolvedBackupSlugs.add(entry.slug);
+        continue;
+      }
+
+      const parentRefKey = categoryRefKey(parentRef);
+      const parentEff: Visibility =
+        parentRef !== null ? (refToEffectiveVisibility.get(parentRefKey) ?? 'public') : 'public';
+      const backupEff = backupEffectiveVisibility.get(entry.slug) ?? 'public';
+      const solidifiedVisibility = solidifyVisibility({
+        currentVisibility: entry.visibility,
+        sourceEffectiveVisibility: backupEff,
+        targetParentEffectiveVisibility: parentEff,
+      });
+      const parentActualSlug = parentRef !== null ? (refToSlug.get(parentRefKey) ?? null) : null;
+      const actualSlug = allocatePlannedSlug(
+        entry.slug,
+        entry.nameKey,
+        parentActualSlug,
+        usedSlugs,
+      );
+      const sortOrder = allocateCategorySortOrder(parentRefKey, entry.sortOrder);
+
+      const planned: PlannedCategoryCreate = {
         name: entry.name,
-        slug: entry.slug,
+        slug: actualSlug,
+        nameKey: entry.nameKey,
         parentRef,
         icon: entry.icon,
         sortOrder,
-        visibility: entry.visibility,
-      })),
-    );
-    for (const item of waveItems) knownSlugs.add(item.entry.slug);
+        visibility: solidifiedVisibility,
+      };
+      const newRef: CategoryRef = { kind: 'new', slug: actualSlug };
+      const newRefKey = categoryRefKey(newRef);
+
+      waveCreates.push(planned);
+      plannedBySiblingKey.set(sibKey, planned);
+      slugToRef.set(entry.slug, newRef);
+      refToSlug.set(newRefKey, actualSlug);
+      refToEffectiveVisibility.set(
+        newRefKey,
+        parentEff === 'private' || solidifiedVisibility === 'private' ? 'private' : 'public',
+      );
+      resolvedBackupSlugs.add(entry.slug);
+    }
+
+    if (waveCreates.length > 0) categoryWaves.push(waveCreates);
     remaining = ready.length > 0 ? deferred : [];
   }
 
-  const finalCategoryNodes: CategoryVisibilityNode<string>[] = [
-    ...snapshot.categories.map((row) => ({
-      key: categoryRefKey({ kind: 'existing', id: row.id }),
-      parentKey:
-        row.parentId !== null ? categoryRefKey({ kind: 'existing', id: row.parentId }) : null,
-      visibility: row.visibility,
-    })),
-    ...[...plannedCategoriesBySlug.values()].map((entry) => {
-      const parentRef = entry.parentSlug ? (slugToRef.get(entry.parentSlug) ?? null) : null;
-      return {
-        key: categoryRefKey({ kind: 'new', slug: entry.slug }),
-        parentKey: parentRef !== null ? categoryRefKey(parentRef) : null,
-        visibility: entry.visibility,
-      };
-    }),
-  ];
-  const finalCategoryEffectiveVisibility = resolveCategoryEffectiveVisibilities(finalCategoryNodes);
-
   // 2. 书签目标分类解析、权限固化与冲突裁决
   const resolveCategoryRef = (bookmark: TransferBookmark): CategoryRef | null => {
-    const slug = bookmark.categorySlug ? slugify(bookmark.categorySlug).slice(0, 64) : '';
+    const slug = bookmark.categorySlug
+      ? slugify(bookmark.categorySlug).slice(0, MAX_SLUG_LENGTH)
+      : '';
     return slug ? (slugToRef.get(slug) ?? null) : null;
   };
 
@@ -393,11 +526,13 @@ export function planTransferImport(
     bookmark: TransferBookmark,
     targetRef: CategoryRef | null,
   ): TransferBookmark => {
-    const slug = bookmark.categorySlug ? slugify(bookmark.categorySlug).slice(0, 64) : '';
+    const slug = bookmark.categorySlug
+      ? slugify(bookmark.categorySlug).slice(0, MAX_SLUG_LENGTH)
+      : '';
     const sourceBackupEff = slug ? (backupEffectiveVisibility.get(slug) ?? 'public') : 'public';
     const targetEff =
       targetRef !== null
-        ? (finalCategoryEffectiveVisibility.get(categoryRefKey(targetRef)) ?? 'public')
+        ? (refToEffectiveVisibility.get(categoryRefKey(targetRef)) ?? 'public')
         : 'public';
     const nextVisibility = solidifyOptionalVisibility({
       currentVisibility: bookmark.visibility,
@@ -428,7 +563,7 @@ export function planTransferImport(
           const current = existingById.get(id)!;
           const targetEff =
             targetRef !== null
-              ? (finalCategoryEffectiveVisibility.get(categoryRefKey(targetRef)) ?? 'public')
+              ? (refToEffectiveVisibility.get(categoryRefKey(targetRef)) ?? 'public')
               : 'public';
           bookmark = {
             ...bookmark,

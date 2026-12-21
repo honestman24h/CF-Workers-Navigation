@@ -15,3 +15,4 @@ export * from './errors';
 export * from './navigation';
 export * from './settings';
 export * from './theme';
+export * from './url';

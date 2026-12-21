@@ -72,6 +72,7 @@ describe('transfer parsers', () => {
       icon: null,
       parentSlug: null,
       sortOrder: 3,
+      systemKey: 'common',
     });
     expect(parsed.bookmarks[0]).toEqual({
       title: 'Docs',

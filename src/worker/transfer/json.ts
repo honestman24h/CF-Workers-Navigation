@@ -1,7 +1,8 @@
-import type { Settings } from '../../shared/api/types';
+import type { CategorySystemKey, Settings } from '../../shared/api/types';
 
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
+import { COMMON_SYSTEM_KEY } from '../../shared/api/types';
 import { settingsFieldsSchema } from '../settings';
 import { slugify } from '../slug';
 import { isHttpUrl } from '../validation';
@@ -72,6 +73,8 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
     record.sortOrder >= 0
       ? record.sortOrder
       : undefined;
+  const systemKey: CategorySystemKey | undefined =
+    record.systemKey === COMMON_SYSTEM_KEY ? COMMON_SYSTEM_KEY : undefined;
   return {
     name,
     slug,
@@ -82,6 +85,7 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
         : null,
     parentSlug: normalizeCategorySlug(record.parentSlug),
     ...(sortOrder !== undefined ? { sortOrder } : {}),
+    ...(systemKey !== undefined ? { systemKey } : {}),
   };
 }
 

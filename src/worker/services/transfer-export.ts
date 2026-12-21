@@ -1,4 +1,4 @@
-import type { Settings, Visibility } from '../../shared/api/types';
+import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
 import type { TransferLog } from '../observability';
 import type { ExportFormat, TransferBookmark, TransferCategory } from '../transfer/types';
 import type { Db } from '../types';
@@ -23,6 +23,7 @@ type ExportCategory = {
   icon: string | null;
   visibility: Visibility;
   sortOrder: number;
+  systemKey: CategorySystemKey | null;
 };
 
 type ExportBookmarkRow = {
@@ -40,7 +41,7 @@ type ExportBookmarkRow = {
 
 function readExportCategories(db: Db): Promise<ExportCategory[]> {
   return db.all<ExportCategory>(sql`
-    SELECT id, parent_id AS parentId, name, slug, icon, visibility, sort_order AS sortOrder
+    SELECT id, parent_id AS parentId, name, slug, icon, visibility, sort_order AS sortOrder, system_key AS systemKey
     FROM categories
     ORDER BY sort_order, name COLLATE NOCASE, id
   `);
@@ -144,6 +145,7 @@ async function* jsonExport(
     icon: category.icon,
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
     sortOrder: category.sortOrder,
+    ...(category.systemKey ? { systemKey: category.systemKey } : {}),
   }));
   yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(siteSettings)},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
   let lastId: number | null = 0;

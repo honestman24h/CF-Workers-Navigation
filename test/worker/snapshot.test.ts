@@ -108,27 +108,43 @@ describe('health, snapshot and removed legacy endpoints', () => {
     );
   });
 
-  it('allows the seeded 常用 category to be renamed, moved and deleted like any normal category', async () => {
+  it('allows renaming the seeded 常用 category while keeping its systemKey anchor and preventing deletion or downgrade', async () => {
     const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.slug === 'common')!;
+    const common = initial.categories.find((c) => c.systemKey === 'common')!;
     expect(common).toBeDefined();
 
     const otherRoot = await createCategory({ name: 'Other Root', visibility: 'public' });
-    const renamed = await apiJson(`/categories/${common.id}`, {
+    const downgraded = await apiFetch(`/categories/${common.id}`, {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({ name: '日常', parentId: otherRoot.id }),
     });
-    expect(renamed).toMatchObject({ id: common.id, name: '日常', parentId: otherRoot.id });
+    expect(downgraded.status).toBe(400);
+
+    const renamed = await apiJson(`/categories/${common.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: '日常', visibility: 'private' }),
+    });
+    expect(renamed).toMatchObject({
+      id: common.id,
+      name: '日常',
+      visibility: 'private',
+      systemKey: 'common',
+      parentId: null,
+    });
 
     const deleted = await apiFetch(`/categories/${common.id}`, {
       method: 'DELETE',
       headers: adminHeaders,
     });
-    expect(deleted.status).toBe(204);
+    expect(deleted.status).toBe(400);
 
     const after = await getSnapshot(adminHeaders);
-    expect(after.categories.some((c) => c.id === common.id)).toBe(false);
+    expect(after.categories.find((c) => c.id === common.id)).toMatchObject({
+      name: '日常',
+      systemKey: 'common',
+    });
   });
 
   it('syncs updated site card and default appearance to guests via GET /api/v1/snapshot', async () => {
