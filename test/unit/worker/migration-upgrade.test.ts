@@ -13,6 +13,7 @@ const upgrade0002Sql = readFileSync(
   resolve(process.cwd(), 'migrations/0002_common_no_children_and_category_view_mode.sql'),
   'utf8',
 );
+const upgrade0003Path = resolve(process.cwd(), 'migrations/0003_api_tokens.sql');
 
 function execStatements(db: DatabaseSync, sqlText: string) {
   for (const statement of sqlText.split('--> statement-breakpoint')) {
@@ -150,6 +151,51 @@ describe('0001 migration upgrade safety on pre-existing databases', () => {
         "INSERT INTO categories (name, slug, name_key, parent_id) VALUES ('Bad', 'bad', 'bad', 1)",
       ),
     ).toThrow('common_category_no_children');
+    db.close();
+  });
+
+  it('0003 adds api_tokens with unique token_hash on a non-empty database without disturbing existing data or triggers', () => {
+    const db = new DatabaseSync(':memory:');
+    execStatements(db, initSql);
+    execStatements(db, upgradeSql);
+    execStatements(db, upgrade0002Sql);
+
+    db.exec(
+      "INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility) VALUES (NULL, 'Example', 'https://example.com', 'https://example.com', 'public')",
+    );
+    db.exec("INSERT INTO settings (key, value) VALUES ('site_title', 'My Nav')");
+
+    const upgrade0003Sql = readFileSync(upgrade0003Path, 'utf8');
+    execStatements(db, upgrade0003Sql);
+
+    const tables = (
+      db
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+        )
+        .all() as Array<{ name: string }>
+    ).map((r) => r.name);
+    expect(tables).toEqual(['api_tokens', 'auth_sessions', 'bookmarks', 'categories', 'settings']);
+
+    const existingBookmark = db
+      .prepare("SELECT title FROM bookmarks WHERE url = 'https://example.com'")
+      .get() as { title: string } | undefined;
+    expect(existingBookmark?.title).toBe('Example');
+
+    db.exec(
+      "INSERT INTO api_tokens (id, name, token_prefix, token_hash, created_at) VALUES ('t1', 'Firefox', 'nav_1234', 'sha256-a', 1700000000)",
+    );
+    const inserted = db
+      .prepare("SELECT name, last_used_at FROM api_tokens WHERE id = 't1'")
+      .get() as { name: string; last_used_at: number };
+    expect(inserted).toEqual({ name: 'Firefox', last_used_at: 0 });
+
+    expect(() =>
+      db.exec(
+        "INSERT INTO api_tokens (id, name, token_prefix, token_hash, created_at) VALUES ('t2', 'Chrome', 'nav_5678', 'sha256-a', 1700000001)",
+      ),
+    ).toThrow(/UNIQUE constraint failed/);
+
     db.close();
   });
 });

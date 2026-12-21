@@ -11,6 +11,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { pushToast } from '@/components/ui/toast';
 import { useAuthContext } from '@/features/auth/useAuthContext';
 
+import { ExtensionTokensPanel } from './ExtensionTokensPanel';
+
 function describeDevice(userAgent: string) {
   const browser = /Edg\//.test(userAgent)
     ? 'Edge'
@@ -45,6 +47,7 @@ export function LoginSessionsSection() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [revokingOthers, setRevokingOthers] = useState(false);
   const [confirmOthersOpen, setConfirmOthersOpen] = useState(false);
+  const [tokensRefreshKey, setTokensRefreshKey] = useState(0);
 
   const otherCount = sessions.filter((session) => !session.current).length;
 
@@ -137,7 +140,10 @@ export function LoginSessionsSection() {
               variant="outline"
               size="sm"
               disabled={loading || revokingOthers}
-              onClick={() => void refreshSessions()}
+              onClick={() => {
+                void refreshSessions();
+                setTokensRefreshKey((count) => count + 1);
+              }}
             >
               <RefreshCw aria-hidden="true" className="size-3.5" />
               刷新列表
@@ -207,6 +213,7 @@ export function LoginSessionsSection() {
               </div>
             );
           })}
+          <ExtensionTokensPanel refreshKey={tokensRefreshKey} />
         </CardContent>
       </Card>
 

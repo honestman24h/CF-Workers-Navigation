@@ -1,0 +1,265 @@
+import type { ApiToken, CreateApiTokenResponse } from '@shared/api/types';
+
+import { Check, Copy, KeyRound, Plus } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+
+import { api, ApiError } from '@/api/client';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { pushToast } from '@/components/ui/toast';
+import { useAuthContext } from '@/features/auth/useAuthContext';
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof DOMException && error.name === 'AbortError';
+}
+
+export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }) {
+  const auth = useAuthContext();
+  const authRef = useRef(auth);
+  authRef.current = auth;
+  const mountedRef = useRef(true);
+
+  const [tokens, setTokens] = useState<ApiToken[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [createdSecret, setCreatedSecret] = useState<CreateApiTokenResponse | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const refreshTokens = useCallback(async (signal?: AbortSignal) => {
+    if (!mountedRef.current) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const next = await api.getApiTokens(signal);
+      if (signal?.aborted || !mountedRef.current) return;
+      setTokens(next);
+    } catch (caught) {
+      if (isAbortError(caught) || signal?.aborted || !mountedRef.current) return;
+      if (caught instanceof ApiError && caught.status === 401) {
+        await authRef.current.logout();
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : '扩展令牌加载失败');
+    } finally {
+      if (!signal?.aborted && mountedRef.current) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshTokens(controller.signal);
+    return () => controller.abort();
+  }, [refreshTokens, refreshKey]);
+
+  async function handleCreate(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (creating) return;
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setError('请输入令牌名称（例如：家用 Firefox）');
+      return;
+    }
+    setCreating(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const created = await api.createApiToken(trimmed);
+      if (!mountedRef.current) return;
+      setCreatedSecret(created);
+      setName('');
+      setTokens((prev) => [created.item, ...prev.filter((item) => item.id !== created.item.id)]);
+      pushToast('已创建扩展令牌，请立即复制保存', 'success');
+    } catch (caught) {
+      if (isAbortError(caught) || !mountedRef.current) return;
+      if (caught instanceof ApiError && caught.status === 401) {
+        await authRef.current.logout();
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : '创建扩展令牌失败');
+    } finally {
+      if (mountedRef.current) setCreating(false);
+    }
+  }
+
+  async function handleCopy() {
+    if (!createdSecret) return;
+    try {
+      await navigator.clipboard.writeText(createdSecret.token);
+      if (!mountedRef.current) return;
+      setCopied(true);
+      pushToast('已复制扩展令牌', 'success');
+    } catch {
+      if (!mountedRef.current) return;
+      pushToast('复制失败，请手动选中复制', 'error');
+    }
+  }
+
+  async function handleRevoke(item: ApiToken) {
+    if (revokingId || creating) return;
+    setRevokingId(item.id);
+    setError(null);
+    try {
+      await api.revokeApiToken(item.id);
+      if (!mountedRef.current) return;
+      setCreatedSecret((current) => (current?.item.id === item.id ? null : current));
+      pushToast('已撤销该扩展令牌并立即生效', 'success');
+      await refreshTokens();
+    } catch (caught) {
+      if (isAbortError(caught) || !mountedRef.current) return;
+      if (caught instanceof ApiError && caught.status === 401) {
+        await authRef.current.logout();
+        return;
+      }
+      setError(caught instanceof Error ? caught.message : '撤销扩展令牌失败');
+    } finally {
+      if (mountedRef.current) setRevokingId(null);
+    }
+  }
+
+  return (
+    <section
+      aria-labelledby="extension-tokens-heading"
+      className="mt-2 flex flex-col gap-4 border-t border-border/60 pt-5"
+    >
+      <div className="space-y-1">
+        <h3
+          id="extension-tokens-heading"
+          className="flex items-center gap-2 text-sm font-semibold text-foreground"
+        >
+          <KeyRound aria-hidden="true" className="size-4 text-primary" />
+          <span>扩展令牌</span>
+        </h3>
+        <p className="text-xs text-muted-foreground">
+          为浏览器扩展按设备签发长期有效的独立令牌，仅具备连通性校验与新增书签权限，撤销后 0
+          秒即时生效。
+        </p>
+      </div>
+
+      <form
+        onSubmit={(event) => void handleCreate(event)}
+        className="flex flex-col gap-2 sm:flex-row"
+      >
+        <label htmlFor="api-token-name" className="sr-only">
+          扩展令牌名称
+        </label>
+        <Input
+          id="api-token-name"
+          name="tokenName"
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          maxLength={60}
+          placeholder="设备名称（例如：家用 Firefox、公司 Chrome）"
+          disabled={creating}
+          className="sm:max-w-sm"
+        />
+        <Button type="submit" size="sm" disabled={creating || !name.trim()} className="shrink-0">
+          <Plus aria-hidden="true" className="size-3.5" />
+          {creating ? '创建中…' : '创建令牌'}
+        </Button>
+      </form>
+
+      {error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {error}
+        </p>
+      ) : null}
+
+      {createdSecret ? (
+        <div
+          role="status"
+          className="flex flex-col gap-3 rounded-xl border border-primary/35 bg-primary/8 p-4"
+        >
+          <div className="space-y-1">
+            <p className="text-sm font-medium text-foreground">
+              已创建令牌「{createdSecret.item.name}」— 明文仅展示一次
+            </p>
+            <p className="text-xs text-muted-foreground">
+              关闭或离开此页面后将无法再次查看完整令牌，请立即复制并粘贴到浏览器扩展中。
+            </p>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-border/70 bg-background/85 px-3 py-2 font-mono text-xs break-all text-foreground select-all">
+              {createdSecret.token}
+            </code>
+            <div className="flex shrink-0 items-center gap-2">
+              <Button type="button" size="sm" onClick={() => void handleCopy()}>
+                {copied ? (
+                  <Check aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <Copy aria-hidden="true" className="size-3.5" />
+                )}
+                {copied ? '已复制' : '复制令牌'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setCreatedSecret(null);
+                  setCopied(false);
+                }}
+              >
+                我已保存
+              </Button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {loading && tokens.length === 0 ? (
+        <p className="text-sm text-muted-foreground">正在加载扩展令牌…</p>
+      ) : null}
+      {!loading && tokens.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          还没有扩展令牌，按设备名称创建后即可在浏览器扩展中使用。
+        </p>
+      ) : null}
+
+      {tokens.map((item) => {
+        const isBusy = revokingId === item.id;
+        return (
+          <div
+            key={item.id}
+            className="flex flex-col gap-3 rounded-xl border border-border/60 p-4 sm:flex-row sm:items-center sm:justify-between"
+          >
+            <div className="min-w-0 space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="truncate text-sm font-medium text-foreground">{item.name}</p>
+                <Badge variant="outline" className="font-mono text-xs">
+                  {item.tokenPrefix}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground tabular-nums">
+                创建于 {new Date(item.createdAt * 1000).toLocaleString()} ·{' '}
+                {item.lastUsedAt > 0
+                  ? `最近活跃 ${new Date(item.lastUsedAt * 1000).toLocaleString()}`
+                  : '尚未使用'}
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={isBusy || creating}
+              onClick={() => void handleRevoke(item)}
+              className="shrink-0 self-start sm:self-center"
+            >
+              {isBusy ? '撤销中…' : '撤销令牌'}
+            </Button>
+          </div>
+        );
+      })}
+    </section>
+  );
+}

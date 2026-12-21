@@ -3,19 +3,41 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { createCategory, resetDatabase } from './_helpers';
 
-describe('4-table database schema and constraints', () => {
+describe('5-table database schema and constraints', () => {
   beforeEach(() => resetDatabase());
 
-  it('contains only the 4 core tables with system_key and name_key on categories and no FTS/tags/archive/trash', async () => {
+  it('contains only the 5 core tables with api_tokens, system_key and name_key on categories and no FTS/tags/archive/trash', async () => {
     const tables = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations' ORDER BY name`,
     ).all<{ name: string }>();
     expect(tables.results.map((r) => r.name)).toEqual([
+      'api_tokens',
       'auth_sessions',
       'bookmarks',
       'categories',
       'settings',
     ]);
+
+    const apiTokenCols = await env.DB.prepare('PRAGMA table_info(api_tokens)').all<{
+      name: string;
+    }>();
+    expect(apiTokenCols.results.map((c) => c.name)).toEqual([
+      'id',
+      'name',
+      'token_prefix',
+      'token_hash',
+      'created_at',
+      'last_used_at',
+    ]);
+
+    await env.DB.prepare(
+      "INSERT INTO api_tokens(id,name,token_prefix,token_hash,created_at,last_used_at) VALUES('tok-1','Home Firefox','nav_abcd1234','hash-1',1700000000,0)",
+    ).run();
+    await expect(
+      env.DB.prepare(
+        "INSERT INTO api_tokens(id,name,token_prefix,token_hash,created_at,last_used_at) VALUES('tok-2','Work Chrome','nav_efgh5678','hash-1',1700000001,0)",
+      ).run(),
+    ).rejects.toThrow('UNIQUE constraint failed');
 
     const categoryCols = await env.DB.prepare('PRAGMA table_info(categories)').all<{
       name: string;

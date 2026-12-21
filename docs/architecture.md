@@ -10,20 +10,22 @@ SPA 仅保留 3 条路由：
 - `/login`：单管理员密码登录页（含「信任此设备（保持登录 7 天）」开关）
 - `/settings`：极简单页设置页（「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」「备份与迁移」）
 
-| 目录           | 职责                                                        |
-| -------------- | ----------------------------------------------------------- |
-| `src/shared/`  | 跨端 API 契约、客户端、存储键、主题 WCAG 对比度派生与纯规则 |
-| `src/worker/`  | Hono 路由、业务服务、Drizzle schema、导入导出规划与 D1 访问 |
-| `src/web/`     | React 页面、基础组件、`useSyncExternalStore` 状态与功能模块 |
-| `migrations/`  | 全新 4 表 D1 初始化迁移、部分唯一索引与两层深度触发器       |
-| `test/unit/`   | shared、Web 页面/交互与零 I/O Worker 纯逻辑单元测试         |
-| `test/worker/` | Cloudflare Workers 运行时与真实本地 D1 集成测试             |
+| 目录             | 职责                                                              |
+| ---------------- | ----------------------------------------------------------------- |
+| `src/shared/`    | 跨端 API 契约、客户端、存储键、主题 WCAG 对比度派生与纯规则       |
+| `src/worker/`    | Hono 路由、业务服务、Drizzle schema、导入导出规划与 D1 访问       |
+| `src/web/`       | React 页面、基础组件、`useSyncExternalStore` 状态与功能模块       |
+| `src/extension/` | Chromium / Firefox MV3 快速添加扩展源码（原生 TS + 轻量现代 CSS） |
+| `scripts/`       | 扩展双端构建与 `.zip` 打包脚本（`build-extension.mjs`）           |
+| `migrations/`    | 5 表 D1 迁移脚本、部分唯一索引与两层深度触发器                    |
+| `test/unit/`     | shared、Web 页面/交互、扩展 Popup 与零 I/O Worker 纯逻辑单元测试  |
+| `test/worker/`   | Cloudflare Workers 运行时与真实本地 D1 集成测试                   |
 
-依赖方向由独立 `tsconfig.*.json` 与 `.oxlintrc.json` 强制约束：`shared` 不依赖 `web`/`worker`；`worker` 不依赖 `web`；`web` 仅经 `shared` 访问 Worker；前台导航模块不依赖后台页面模块；共享书签 Hook 不依赖 UI 组件或后台模块。
+依赖方向由独立 `tsconfig.*.json` 与 `.oxlintrc.json` 强制约束：`shared` 不依赖 `web`/`worker`/`extension`；`worker` 不依赖 `web`/`extension`；`web` 仅经 `shared` 访问 Worker 且不依赖 `extension`；`extension` 仅依赖 `shared`；前台导航模块不依赖后台页面模块；共享书签 Hook 不依赖 UI 组件或后台模块。
 
 ## 数据模型与 D1 约定
 
-Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/0000_init.sql` 维护（含 4 张精简表）：
+Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/0000_init.sql` 至 `migrations/0003_api_tokens.sql` 维护（含 5 张精简表）：
 
 - `categories`：`id`、`parent_id`（外键级联删除）、`name`、`slug`（全局唯一，用于 URL 与备份引用）、`name_key`（同父级唯一，允许跨目录同名）、`system_key`（仅 `'common'` 或 `NULL`，部分唯一索引）、`icon`、`view_mode`（`'comfortable'`/`'compact'`，按分类持久化跨浏览器同步的卡片/图标展示模式）、`visibility`（`public`/`private`）、`sort_order`、`created_at`、`updated_at`。
   - 分类最多两层，由服务层校验与 SQLite 触发器（`categories_depth_insert` / `categories_depth_update`）双重保护；同父级名称唯一由 `categories_root_name_key_idx` / `categories_child_name_key_idx` 约束。
@@ -37,6 +39,7 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
   - 站点默认外观与视图：`default_palette`、`custom_palette_color`、`background_image_enabled`、`background_image_url`、`bg_blur`、`bg_overlay_opacity`、`glass_strength`、`uncategorized_view_mode`
   - 默认策略：`default_category_visibility`、`default_bookmark_visibility`、`favicon_proxy_enabled`
 - `auth_sessions`：`id`（UUID 主键）、`token_hash`（SHA-256 唯一索引）、`user_agent`、`ip`、`location`、`created_at`、`last_seen_at`、`expires_at`、`persistent`。
+- `api_tokens`：`id`（UUID 主键）、`name`（非空设备名称，1–60 字符）、`token_prefix`（脱敏前缀）、`token_hash`（SHA-256 唯一索引）、`created_at`、`last_used_at`（初始 0，按 5 分钟节流更新）。
 
 受 D1 单条 SQL 100 绑定参数限制，批量排序（单次上限 500 ID）与批量导入均按参数预算分块。
 
@@ -56,7 +59,7 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 | 存储位置       | 键 / 作用域                   | 职责与写入规则                                                                             |
 | -------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
-| Cloudflare D1  | 业务四表                      | 唯一持久化真相来源：书签、分类、13 项站点设置与登录会话                                    |
+| Cloudflare D1  | 业务五表                      | 唯一持久化真相来源：书签、分类、13 项站点设置、登录会话与扩展令牌                          |
 | `localStorage` | `nav-local-prefs`（唯一写入） | 仅存本机显示覆盖 `{ theme, density, sidebarOpen }`，支持跨标签页 `storage` 事件同步        |
 | `localStorage` | `nav-site-appearance`（只读） | 仅在收到服务端权威 `PublicSettings` 时刷新，供 `src/web/index.html` 内联脚本首屏防闪烁水合 |
 | `IndexedDB`    | `public` / `private` 离线快照 | 仅作离线只读回退；访客始终写入 `public`，管理员仅 `persistent === true` 写入 `private`     |
@@ -71,7 +74,10 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 ## 核心业务与安全设计
 
 - **权限继承与固化**：分类与书签均存储显式 `public`/`private`（数据库默认 `private`，新建遵循站点默认权限）。书签自身或任一祖先分类为 `private` 即视为私有，后代 `public` 不可覆盖祖先 `private`。移动私有祖先下的子分类/书签，或将书签复制添加到「常用」时均自动按有效可见性固化私有权限。纯规则与 DB 逻辑位于 `src/worker/visibility-rules.ts` 与 `src/worker/visibility.ts`。
-- **单管理员 Cookie 会话与 0 秒撤销**：仅接受经服务端签发并落库的 `HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`），彻底移除裸密码 Bearer 认证通道。每次携带会话的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 isolate 内存校验缓存），撤销即刻生效；校验通过后按 5 分钟节流异步更新 `last_seen_at`。
+- **单管理员 Cookie 会话与独立扩展令牌（均支持 0 秒撤销）**：
+  - Web 管理端仅接受经服务端签发并落库的 `HttpOnly; Path=/; SameSite=Lax` Cookie（HTTPS 下为 `__Host-nav_session; Secure`），彻底禁止裸密码 Bearer 认证。每次请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`，撤销 0 秒生效，并按 5 分钟节流更新 `last_seen_at`。
+  - 浏览器扩展使用在 `/settings` 按设备签发的独立扩展令牌（`api_tokens` 表仅存 SHA-256 哈希与脱敏前缀，明文仅创建时展示一次，同样直查 D1 实现 0 秒即时撤销与 5 分钟节流 `last_used_at`）。请求携带 `Authorization: Bearer` 时强制走扩展令牌通道且绝不回退至 Cookie；扩展令牌严格限制为最小权限（仅放行 `GET /api/v1/auth/me` 与 `POST /api/v1/bookmarks`，访问其余端点一律返回 `403`）。
+  - 服务端仅在这两个扩展路径上、且仅当 `Origin` 为 `chrome-extension://` 或 `moz-extension://` 时返回无凭证 CORS 响应头（绝不设置 `Access-Control-Allow-Credentials`）；Cookie-CSRF 仅对携带 `Authorization: Bearer` 的合法扩展源写请求豁免，普通第三方网页与无 Bearer 跨源写请求继续拦截返回 `403`。
 - **写入原子性与导入校验**：常规增删改与排序按操作走单次 D1 `batch` 原子提交。导入先由 `src/worker/transfer/json.ts` / `html.ts`（含 13 项站点设置 Zod 校验）与 `src/worker/transfer/plan.ts` 完成零 I/O 引用/环检测、两层拍平与权限固化（非法返回 400 且零写入），再分批写入（非整文件事务，冲突默认 `skip`）；JSON 导出由 `src/worker/services/transfer-export.ts` 流式输出并包含完整 13 项站点设置与分类顺序。
 - **同源签名图标代理**：经 `GET /api/v1/icons/proxy` 代理公网书签图标并校验 HMAC 签名与 SSRF（拦截内网/环回/链路本地/云元数据地址）。公开图标允许边缘缓存与 1 小时 404 负缓存；私有图标需认证且禁止共享缓存；SVG 附加 sandbox CSP。上游代理模板固定内置在服务端（`DEFAULT_FAVICON_PROXY_URL`），不再对前端暴露编辑器。
 

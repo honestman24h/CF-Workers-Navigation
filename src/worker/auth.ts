@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 
-import type { AuthSession } from '../shared/api/types';
+import type { ApiToken, AuthSession, CreateApiTokenResponse } from '../shared/api/types';
 
 import type { AppEnv } from './types';
 
@@ -10,13 +10,15 @@ import { sign, verify } from 'hono/jwt';
 
 import { getDb } from './db';
 import { jsonError } from './errors';
-import { authSessions } from './schema';
+import { apiTokens, authSessions } from './schema';
 
 export const HOST_SESSION_COOKIE = '__Host-nav_session';
 export const LEGACY_SESSION_COOKIE = 'nav_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
 const TEMP_SESSION_TTL_SECONDS = 60 * 60 * 24;
 const SESSION_TOUCH_INTERVAL_SECONDS = 5 * 60;
+const API_TOKEN_PREFIX = 'hmn_';
+const API_TOKEN_TOUCH_INTERVAL_SECONDS = 5 * 60;
 const AUTH_LOCKOUT_TTL_SECONDS = 60;
 
 export type SessionSecretSource = Pick<AppEnv['Bindings'], 'ADMIN_PASSWORD' | 'SESSION_SECRET'>;
@@ -266,6 +268,91 @@ export async function listSessions(
   }));
 }
 
+export async function createApiToken(
+  env: AppEnv['Bindings'],
+  name: string,
+): Promise<CreateApiTokenResponse> {
+  const now = Math.floor(Date.now() / 1000);
+  const id = crypto.randomUUID();
+  const randomBytes = new Uint8Array(32);
+  crypto.getRandomValues(randomBytes);
+  const token = `${API_TOKEN_PREFIX}${toBase64Url(randomBytes)}`;
+  const tokenPrefix = `${token.slice(0, 12)}...`;
+  const tokenHash = await hashSessionToken(token);
+  await getDb(env).insert(apiTokens).values({
+    id,
+    name,
+    tokenPrefix,
+    tokenHash,
+    createdAt: now,
+    lastUsedAt: 0,
+  });
+  return {
+    token,
+    item: {
+      id,
+      name,
+      tokenPrefix,
+      createdAt: now,
+      lastUsedAt: 0,
+    },
+  };
+}
+
+export async function listApiTokens(env: AppEnv['Bindings']): Promise<ApiToken[]> {
+  return getDb(env)
+    .select({
+      id: apiTokens.id,
+      name: apiTokens.name,
+      tokenPrefix: apiTokens.tokenPrefix,
+      createdAt: apiTokens.createdAt,
+      lastUsedAt: apiTokens.lastUsedAt,
+    })
+    .from(apiTokens)
+    .orderBy(desc(apiTokens.createdAt), desc(apiTokens.id));
+}
+
+export async function revokeApiToken(env: AppEnv['Bindings'], id: string): Promise<boolean> {
+  const deleted = await getDb(env)
+    .delete(apiTokens)
+    .where(eq(apiTokens.id, id))
+    .returning({ id: apiTokens.id });
+  return deleted.length > 0;
+}
+
+async function touchApiTokenLastUsed(env: AppEnv['Bindings'], id: string, now: number) {
+  await getDb(env)
+    .update(apiTokens)
+    .set({ lastUsedAt: now })
+    .where(and(eq(apiTokens.id, id), lt(apiTokens.lastUsedAt, now)));
+}
+
+async function verifyApiToken(
+  env: AppEnv['Bindings'],
+  rawToken: string,
+): Promise<{ id: string; lastUsedAt: number } | null> {
+  if (!getAdminPassword(env)) return null;
+  if (!rawToken.startsWith(API_TOKEN_PREFIX)) return null;
+  const tokenHash = await hashSessionToken(rawToken);
+  const rows = await getDb(env)
+    .select({
+      id: apiTokens.id,
+      lastUsedAt: apiTokens.lastUsedAt,
+    })
+    .from(apiTokens)
+    .where(eq(apiTokens.tokenHash, tokenHash))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+function parseBearerHeader(header: string | undefined): { isBearer: boolean; token: string } {
+  if (!header) return { isBearer: false, token: '' };
+  const trimmed = header.trim();
+  const match = /^bearer(?:\s+(.*))?$/i.exec(trimmed);
+  if (!match) return { isBearer: false, token: '' };
+  return { isBearer: true, token: (match[1] ?? '').trim() };
+}
+
 export function clearSessionCookies(secure: boolean): string[] {
   const clear = (name: string, withSecure: boolean) => {
     const parts = [`${name}=`, 'Path=/', 'HttpOnly', 'SameSite=Lax', 'Max-Age=0'];
@@ -304,26 +391,52 @@ export async function limitAuthAttempts(c: Context<AppEnv>): Promise<Response | 
 export const authContext = createMiddleware<AppEnv>(async (c, next) => {
   c.set('authed', false);
   c.set('authMethod', 'none');
+  c.set('hasBearerAuth', false);
   c.set('sessionPersistent', false);
 
-  const cookieHeader = c.req.header('Cookie');
-  const cookieToken =
-    cookieValue(cookieHeader, HOST_SESSION_COOKIE) ??
-    cookieValue(cookieHeader, LEGACY_SESSION_COOKIE);
-  if (cookieToken) {
-    const session = await verifySessionToken(c.env, cookieToken);
-    if (session) {
-      c.set('authed', true);
-      c.set('authMethod', 'cookie');
-      c.set('sessionId', session.id);
-      c.set('sessionPersistent', session.persistent);
-      const now = Math.floor(Date.now() / 1000);
-      if (now - session.lastSeenAt >= SESSION_TOUCH_INTERVAL_SECONDS) {
-        const touch = touchSessionLastSeen(c.env, session.id, now).catch(() => {});
-        try {
-          c.executionCtx.waitUntil(touch);
-        } catch {
-          await touch;
+  const bearer = parseBearerHeader(c.req.header('Authorization'));
+  if (bearer.isBearer) {
+    c.set('hasBearerAuth', true);
+    if (bearer.token) {
+      const apiToken = await verifyApiToken(c.env, bearer.token);
+      if (apiToken) {
+        c.set('authed', true);
+        c.set('authMethod', 'token');
+        c.set('apiTokenId', apiToken.id);
+        const now = Math.floor(Date.now() / 1000);
+        if (
+          apiToken.lastUsedAt === 0 ||
+          now - apiToken.lastUsedAt >= API_TOKEN_TOUCH_INTERVAL_SECONDS
+        ) {
+          const touch = touchApiTokenLastUsed(c.env, apiToken.id, now).catch(() => {});
+          try {
+            c.executionCtx.waitUntil(touch);
+          } catch {
+            await touch;
+          }
+        }
+      }
+    }
+  } else {
+    const cookieHeader = c.req.header('Cookie');
+    const cookieToken =
+      cookieValue(cookieHeader, HOST_SESSION_COOKIE) ??
+      cookieValue(cookieHeader, LEGACY_SESSION_COOKIE);
+    if (cookieToken) {
+      const session = await verifySessionToken(c.env, cookieToken);
+      if (session) {
+        c.set('authed', true);
+        c.set('authMethod', 'cookie');
+        c.set('sessionId', session.id);
+        c.set('sessionPersistent', session.persistent);
+        const now = Math.floor(Date.now() / 1000);
+        if (now - session.lastSeenAt >= SESSION_TOUCH_INTERVAL_SECONDS) {
+          const touch = touchSessionLastSeen(c.env, session.id, now).catch(() => {});
+          try {
+            c.executionCtx.waitUntil(touch);
+          } catch {
+            await touch;
+          }
         }
       }
     }

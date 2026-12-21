@@ -163,3 +163,16 @@ export type AuthSession = {
   persistent: boolean;
   current: boolean;
 };
+
+export type ApiToken = {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  createdAt: number;
+  lastUsedAt: number;
+};
+
+export type CreateApiTokenResponse = {
+  token: string;
+  item: ApiToken;
+};

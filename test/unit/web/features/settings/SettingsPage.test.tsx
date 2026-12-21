@@ -1,4 +1,11 @@
-import type { AuthSession, ImportSummary, Settings, SnapshotPayload } from '@shared/api/types';
+import type {
+  ApiToken,
+  AuthSession,
+  CreateApiTokenResponse,
+  ImportSummary,
+  Settings,
+  SnapshotPayload,
+} from '@shared/api/types';
 
 import {
   DEFAULT_PUBLIC_SETTINGS,
@@ -95,6 +102,17 @@ function createFakeServer(initialAuthed: boolean) {
   const state = {
     authed: initialAuthed,
     sessions: makeSessions(),
+    tokens: [
+      {
+        id: 'tok-existing',
+        name: '家用 Firefox',
+        tokenPrefix: 'hmn_12345678...',
+        createdAt: baseTime - 1800,
+        lastUsedAt: baseTime + 300,
+      },
+    ] as ApiToken[],
+    nextTokenSeq: 1,
+    tokenCreateHandler: null as null | ((name: string) => Response | Promise<Response>),
     settings: { ...DEFAULT_SETTINGS } as Settings,
     categories: [
       {
@@ -245,6 +263,67 @@ function createFakeServer(initialAuthed: boolean) {
         status: 204,
         headers: { 'X-Nav-Authenticated': String(state.authed) },
       });
+    }
+
+    if (url.pathname === '/api/v1/auth/tokens' && method === 'GET') {
+      return state.authed
+        ? jsonResponse(state.tokens, 200, true)
+        : jsonResponse({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401, false);
+    }
+
+    if (url.pathname === '/api/v1/auth/tokens' && method === 'POST') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string };
+      const trimmed = (body.name ?? '').trim();
+      if (state.tokenCreateHandler) {
+        return state.tokenCreateHandler(trimmed);
+      }
+      if (!trimmed || trimmed.length > 60) {
+        return jsonResponse(
+          { error: { code: 'validation_error', message: '令牌名称不能为空' } },
+          400,
+          true,
+        );
+      }
+      const seq = state.nextTokenSeq++;
+      const token = `hmn_secret_token_value_${seq}_abcdef1234567890`;
+      const item: ApiToken = {
+        id: `tok-new-${seq}`,
+        name: trimmed,
+        tokenPrefix: `${token.slice(0, 12)}...`,
+        createdAt: baseTime + 1200 + seq,
+        lastUsedAt: 0,
+      };
+      state.tokens = [item, ...state.tokens];
+      return jsonResponse({ token, item } satisfies CreateApiTokenResponse, 201, true);
+    }
+
+    const tokenMatch = url.pathname.match(/^\/api\/v1\/auth\/tokens\/([^/]+)$/);
+    if (tokenMatch && method === 'DELETE') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const id = decodeURIComponent(tokenMatch[1]);
+      const exists = state.tokens.some((item) => item.id === id);
+      if (!exists) {
+        return jsonResponse(
+          { error: { code: 'not_found', message: 'Token not found' } },
+          404,
+          true,
+        );
+      }
+      state.tokens = state.tokens.filter((item) => item.id !== id);
+      return new Response(null, { status: 204, headers: { 'X-Nav-Authenticated': 'true' } });
     }
 
     return jsonResponse({ error: { code: 'not_found', message: 'Not found' } }, 404, state.authed);
@@ -784,4 +863,102 @@ it('设置页顶栏支持本机主题切换（同步 color-scheme meta）及退�
 
   await click(buttonWithText(container, '退出登录'));
   await waitFor(() => router.state.location.pathname === '/');
+});
+
+it('支持在「登录设备与安全」内创建命名扩展令牌、一次性展示明文并一键复制、查看列表及 0 秒撤销', async () => {
+  const { fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => container.textContent?.includes('家用 Firefox') ?? false);
+
+  expect(container.textContent).toContain('扩展令牌');
+  expect(container.textContent).toContain('家用 Firefox');
+  expect(container.textContent).toContain('hmn_12345678...');
+
+  const nameInput = container.querySelector<HTMLInputElement>('#api-token-name')!;
+  expect(nameInput).not.toBeNull();
+  await fill(nameInput, '公司 Chrome');
+  await click(buttonWithText(container, '创建令牌'));
+  await waitFor(
+    () => container.textContent?.includes('hmn_secret_token_value_1_abcdef1234567890') ?? false,
+  );
+
+  expect(container.textContent).toContain('仅展示一次');
+  expect(container.textContent).toContain('公司 Chrome');
+  expect(container.textContent).toContain('尚未使用');
+  expect(nameInput.value).toBe('');
+
+  await click(buttonWithText(container, '复制令牌'));
+  await flushAsync();
+  expect(writeText).toHaveBeenCalledWith('hmn_secret_token_value_1_abcdef1234567890');
+
+  await click(buttonWithText(container, '我已保存'));
+  expect(container.textContent).not.toContain('hmn_secret_token_value_1_abcdef1234567890');
+
+  // 撤销既有令牌（家用 Firefox）
+  const revokeButtons = [...container.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (btn) => btn.textContent?.trim() === '撤销令牌',
+  );
+  expect(revokeButtons).toHaveLength(2);
+  await click(revokeButtons[1]);
+  await waitFor(() => !(container.textContent?.includes('家用 Firefox') ?? true));
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/auth/tokens/tok-existing',
+    expect.objectContaining({ method: 'DELETE' }),
+  );
+  expect(container.textContent).toContain('公司 Chrome');
+});
+
+it('扩展令牌创建遇 401 触发未授权登出，且卸载后静默忽略挂起响应', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+
+  let resolvePending!: (response: Response) => void;
+  state.tokenCreateHandler = () =>
+    new Promise<Response>((resolve) => {
+      resolvePending = resolve;
+    });
+
+  const app = await mountApp('/settings');
+  await waitFor(() => Boolean(app.container.querySelector('#api-token-name')));
+
+  await fill(app.container.querySelector<HTMLInputElement>('#api-token-name')!, '临时测试');
+  await click(buttonWithText(app.container, '创建令牌'));
+  await app.cleanup();
+  await act(async () => {
+    resolvePending(
+      jsonResponse(
+        {
+          token: 'hmn_after_unmount',
+          item: {
+            id: 'tok-unmount',
+            name: '临时测试',
+            tokenPrefix: 'hmn_after_un...',
+            createdAt: baseTime,
+            lastUsedAt: 0,
+          },
+        },
+        201,
+        true,
+      ),
+    );
+  });
+
+  // 重新挂载并验证 401 触发自动登出
+  state.tokenCreateHandler = () => {
+    state.authed = false;
+    return jsonResponse({ error: { code: 'unauthorized', message: 'expired' } }, 401, false);
+  };
+  const app2 = await mountApp('/settings');
+  await waitFor(() => Boolean(app2.container.querySelector('#api-token-name')));
+  await fill(app2.container.querySelector<HTMLInputElement>('#api-token-name')!, '失效会话');
+  await click(buttonWithText(app2.container, '创建令牌'));
+  await waitFor(() => router.state.location.pathname === '/' && !state.authed);
 });

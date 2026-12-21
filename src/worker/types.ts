@@ -8,13 +8,15 @@ export type Bindings = Env & {
 
 export type Db = DrizzleD1Database;
 
-export type AuthMethod = 'cookie' | 'none';
+export type AuthMethod = 'cookie' | 'token' | 'none';
 
 export type Variables = {
   requestId: string;
   authed: boolean;
   authMethod: AuthMethod;
+  hasBearerAuth: boolean;
   sessionId?: string;
+  apiTokenId?: string;
   sessionPersistent: boolean;
   db: Db;
   iconSigner: IconProxySigner;

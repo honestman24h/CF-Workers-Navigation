@@ -31,6 +31,15 @@ export default defineConfig({
           setupFiles: ['./test/unit/web/setup.ts'],
         },
       },
+      {
+        resolve: { alias },
+        test: {
+          name: 'unit-extension',
+          pool: 'vmThreads',
+          environment: 'jsdom',
+          include: ['test/unit/extension/**/*.test.ts'],
+        },
+      },
     ],
   },
 });

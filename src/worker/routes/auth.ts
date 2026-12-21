@@ -5,12 +5,15 @@ import { z } from 'zod';
 
 import {
   clearSessionCookies,
+  createApiToken,
   createSession,
   formatSessionLocation,
   getAdminPassword,
   isSecureRequest,
   limitAuthAttempts,
+  listApiTokens,
   listSessions,
+  revokeApiToken,
   revokeOtherSessions,
   revokeSession,
   sessionCookie,
@@ -22,6 +25,10 @@ import { parseJson } from '../http';
 const loginSchema = z.object({
   password: z.string().min(1).max(256),
   persistent: z.boolean().optional(),
+});
+
+const createTokenSchema = z.object({
+  name: z.string().trim().min(1, '令牌名称不能为空').max(60, '令牌名称最多 60 个字符'),
 });
 
 const authRoutes = new Hono<AppEnv>();
@@ -81,6 +88,26 @@ authRoutes.delete('/sessions/:id', async (c) => {
       c.header('Set-Cookie', cookie, { append: true });
     }
     c.header('Clear-Site-Data', '"cookies"');
+  }
+  return c.body(null, 204);
+});
+
+authRoutes.get('/tokens', async (c) => c.json(await listApiTokens(c.env)));
+
+authRoutes.post('/tokens', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) {
+    return body.response;
+  }
+  const input = createTokenSchema.parse(body.body);
+  const created = await createApiToken(c.env, input.name);
+  return c.json(created, 201);
+});
+
+authRoutes.delete('/tokens/:id', async (c) => {
+  const deleted = await revokeApiToken(c.env, c.req.param('id'));
+  if (!deleted) {
+    return jsonError(c, 404, 'not_found', 'Token not found');
   }
   return c.body(null, 204);
 });

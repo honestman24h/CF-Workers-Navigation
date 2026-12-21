@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>HonestMan Nav快速添加</title>
+    <link rel="stylesheet" href="popup.css" />
+    <script src="popup.js" defer></script>
+  </head>
+  <body>
+    <main class="popup-shell">
+      <header class="popup-header">
+        <div class="brand">
+          <img src="icons/icon-32.png" alt="" width="22" height="22" class="brand-icon" />
+          <h1 class="brand-title">HonestMan Nav快速添加</h1>
+        </div>
+        <button
+          type="button"
+          class="icon-btn"
+          data-action="toggle-config"
+          aria-label="扩展设置"
+          title="扩展设置"
+          hidden
+        >
+          <span data-role="toggle-config-label">设置</span>
+        </button>
+      </header>
+
+      <section data-view="config" class="view-panel" hidden>
+        <p class="view-desc">
+          输入自部署导航站地址与设置页签发的扩展令牌，验证通过后仅保存在当前浏览器本机。
+        </p>
+        <form class="form" novalidate>
+          <div class="field">
+            <label for="site-url" class="field-label">导航站地址</label>
+            <input
+              id="site-url"
+              name="siteUrl"
+              type="url"
+              inputmode="url"
+              autocomplete="url"
+              placeholder="https://nav.example.com"
+              class="field-input"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="api-token" class="field-label">扩展令牌</label>
+            <input
+              id="api-token"
+              name="token"
+              type="password"
+              autocomplete="off"
+              spellcheck="false"
+              placeholder="hmn_..."
+              class="field-input field-input-mono"
+              required
+            />
+          </div>
+
+          <p data-role="config-feedback" class="feedback" role="alert" hidden></p>
+
+          <div class="actions">
+            <button type="submit" data-role="config-submit" class="btn btn-primary">
+              保存并验证
+            </button>
+            <button type="button" data-action="clear-config" class="btn btn-ghost" hidden>
+              清除配置
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section data-view="add" class="view-panel" hidden>
+        <p data-role="tab-hint" class="hint-banner" role="status" hidden></p>
+        <form class="form" novalidate>
+          <div class="field">
+            <label for="bookmark-title" class="field-label">标题</label>
+            <input
+              id="bookmark-title"
+              name="title"
+              type="text"
+              maxlength="120"
+              placeholder="网页标题"
+              class="field-input"
+              required
+            />
+          </div>
+
+          <div class="field">
+            <label for="bookmark-url" class="field-label">网址</label>
+            <input
+              id="bookmark-url"
+              name="url"
+              type="url"
+              inputmode="url"
+              placeholder="https://example.com"
+              class="field-input field-input-mono"
+              required
+            />
+          </div>
+
+          <div data-role="add-feedback-box" class="feedback-box" hidden>
+            <p data-role="add-feedback" class="feedback" role="alert"></p>
+            <button type="button" data-action="open-config" class="btn btn-secondary btn-sm" hidden>
+              前往重新配置
+            </button>
+          </div>
+
+          <p class="caption">将默认添加到导航站「未分类」，并沿用站点默认可见性与图标策略。</p>
+
+          <div class="actions">
+            <button type="submit" data-role="add-submit" class="btn btn-primary">
+              添加到未分类
+            </button>
+          </div>
+        </form>
+      </section>
+
+      <section
+        data-view="success"
+        class="view-panel success-panel"
+        role="status"
+        aria-live="polite"
+        hidden
+      >
+        <p class="success-title">已添加到未分类 ✓</p>
+        <p data-role="success-subtitle" class="success-subtitle"></p>
+        <div class="success-actions">
+          <a
+            data-role="open-site-link"
+            href="#"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="btn btn-secondary"
+          >
+            打开导航站
+          </a>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

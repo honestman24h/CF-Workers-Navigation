@@ -2,7 +2,7 @@
 
 环境要求：Node.js `>=24`、pnpm `>=12`、Cloudflare Workers/D1 账户。
 
-> **重要升级提醒**：本次架构重构重建为全新的 4 表初始化迁移（`migrations/0000_init.sql`），**不兼容旧版本 D1 表结构**。生产环境从旧版本首次升级时，请务必先在旧后台导出 JSON 备份，再清空/重建目标 D1 数据库并执行 `0000_init.sql`，发布新版本后在 `/settings`「备份与迁移」中一键回导。
+> **重要升级提醒**：当前数据库采用 5 表精简结构（`migrations/0000_init.sql` 至 `migrations/0003_api_tokens.sql`）。从早期旧版重建升级时请先导出 JSON 备份再重建 D1；已有新版数据库升级至包含扩展令牌的版本时，须**先执行远端 D1 迁移（`0003_api_tokens.sql`），再发布新版本 Worker 与前端静态资源**。
 
 ## 前置配置与隔离
 
@@ -25,6 +25,7 @@ pnpm install --frozen-lockfile
 pnpm cf:types:check
 pnpm check
 pnpm build
+pnpm build:extension
 WRANGLER_SEND_METRICS=false pnpm exec wrangler deploy --dry-run --config wrangler.jsonc
 ```
 
@@ -65,9 +66,31 @@ node .github/scripts/deployment.mjs smoke
 - **0 秒撤销**：所有鉴权均直查 D1（无 Worker 内存校验缓存），在 `/settings`「登录设备与安全」踢出单台或撤销所有其他设备后立即生效，对应设备感知登出/`401` 时立刻清空私有 IndexedDB 快照。
 - **离线回退**：数据流为严格 Network-First，有网访问始终拉取最新整站快照；离线可用需至少完成一次在线访问与 Service Worker 安装。Service Worker 仅缓存应用壳与带内容哈希的静态资源，绝不缓存任何 `/api/*` 请求。
 
+## 浏览器扩展构建与安装（Chromium / Firefox）
+
+执行一条命令即可同时生成 Chromium 与 Firefox 的解压加载目录及 `.zip` 安装包（版本号自动同步 `package.json`）：
+
+```bash
+pnpm build:extension
+```
+
+构建产物位于 `dist/extension/`：
+
+- `dist/extension/chromium/` 与 `dist/extension/honestman-nav-quick-add-chromium.zip`
+- `dist/extension/firefox/` 与 `dist/extension/honestman-nav-quick-add-firefox.zip`
+
+### 本地安装与配置步骤
+
+1. **签发扩展令牌**：登录自部署导航站后进入 `/settings` →「登录设备与安全」→「扩展令牌」，按浏览器设备命名（如“家用 Firefox”“公司 Chrome”）创建令牌并复制一次性明文。
+2. **Chromium 系浏览器（Chrome / Edge / Brave 等）**：打开 `chrome://extensions`（或 `edge://extensions`），开启「开发者模式」，点击「加载已解压的扩展程序」并选择 `dist/extension/chromium`。
+3. **Firefox 桌面版**：
+   - **临时调试**：打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件…」，选择 `dist/extension/firefox/manifest.json`（注意：正式版 Firefox 重启后会移除未签名的临时扩展）。
+   - **长期持久化使用（AMO Unlisted 自签名）**：在 [Mozilla Add-ons Developer Hub](https://addons.mozilla.org/developers/) 免费上传 `dist/extension/honestman-nav-quick-add-firefox.zip`，分发渠道选择「自行分发（On your own / Unlisted）」即可由 Mozilla 自动签名并下载持久化 `.xpi` 文件安装。清单已预设固定 `gecko.id`（`cf-workers-nav@extension.local`）、`strict_min_version: "140.0"` 与 `data_collection_permissions.required: ["none"]`，提交签名后请勿更改该 ID。
+4. **首次配对**：点击工具栏「HonestMan Nav快速添加」图标（或按默认快捷键 `Alt+Shift+D`），填入导航站地址与扩展令牌，验证通过后即可零等待一键添加到「未分类」。配置仅保存在当前浏览器本机 `storage.local`，不会同步至浏览器云端。
+
 ## GitHub Actions 自动部署
 
-- `.github/workflows/ci.yml` 在 push / PR 运行 `pnpm check`（含格式、lint、`cf:types:check`、类型检查与全部测试）、Web 构建与 `wrangler deploy --dry-run`。
+- `.github/workflows/ci.yml` 在 push / PR 运行 `pnpm check`（含格式、lint、`cf:types:check`、类型检查与全部测试）、Web 构建、扩展双端构建（`pnpm build:extension`）与 `wrangler deploy --dry-run`。
 - `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖。若未显式设置 `D1_DATABASE_ID` 且账户下不存在名为 `NAME`（默认 `nav-db`）的 D1 数据库，流水线会自动创建该数据库并执行初始化迁移；已有数据库则直接复用并记录 Time Travel 恢复点。
 
 必需 Actions **Secrets**：

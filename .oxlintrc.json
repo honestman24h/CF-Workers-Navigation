@@ -24,8 +24,8 @@
           {
             "patterns": [
               {
-                "regex": "(^|/)(web|worker)(/|$)|^@(?:nav)?/",
-                "message": "shared 不得依赖 Web 或 Worker。"
+                "regex": "(^|/)(web|worker|extension)(/|$)|^@(?:nav)?/",
+                "message": "shared 不得依赖 Web、Worker 或扩展模块。"
               }
             ]
           }
@@ -40,8 +40,8 @@
           {
             "patterns": [
               {
-                "regex": "(^|/)web(/|$)|^@(?:nav)?/",
-                "message": "Worker 不得依赖 Web。"
+                "regex": "(^|/)(web|extension)(/|$)|^@(?:nav)?/",
+                "message": "Worker 不得依赖 Web 或扩展模块。"
               }
             ]
           }
@@ -56,8 +56,24 @@
           {
             "patterns": [
               {
-                "regex": "(^|/)worker(/|$)",
-                "message": "Web 通过 shared 契约访问 Worker。"
+                "regex": "(^|/)(worker|extension)(/|$)",
+                "message": "Web 通过 shared 契约访问 Worker，且不得依赖扩展模块。"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["src/extension/**/*.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "(^|/)(web|worker)(/|$)|^@(?:nav)?/",
+                "message": "扩展模块仅可依赖 shared 契约层，不得依赖 Web 或 Worker。"
               }
             ]
           }

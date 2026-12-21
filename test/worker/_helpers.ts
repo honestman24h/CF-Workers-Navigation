@@ -50,6 +50,7 @@ export async function loginAdminCookie(options?: {
 export async function resetDatabase(options: { authenticate?: boolean; db?: D1Database } = {}) {
   const db = options.db ?? env.DB;
   await db.batch([
+    db.prepare('DELETE FROM api_tokens'),
     db.prepare('DELETE FROM auth_sessions'),
     db.prepare('DELETE FROM bookmarks'),
     db.prepare('DELETE FROM settings'),

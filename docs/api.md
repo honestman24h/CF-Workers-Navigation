@@ -3,33 +3,41 @@
 ## 协议、认证与安全
 
 - **前缀与探针**：业务路由统一在 `/api/v1` 下，未知 API 路径返回 JSON 404；`GET /health` 返回 `{ "ok": true }`。
-- **单一管理员 Cookie 认证**：除 `GET /snapshot`、`GET /icons/proxy`（仅公开签名）、`POST /auth/login` 与 `POST /auth/logout` 外，所有端点均需认证。
-  - 仅接受 `HttpOnly; Path=/; SameSite=Lax` 会话 Cookie（HTTPS 下为 `__Host-nav_session; Secure`，本地 HTTP 为 `nav_session`）。**已彻底移除 `Authorization: Bearer <ADMIN_PASSWORD>` 裸密码认证通道。**
+- **单一管理员 Cookie 认证与独立扩展令牌**：除 `GET /snapshot`、`GET /icons/proxy`（仅公开签名）、`POST /auth/login` 与 `POST /auth/logout` 外，所有端点均需认证。
+  - **Web 会话 Cookie**：接受 `HttpOnly; Path=/; SameSite=Lax` 会话 Cookie（HTTPS 下为 `__Host-nav_session; Secure`，本地 HTTP 为 `nav_session`）。**已彻底禁止 `Authorization: Bearer <ADMIN_PASSWORD>` 裸密码与 JWT Bearer 通道。**
+  - **独立扩展令牌（最小权限 Bearer）**：管理员可在登录后的 Cookie 会话中通过 `/api/v1/auth/tokens` 按设备签发独立扩展令牌（`hmn_` 前缀高熵随机值，明文仅返回一次，服务端仅存 SHA-256 哈希与脱敏前缀，长期有效直至手动 0 秒撤销）。
+    - 当请求携带 `Authorization: Bearer` 头时强制走扩展令牌通道，绝不回退至 Cookie（校验失败返回 `401 unauthorized` 且不清除会话 Cookie）。
+    - 扩展令牌严格限制为最小权限，仅放行 `GET /api/v1/auth/me` 与 `POST /api/v1/bookmarks`；访问其他所有端点（含 `/snapshot`、`/settings`、`/auth/sessions`、`/auth/tokens`、分类与书签编辑/删除/排序、元数据/图标抓取、导入导出）均返回 `403 forbidden`。
+    - 校验通过后按 5 分钟节流异步更新 `last_used_at`。
   - `POST /auth/login` 请求体为 `{ "password": "...", "persistent"?: boolean }`：
     - `persistent: true`（勾选「信任此设备」）：签发 7 天持久化 Cookie（`Max-Age=604800`），D1 TTL 7 天，允许客户端落盘私有离线快照；
     - `persistent: false`（默认）：签发浏览器会话 Cookie（无 `Max-Age`），D1 TTL 24 小时，客户端绝不落盘私有离线快照。
   - 每次携带会话 Cookie 的请求直查 D1 验证 `id`、`token_hash` 与 `expires_at`（无 Worker isolate 内存缓存），单台踢出或批量撤销 **0 秒即时生效**；校验通过后若距上次活跃超过 5 分钟则异步更新 `last_seen_at`。
   - 登录时记录 `User-Agent`、`CF-Connecting-IP`（本地开发回退为 `local`）与 Cloudflare 地理信息（国家/省州/城市）供 `/settings` 审计。登出与踢出当前设备响应附带 `Clear-Site-Data: "cookies"`。
   - `SESSION_SECRET` 用于签名会话与图标 URL（未设时回退 `ADMIN_PASSWORD`，生产应分开配置）；未配置管理员密码时返回 500。
-- **CSRF 与限流**：所有非安全 HTTP 方法校验 `Origin` / `Sec-Fetch-Site` 同源策略（失败返回 `403 forbidden`）；`POST /auth/login` 受 `AUTH_RATE_LIMITER` 保护（每 60 秒最多 10 次失败，超限返回 `429 rate_limited` 与 `Retry-After`）。
+- **CORS、CSRF 与限流**：
+  - 仅在 `/api/v1/auth/me` 与 `/api/v1/bookmarks` 路径且请求 `Origin` 为合法浏览器扩展源（`chrome-extension://` 或 `moz-extension://`）时启出无凭证 CORS：`OPTIONS` 预检返回 `204` 并回显 `Access-Control-Allow-Origin`、`Access-Control-Allow-Methods: GET, POST, OPTIONS`、`Access-Control-Allow-Headers: Authorization, Content-Type`、`Access-Control-Max-Age: 86400` 与 `Vary: Origin`（绝不返回 `Access-Control-Allow-Credentials`）；实际请求（含 `400`/`401`/`403`/`409` 错误响应）同样附加 `Access-Control-Allow-Origin` 与 `Vary: Origin`。
+  - 所有非安全 HTTP 方法校验 `Origin` / `Sec-Fetch-Site` 同源策略（失败返回 `403 forbidden`）；仅对携带 `Authorization: Bearer` 头的合法浏览器扩展源请求豁免 Cookie-CSRF，任何无 Bearer 或非扩展跨源写请求均返回 `403`。
+  - `POST /auth/login` 受 `AUTH_RATE_LIMITER` 保护（每 60 秒最多 10 次失败，超限返回 `429 rate_limited` 与 `Retry-After`）。
 - **通用约束**：状态变更需 `Content-Type: application/json`（导入与空请求体除外）；除图标代理外响应头为 `Cache-Control: private, no-store` 并附带 `X-Nav-Authenticated`；仅接受无控制字符的 HTTP/HTTPS URL（≤2048 字符），标题 ≤200 字符，描述 ≤2000 字符。
 
 ## 路由总表
 
 以下路径均带 `/api/v1` 前缀：
 
-| 资源 | 路由                                                                            | 权限 | 用途                                                          |
-| ---- | ------------------------------------------------------------------------------- | ---- | ------------------------------------------------------------- |
-| 快照 | `GET /snapshot`                                                                 | 公开 | 返回当前身份可见的完整分类、书签与公开设置                    |
-| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证 | 新增、编辑与硬删除书签                                        |
-| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | 认证 | 同分类排序、网页元数据抓取与图标解析                          |
-| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证 | 新增、编辑与删除空分类（最多两层，同父级唯一，锁定 `common`） |
-| 分类 | `POST /categories/reorder`                                                      | 认证 | 同层分类排序                                                  |
-| 图标 | `GET /icons/proxy`                                                              | 签名 | 同源签名图标代理（私有图标另需管理员认证）                    |
-| 设置 | `GET /settings`、`PUT /settings`                                                | 认证 | 读写全部 13 项站点设置与默认策略                              |
-| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —    | 登录、登出与会话检查（`/auth/me` 需认证）                     |
-| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | 认证 | 查看设备审计清单、单台踢出与一键撤销其他设备                  |
-| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | 认证 | 导出预检、流式导出与自动识别格式导入                          |
+| 资源 | 路由                                                                            | 权限   | 用途                                                                    |
+| ---- | ------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------- |
+| 快照 | `GET /snapshot`                                                                 | 公开   | 返回当前身份可见的完整分类、书签与公开设置                              |
+| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证   | 新增（支持扩展令牌，默认归入未分类）、编辑与硬删除书签                  |
+| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | 认证   | 同分类排序、网页元数据抓取与图标解析                                    |
+| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | 认证   | 新增、编辑与删除空分类（最多两层，同父级唯一，锁定 `common`）           |
+| 分类 | `POST /categories/reorder`                                                      | 认证   | 同层分类排序                                                            |
+| 图标 | `GET /icons/proxy`                                                              | 签名   | 同源签名图标代理（私有图标另需管理员认证）                              |
+| 设置 | `GET /settings`、`PUT /settings`                                                | 认证   | 读写全部 13 项站点设置与默认策略                                        |
+| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —      | 登录、登出与连通性/会话检查（`/auth/me` 支持 Cookie 或扩展令牌）        |
+| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | Cookie | 查看设备审计清单、单台踢出与一键撤销其他设备                            |
+| 令牌 | `GET /auth/tokens`、`POST /auth/tokens`、`DELETE /auth/tokens/:id`              | Cookie | 扩展令牌列表查询、按名称签发（一次性明文）与 0 秒撤销（不存在返回 404） |
+| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | Cookie | 导出预检、流式导出与自动识别格式导入                                    |
 
 ## 整站快照与设置契约
 

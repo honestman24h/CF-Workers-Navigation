@@ -111,3 +111,16 @@ export const authSessions = sqliteTable(
     index('auth_sessions_expires_at_idx').on(table.expiresAt),
   ],
 );
+
+export const apiTokens = sqliteTable(
+  'api_tokens',
+  {
+    id: text('id').primaryKey(),
+    name: text('name').notNull(),
+    tokenPrefix: text('token_prefix').notNull(),
+    tokenHash: text('token_hash').notNull(),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at').notNull().default(0),
+  },
+  (table) => [uniqueIndex('api_tokens_token_hash_idx').on(table.tokenHash)],
+);

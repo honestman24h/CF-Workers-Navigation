@@ -1,0 +1,10 @@
+CREATE TABLE `api_tokens` (
+  `id` text PRIMARY KEY NOT NULL,
+  `name` text NOT NULL,
+  `token_prefix` text NOT NULL,
+  `token_hash` text NOT NULL,
+  `created_at` integer NOT NULL,
+  `last_used_at` integer DEFAULT 0 NOT NULL
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `api_tokens_token_hash_idx` ON `api_tokens` (`token_hash`);

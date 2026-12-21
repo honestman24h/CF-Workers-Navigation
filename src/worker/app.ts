@@ -1,3 +1,5 @@
+import type { Context } from 'hono';
+
 import type { AppEnv } from './types';
 
 import { Hono } from 'hono';
@@ -38,6 +40,34 @@ api.route('/settings', settingsRoutes);
 api.route('/snapshot', snapshotRoutes);
 api.route('/transfer', transferRoutes);
 
+const EXTENSION_CORS_PATHS = new Set([`${API_V1_PREFIX}/auth/me`, `${API_V1_PREFIX}/bookmarks`]);
+const EXTENSION_ORIGIN_PATTERN = /^(?:chrome|moz)-extension:\/\/[a-z0-9._-]+$/i;
+
+function normalizePath(url: string): string {
+  return new URL(url).pathname.replace(/\/$/, '');
+}
+
+function isExtensionOrigin(origin: string | undefined): origin is string {
+  return Boolean(origin && EXTENSION_ORIGIN_PATTERN.test(origin));
+}
+
+function isExtensionTokenAllowed(method: string, path: string): boolean {
+  return (
+    (method === 'GET' && path === `${API_V1_PREFIX}/auth/me`) ||
+    (method === 'POST' && path === `${API_V1_PREFIX}/bookmarks`)
+  );
+}
+
+function applyExtensionCorsHeaders(c: Context<AppEnv>): string | undefined {
+  const path = normalizePath(c.req.url);
+  if (!EXTENSION_CORS_PATHS.has(path)) return undefined;
+  const origin = c.req.header('Origin')?.trim();
+  c.header('Vary', 'Origin');
+  if (!isExtensionOrigin(origin)) return undefined;
+  c.header('Access-Control-Allow-Origin', origin);
+  return origin;
+}
+
 function matchErrorChain(error: unknown, needle: string): boolean {
   let cause: unknown = error;
   const seen = new Set<unknown>();
@@ -60,7 +90,17 @@ app.use('*', async (c, next) => {
 });
 
 app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
-  const path = new URL(c.req.url).pathname.replace(/\/$/, '');
+  const extensionOrigin = applyExtensionCorsHeaders(c);
+  if (extensionOrigin && c.req.method.toUpperCase() === 'OPTIONS') {
+    c.header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+    c.header('Access-Control-Max-Age', '86400');
+    return c.body(null, 204);
+  }
+  await next();
+});
+app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
+  const path = normalizePath(c.req.url);
   if (!(c.req.method === 'GET' && path === `${API_V1_PREFIX}/icons/proxy`)) {
     c.header('Cache-Control', 'private, no-store');
   }
@@ -72,13 +112,16 @@ app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   const isSafeMethod = method === 'GET' || method === 'HEAD' || method === 'OPTIONS';
   if (!isSafeMethod) {
     c.header('Vary', 'Origin, Sec-Fetch-Site');
-    const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
-    if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
-      return jsonError(c, 403, 'forbidden', 'Cross-site request blocked');
-    }
     const origin = c.req.header('Origin')?.trim();
-    if (origin && origin !== new URL(c.req.url).origin) {
-      return jsonError(c, 403, 'forbidden', 'Cross-origin request blocked');
+    const bypassCsrf = c.get('hasBearerAuth') && isExtensionOrigin(origin);
+    if (!bypassCsrf) {
+      const secFetchSite = c.req.header('Sec-Fetch-Site')?.trim().toLowerCase();
+      if (secFetchSite && secFetchSite !== 'same-origin' && secFetchSite !== 'none') {
+        return jsonError(c, 403, 'forbidden', 'Cross-site request blocked');
+      }
+      if (origin && origin !== new URL(c.req.url).origin) {
+        return jsonError(c, 403, 'forbidden', 'Cross-origin request blocked');
+      }
     }
   }
   await next();
@@ -89,9 +132,17 @@ app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
   await next();
 });
 app.use(`${API_V1_PREFIX}/*`, async (c, next) => {
-  const path = new URL(c.req.url).pathname.replace(/\/$/, '');
+  const method = c.req.method.toUpperCase();
+  const path = normalizePath(c.req.url);
+  if (c.get('authMethod') === 'token') {
+    if (!isExtensionTokenAllowed(method, path)) {
+      return jsonError(c, 403, 'forbidden', 'Extension token is not permitted for this endpoint');
+    }
+    await next();
+    return;
+  }
   const publicRead =
-    c.req.method === 'GET' &&
+    method === 'GET' &&
     ['snapshot', 'icons/proxy'].some((route) => path === `${API_V1_PREFIX}/${route}`);
   if (publicRead) {
     await next();
@@ -110,6 +161,8 @@ app.route(API_V1_PREFIX, api);
 app.notFound((c) => jsonError(c, 404, 'not_found', 'Not found'));
 
 app.onError((error, c) => {
+  applyExtensionCorsHeaders(c);
+
   if (error instanceof ZodError) {
     return jsonError(c, 400, 'validation_error', zodErrorMessage(error));
   }

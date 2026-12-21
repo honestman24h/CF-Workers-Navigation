@@ -1,11 +1,13 @@
 import type { ApiErrorShape } from '../errors';
 
 import type {
+  ApiToken,
   AuthSession,
   Bookmark,
   BookmarkInput,
   Category,
   CategoryInput,
+  CreateApiTokenResponse,
   FaviconPreview,
   MetadataPreview,
   Settings,
@@ -62,6 +64,9 @@ export interface ApiClient {
   getAuthSessions(signal?: AbortSignal): Promise<AuthSession[]>;
   revokeAuthSession(id: string): Promise<void>;
   revokeOtherAuthSessions(): Promise<void>;
+  getApiTokens(signal?: AbortSignal): Promise<ApiToken[]>;
+  createApiToken(name: string): Promise<CreateApiTokenResponse>;
+  revokeApiToken(id: string): Promise<void>;
   getSnapshot(signal?: AbortSignal): Promise<SnapshotPayload>;
   createCategory(input: CategoryInput): Promise<Category>;
   updateCategory(id: number, input: Partial<CategoryInput>): Promise<Category>;
@@ -101,6 +106,20 @@ export function createApiClient(options: ClientOptions): ApiClient {
     },
     revokeOtherAuthSessions() {
       return request<void>(options, ENDPOINTS.authSessions, { method: 'DELETE' });
+    },
+    getApiTokens(signal) {
+      return request<ApiToken[]>(options, ENDPOINTS.authTokens, { signal });
+    },
+    createApiToken(name) {
+      return request<CreateApiTokenResponse>(options, ENDPOINTS.authTokens, {
+        method: 'POST',
+        body: JSON.stringify({ name }),
+      });
+    },
+    revokeApiToken(id) {
+      return request<void>(options, `${ENDPOINTS.authTokens}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
     },
     getSnapshot(signal) {
       return request<SnapshotPayload>(options, ENDPOINTS.snapshot, { signal });

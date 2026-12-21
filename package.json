@@ -7,6 +7,7 @@
   "type": "module",
   "scripts": {
     "build": "vite build --config vite.web.config.ts",
+    "build:extension": "node scripts/build-extension.mjs",
     "cf:typegen": "wrangler types src/worker/bindings.d.ts --include-runtime false",
     "cf:types:check": "wrangler types src/worker/bindings.d.ts --include-runtime false --check",
     "check": "pnpm run fmt:check && pnpm run lint && pnpm run cf:types:check && pnpm run typecheck && pnpm run test",
@@ -26,7 +27,8 @@
     "test:unit": "vitest run --config vitest.unit.config.ts",
     "test:watch": "vitest --config vitest.unit.config.ts",
     "test:worker": "vitest run --config vitest.worker.config.ts",
-    "typecheck": "concurrently --max-processes 2 --kill-others-on-fail --success all --names shared,worker,web,test \"pnpm run typecheck:shared\" \"pnpm run typecheck:worker\" \"pnpm run typecheck:web\" \"pnpm run typecheck:test\"",
+    "typecheck": "concurrently --max-processes 2 --kill-others-on-fail --success all --names shared,worker,web,extension,test \"pnpm run typecheck:shared\" \"pnpm run typecheck:worker\" \"pnpm run typecheck:web\" \"pnpm run typecheck:extension\" \"pnpm run typecheck:test\"",
+    "typecheck:extension": "tsc -p tsconfig.extension.json --noEmit",
     "typecheck:shared": "tsc -p tsconfig.shared.json --noEmit",
     "typecheck:test": "tsc -p test/tsconfig.json --noEmit",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",

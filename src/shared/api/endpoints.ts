@@ -5,6 +5,7 @@ export const ENDPOINTS = {
   authLogout: `${API_V1_PREFIX}/auth/logout`,
   authMe: `${API_V1_PREFIX}/auth/me`,
   authSessions: `${API_V1_PREFIX}/auth/sessions`,
+  authTokens: `${API_V1_PREFIX}/auth/tokens`,
   snapshot: `${API_V1_PREFIX}/snapshot`,
   bookmarks: `${API_V1_PREFIX}/bookmarks`,
   bookmarksReorder: `${API_V1_PREFIX}/bookmarks/reorder`,
