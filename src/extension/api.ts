@@ -102,8 +102,19 @@ export async function verifyConnection(
 export async function submitBookmark(
   env: RequestEnv,
   config: ExtensionConfig,
-  input: Pick<BookmarkInput, 'title' | 'url'>,
+  input: Pick<BookmarkInput, 'title' | 'url' | 'description' | 'iconUrl'>,
 ): Promise<ApiCallResult<Bookmark>> {
+  const payload: Record<string, string> = {
+    title: input.title,
+    url: input.url,
+  };
+  if (typeof input.description === 'string' && input.description.length > 0) {
+    payload.description = input.description;
+  }
+  if (typeof input.iconUrl === 'string' && input.iconUrl.length > 0) {
+    payload.iconUrl = input.iconUrl;
+  }
+
   let response: Response;
   try {
     response = await fetchWithTimeout(env, joinUrl(config.siteUrl, ENDPOINTS.bookmarks), {
@@ -112,10 +123,7 @@ export async function submitBookmark(
         Authorization: `Bearer ${config.token}`,
         'Content-Type': 'application/json',
       },
-      body: JSON.stringify({
-        title: input.title,
-        url: input.url,
-      }),
+      body: JSON.stringify(payload),
     });
   } catch {
     return {
@@ -159,7 +167,7 @@ export async function submitBookmark(
       ok: false,
       status: 400,
       code: shape.error?.code ?? 'validation_error',
-      message: shape.error?.message || '标题或网址格式无效，请检查后重试',
+      message: shape.error?.message || '标题、网址、描述或图标地址格式无效，请检查后重试',
     };
   }
 

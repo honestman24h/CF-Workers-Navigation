@@ -55,7 +55,7 @@ describe('extension build artifacts and MV3 manifest contract', () => {
         manifest_version: 3,
         name: 'HonestMan Nav快速添加',
         version: pkg.version,
-        permissions: ['activeTab', 'storage'],
+        permissions: ['activeTab', 'storage', 'scripting'],
         action: {
           default_title: 'HonestMan Nav快速添加',
           default_popup: 'popup.html',
@@ -78,7 +78,7 @@ describe('extension build artifacts and MV3 manifest contract', () => {
         manifest_version: 3,
         name: 'HonestMan Nav快速添加',
         version: pkg.version,
-        permissions: ['activeTab', 'storage'],
+        permissions: ['activeTab', 'storage', 'scripting'],
         action: {
           default_title: 'HonestMan Nav快速添加',
           default_popup: 'popup.html',

@@ -1,6 +1,10 @@
 import type { Bookmark } from '@shared/api/types';
 
-import type { ExtensionConfig, ExtensionEnvironment } from '../../../src/extension/browser';
+import type {
+  ActiveTabInfo,
+  ExtensionConfig,
+  ExtensionEnvironment,
+} from '../../../src/extension/browser';
 
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -41,7 +45,7 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
 
 function createFakeEnv(options?: {
   initialConfig?: ExtensionConfig | null;
-  activeTab?: { title?: string; url?: string } | null;
+  activeTab?: ActiveTabInfo | null;
   fetchHandler?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }) {
   let storedConfig: ExtensionConfig | null = options?.initialConfig ?? null;
@@ -98,12 +102,21 @@ function isVisible(element: HTMLElement | null): boolean {
   return true;
 }
 
-function getInputByLabel(labelText: string): HTMLInputElement {
+function getFieldByLabel<T extends HTMLInputElement | HTMLTextAreaElement = HTMLInputElement>(
+  labelText: string,
+): T {
   const label = [...document.querySelectorAll<HTMLLabelElement>('label')].find(
     (el) => el.textContent?.trim() === labelText,
   );
   if (!label?.htmlFor) throw new Error(`Missing label: ${labelText}`);
-  return document.getElementById(label.htmlFor) as HTMLInputElement;
+  return document.getElementById(label.htmlFor) as T;
+}
+
+function getIconPreviewImage(): HTMLImageElement {
+  const iconInput = getFieldByLabel('图标地址（可选）');
+  const img = iconInput.parentElement?.querySelector<HTMLImageElement>('img');
+  if (!img) throw new Error('Missing icon preview image');
+  return img;
 }
 
 function getButton(name: string): HTMLButtonElement {
@@ -114,13 +127,18 @@ function getButton(name: string): HTMLButtonElement {
   return match;
 }
 
-function setInputValue(input: HTMLInputElement, value: string) {
+function setFieldValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
 function submitForm(form: HTMLFormElement) {
   form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+}
+
+/** 模拟浏览器 scripting.executeScript 对函数源码的序列化独立执行，验证零外部闭包依赖。 */
+function runSerializedInjection(func: () => unknown): unknown {
+  return (new Function(`return (${func.toString()})();`) as () => unknown)();
 }
 
 describe('HonestMan Nav快速添加 Popup', () => {
@@ -160,17 +178,17 @@ describe('HonestMan Nav快速添加 Popup', () => {
 
     await mountPopup(document, env);
 
-    const siteInput = getInputByLabel('导航站地址');
-    const tokenInput = getInputByLabel('扩展令牌');
-    const titleInput = getInputByLabel('标题');
-    const urlInput = getInputByLabel('网址');
+    const siteInput = getFieldByLabel('导航站地址');
+    const tokenInput = getFieldByLabel('扩展令牌');
+    const titleInput = getFieldByLabel('标题');
+    const urlInput = getFieldByLabel('网址');
     expect(isVisible(siteInput)).toBe(true);
     expect(isVisible(titleInput)).toBe(false);
     expect(document.activeElement).toBe(siteInput);
     expect(fetchMock).not.toHaveBeenCalled();
 
-    setInputValue(siteInput, 'https://nav.example.com/settings/');
-    setInputValue(tokenInput, 'hmn_bad_token');
+    setFieldValue(siteInput, 'https://nav.example.com/settings/');
+    setFieldValue(tokenInput, 'hmn_bad_token');
     submitForm(siteInput.form!);
     await flushMicrotasks();
 
@@ -198,7 +216,7 @@ describe('HonestMan Nav快速添加 Popup', () => {
 
     // 修正后校验通过并持久化归一化后的站点地址
     mode = 'ok';
-    setInputValue(tokenInput, 'hmn_valid_token');
+    setFieldValue(tokenInput, 'hmn_valid_token');
     submitForm(siteInput.form!);
     await flushMicrotasks();
 
@@ -222,16 +240,23 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(tokenInput.value).toBe('');
   });
 
-  it('普通 http(s) 页面零预请求打开并自动聚焦填充，提交至未分类后展示成功提示并在约 1.2 秒后自动关闭', async () => {
+  it('普通 http(s) 页面零预请求打开并自动回填标题、网址、描述与图标，提交至未分类后展示成功提示并在约 1.2 秒后自动关闭', async () => {
     vi.useFakeTimers();
     const { env, fetchMock, closeWindow } = createFakeEnv({
       initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
-      activeTab: { title: 'Cloudflare Workers', url: 'https://workers.cloudflare.com/' },
+      activeTab: {
+        title: 'Cloudflare Workers',
+        url: 'https://workers.cloudflare.com/',
+        description: 'Build serverless applications on Cloudflare global network.',
+        iconUrl: 'https://workers.cloudflare.com/favicon.svg',
+      },
       fetchHandler: async () =>
         jsonResponse(
           makeBookmark({
             title: 'Cloudflare Workers - Docs',
             url: 'https://workers.cloudflare.com/',
+            description: 'Build serverless applications on Cloudflare global network.',
+            iconUrl: 'https://workers.cloudflare.com/favicon.svg',
           }),
           201,
         ),
@@ -241,13 +266,27 @@ describe('HonestMan Nav快速添加 Popup', () => {
 
     // 打开弹窗绝不发起预请求且自动聚焦标题输入框支持回车提交
     expect(fetchMock).not.toHaveBeenCalled();
-    const titleInput = getInputByLabel('标题');
-    const urlInput = getInputByLabel('网址');
+    const titleInput = getFieldByLabel('标题');
+    const urlInput = getFieldByLabel('网址');
+    const descriptionInput = getFieldByLabel<HTMLTextAreaElement>('描述（可选）');
+    const iconInput = getFieldByLabel('图标地址（可选）');
+    const iconPreviewImg = getIconPreviewImage();
+
     expect(titleInput.value).toBe('Cloudflare Workers');
     expect(urlInput.value).toBe('https://workers.cloudflare.com/');
+    expect(descriptionInput.value).toBe(
+      'Build serverless applications on Cloudflare global network.',
+    );
+    expect(iconInput.value).toBe('https://workers.cloudflare.com/favicon.svg');
+    expect(iconPreviewImg.getAttribute('src')).toBe('https://workers.cloudflare.com/favicon.svg');
+    expect(iconPreviewImg.getAttribute('referrerpolicy')).toBe('no-referrer');
+    // 图片尚未加载完成前保持隐藏，触发 load 后显示
+    expect(iconPreviewImg.hidden).toBe(true);
+    iconPreviewImg.dispatchEvent(new Event('load'));
+    expect(iconPreviewImg.hidden).toBe(false);
     expect(document.activeElement).toBe(titleInput);
 
-    setInputValue(titleInput, 'Cloudflare Workers - Docs');
+    setFieldValue(titleInput, 'Cloudflare Workers - Docs');
     submitForm(titleInput.form!);
     await flushMicrotasks();
 
@@ -260,6 +299,8 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(JSON.parse(String(requestInit?.body))).toEqual({
       title: 'Cloudflare Workers - Docs',
       url: 'https://workers.cloudflare.com/',
+      description: 'Build serverless applications on Cloudflare global network.',
+      iconUrl: 'https://workers.cloudflare.com/favicon.svg',
     });
 
     const siteLink = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(
@@ -273,6 +314,65 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(closeWindow).not.toHaveBeenCalled();
     vi.advanceTimersByTime(150);
     expect(closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('校验超长标题与非法图标地址、防止失败图标被空格输入复显，并允许留空描述与图标沿用默认策略', async () => {
+    const longTabTitle = 'A'.repeat(230);
+    const { env, fetchMock } = createFakeEnv({
+      initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
+      activeTab: {
+        title: longTabTitle,
+        url: 'https://example.com/',
+        description: 'Initial desc',
+        iconUrl: 'https://example.com/broken.png',
+      },
+      fetchHandler: async () => jsonResponse(makeBookmark(), 201),
+    });
+
+    await mountPopup(document, env);
+
+    const titleInput = getFieldByLabel('标题');
+    const descriptionInput = getFieldByLabel<HTMLTextAreaElement>('描述（可选）');
+    const iconInput = getFieldByLabel('图标地址（可选）');
+    const iconPreviewImg = getIconPreviewImage();
+
+    // 自动回填的超长标题被安全截断至 <= 200 字符
+    expect(titleInput.value.length).toBeLessThanOrEqual(200);
+
+    // 图标加载失败后隐藏，首尾再输入空白触发 input 时绝不复显破损图
+    iconPreviewImg.dispatchEvent(new Event('error'));
+    expect(iconPreviewImg.hidden).toBe(true);
+    setFieldValue(iconInput, '  https://example.com/broken.png  ');
+    expect(iconPreviewImg.hidden).toBe(true);
+
+    // 手动输入超过 200 字符标题时前端校验拦截
+    setFieldValue(titleInput, 'B'.repeat(201));
+    submitForm(titleInput.form!);
+    await flushMicrotasks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('标题长度不能超过 200 字符');
+
+    // 输入非 http(s) 图标地址时隐藏预览并拦截提交
+    setFieldValue(titleInput, 'Example');
+    setFieldValue(iconInput, 'javascript:alert(1)');
+    expect(iconPreviewImg.hidden).toBe(true);
+    expect(iconPreviewImg.getAttribute('src')).toBeNull();
+    submitForm(iconInput.form!);
+    await flushMicrotasks();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain('合法的 http(s) 图标地址');
+
+    // 清空描述与图标后提交，载荷省略这两个字段以沿用后端默认策略
+    setFieldValue(descriptionInput, '   ');
+    setFieldValue(iconInput, '');
+    submitForm(iconInput.form!);
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      title: 'Example',
+      url: 'https://example.com/',
+    });
   });
 
   it('成功提示期间移动光标或交互取消自动关闭，按 Esc 立即关闭弹窗', async () => {
@@ -293,7 +393,7 @@ describe('HonestMan Nav快速添加 Popup', () => {
 
     await mountPopup(document, env);
 
-    const titleInput = getInputByLabel('标题');
+    const titleInput = getFieldByLabel('标题');
     // 网页标题为空时回退至主机名
     expect(titleInput.value).toBe('docs.example.com');
 
@@ -341,8 +441,8 @@ describe('HonestMan Nav快速添加 Popup', () => {
     });
 
     await mountPopup(document, env);
-    const titleInput = getInputByLabel('标题');
-    const urlInput = getInputByLabel('网址');
+    const titleInput = getFieldByLabel('标题');
+    const urlInput = getFieldByLabel('网址');
     const addForm = titleInput.form!;
 
     // 409 重复
@@ -378,7 +478,7 @@ describe('HonestMan Nav快速添加 Popup', () => {
     const reconfigBtn = getButton('前往重新配置');
     expect(isVisible(reconfigBtn)).toBe(true);
     reconfigBtn.click();
-    expect(isVisible(getInputByLabel('导航站地址'))).toBe(true);
+    expect(isVisible(getFieldByLabel('导航站地址'))).toBe(true);
   });
 
   it('非 http(s) 页面留空并聚焦网址输入框，允许用户手动粘贴合法 http(s) 网址后提交', async () => {
@@ -398,15 +498,15 @@ describe('HonestMan Nav快速添加 Popup', () => {
 
     await mountPopup(document, env);
 
-    const titleInput = getInputByLabel('标题');
-    const urlInput = getInputByLabel('网址');
+    const titleInput = getFieldByLabel('标题');
+    const urlInput = getFieldByLabel('网址');
     expect(titleInput.value).toBe('');
     expect(urlInput.value).toBe('');
     expect(document.activeElement).toBe(urlInput);
     expect(document.body.textContent).toContain('无法自动读取当前页面');
 
-    setInputValue(titleInput, '手动收藏');
-    setInputValue(urlInput, 'https://manual.example.com/article');
+    setFieldValue(titleInput, '手动收藏');
+    setFieldValue(urlInput, 'https://manual.example.com/article');
     submitForm(titleInput.form!);
     await flushMicrotasks();
 
@@ -421,90 +521,214 @@ describe('HonestMan Nav快速添加 Popup', () => {
     expect(isVisible(siteLink)).toBe(true);
   });
 
-  it('浏览器适配层同时兼容 Firefox Promise-only browser.*（拒绝额外回调参数）与 Chromium 回调式 chrome.*', async () => {
-    // 1. Firefox: browser.* 仅接受单参数并返回 Promise，若传入回调会抛 TypeError
-    const firefoxStore: Record<string, unknown> = {};
-    (globalThis as Record<string, unknown>).browser = {
-      tabs: {
-        query(...args: unknown[]) {
-          if (args.length !== 1) throw new TypeError('Incorrect argument types for tabs.query');
-          return Promise.resolve([{ title: 'Mozilla', url: 'https://www.mozilla.org/' }]);
-        },
-      },
-      storage: {
-        local: {
-          get(...args: unknown[]) {
-            if (args.length !== 1) throw new TypeError('Incorrect argument types for storage.get');
-            const key = String(args[0]);
-            return Promise.resolve({ [key]: firefoxStore[key] });
-          },
-          set(...args: unknown[]) {
-            if (args.length !== 1) throw new TypeError('Incorrect argument types for storage.set');
-            Object.assign(firefoxStore, args[0] as Record<string, unknown>);
-            return Promise.resolve();
-          },
-          remove(...args: unknown[]) {
-            if (args.length !== 1)
-              throw new TypeError('Incorrect argument types for storage.remove');
-            delete firefoxStore[String(args[0])];
-            return Promise.resolve();
-          },
-        },
-      },
-    };
+  it('浏览器适配层通过公共接缝兼容 Firefox Promise-only 与 Chromium 回调式 API，并端到端序列化提取 DOM 元数据与超时降级', async () => {
+    vi.useFakeTimers();
 
-    const ffEnv = createBrowserEnvironment();
-    expect(await ffEnv.getActiveTab()).toEqual({
-      title: 'Mozilla',
-      url: 'https://www.mozilla.org/',
-    });
-    expect(await ffEnv.loadConfig()).toBeNull();
-    await ffEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_ff_token' });
-    expect(await ffEnv.loadConfig()).toEqual({
-      siteUrl: 'https://nav.example.com',
-      token: 'hmn_ff_token',
-    });
-    await ffEnv.clearConfig();
-    expect(await ffEnv.loadConfig()).toBeNull();
+    // 在当前测试文档 <head> 构造真实网页元信息，由边界桩序列化执行传入的 injection.func
+    const base = document.createElement('base');
+    base.href = 'https://docs.example.com/guide/start.html';
 
-    // 2. Chromium: chrome.* 回调风格 API
-    delete (globalThis as Record<string, unknown>).browser;
-    const chromeStore: Record<string, unknown> = {};
-    (globalThis as Record<string, unknown>).chrome = {
-      runtime: {},
-      tabs: {
-        query(_query: unknown, cb: (tabs: unknown[]) => void) {
-          cb([{ title: 'Chromium', url: 'https://www.chromium.org/' }]);
-        },
-      },
-      storage: {
-        local: {
-          get(key: string, cb: (items: Record<string, unknown>) => void) {
-            cb({ [key]: chromeStore[key] });
-          },
-          set(items: Record<string, unknown>, cb: () => void) {
-            Object.assign(chromeStore, items);
-            cb();
-          },
-          remove(key: string, cb: () => void) {
-            delete chromeStore[key];
-            cb();
-          },
-        },
-      },
-    };
+    const ogTitle = document.createElement('meta');
+    ogTitle.setAttribute('property', 'og:title');
+    ogTitle.setAttribute('content', 'Example Docs Guide');
 
-    const crEnv = createBrowserEnvironment();
-    expect(await crEnv.getActiveTab()).toEqual({
-      title: 'Chromium',
-      url: 'https://www.chromium.org/',
-    });
-    await crEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_cr_token' });
-    expect(await crEnv.loadConfig()).toEqual({
-      siteUrl: 'https://nav.example.com',
-      token: 'hmn_cr_token',
-    });
-    await crEnv.clearConfig();
-    expect(await crEnv.loadConfig()).toBeNull();
+    const metaDesc = document.createElement('meta');
+    metaDesc.setAttribute('name', 'description');
+    metaDesc.setAttribute('content', 'Fallback meta description');
+
+    const ogDesc = document.createElement('meta');
+    ogDesc.setAttribute('property', 'og:description');
+    ogDesc.setAttribute('content', '  Open Graph\t描述信息\n多行内容  ');
+
+    const maskIcon = document.createElement('link');
+    maskIcon.setAttribute('rel', 'mask-icon');
+    maskIcon.setAttribute('href', '/safari-pinned-tab.svg');
+
+    const dataIcon = document.createElement('link');
+    dataIcon.setAttribute('rel', 'icon');
+    dataIcon.setAttribute('href', 'data:image/svg+xml,<svg/>');
+
+    const appleIcon = document.createElement('link');
+    appleIcon.setAttribute('rel', 'apple-touch-icon');
+    appleIcon.setAttribute('href', '/apple-touch.png');
+
+    const stdIcon = document.createElement('link');
+    stdIcon.setAttribute('rel', 'shortcut icon');
+    stdIcon.setAttribute('href', '../assets/favicon.svg');
+
+    document.head.append(base, ogTitle, metaDesc, ogDesc, maskIcon, dataIcon, appleIcon, stdIcon);
+
+    try {
+      // 1. Firefox: browser.* 仅接受单参数并返回 Promise，且需传递 injectImmediately: true
+      const firefoxStore: Record<string, unknown> = {};
+      (globalThis as Record<string, unknown>).browser = {
+        tabs: {
+          query(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Incorrect argument types for tabs.query');
+            return Promise.resolve([
+              {
+                id: 7,
+                title: 'https://docs.example.com/guide/start.html',
+                url: 'https://docs.example.com/guide/start.html',
+                favIconUrl: 'https://docs.example.com/fallback.ico',
+              },
+            ]);
+          },
+        },
+        scripting: {
+          executeScript(...args: unknown[]) {
+            if (args.length !== 1) {
+              throw new TypeError('Incorrect argument types for scripting.executeScript');
+            }
+            const injection = args[0] as {
+              target: { tabId: number };
+              func: () => unknown;
+              injectImmediately?: boolean;
+            };
+            expect(injection.target).toEqual({ tabId: 7 });
+            expect(injection.injectImmediately).toBe(true);
+            return Promise.resolve([{ result: runSerializedInjection(injection.func) }]);
+          },
+        },
+        storage: {
+          local: {
+            get(...args: unknown[]) {
+              if (args.length !== 1)
+                throw new TypeError('Incorrect argument types for storage.get');
+              const key = String(args[0]);
+              return Promise.resolve({ [key]: firefoxStore[key] });
+            },
+            set(...args: unknown[]) {
+              if (args.length !== 1)
+                throw new TypeError('Incorrect argument types for storage.set');
+              Object.assign(firefoxStore, args[0] as Record<string, unknown>);
+              return Promise.resolve();
+            },
+            remove(...args: unknown[]) {
+              if (args.length !== 1)
+                throw new TypeError('Incorrect argument types for storage.remove');
+              delete firefoxStore[String(args[0])];
+              return Promise.resolve();
+            },
+          },
+        },
+      };
+
+      const ffEnv = createBrowserEnvironment();
+      expect(await ffEnv.getActiveTab()).toEqual({
+        title: 'Example Docs Guide',
+        url: 'https://docs.example.com/guide/start.html',
+        description: 'Open Graph 描述信息 多行内容',
+        iconUrl: 'https://docs.example.com/assets/favicon.svg',
+      });
+      expect(await ffEnv.loadConfig()).toBeNull();
+      await ffEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_ff_token' });
+      expect(await ffEnv.loadConfig()).toEqual({
+        siteUrl: 'https://nav.example.com',
+        token: 'hmn_ff_token',
+      });
+      await ffEnv.clearConfig();
+      expect(await ffEnv.loadConfig()).toBeNull();
+
+      // 移除页面图标与元标题，验证 Chromium 下 DOM 无图标时回退 favIconUrl、抛错降级与超时降级
+      ogTitle.remove();
+      appleIcon.remove();
+      stdIcon.remove();
+      document.title = '';
+
+      delete (globalThis as Record<string, unknown>).browser;
+      const chromeStore: Record<string, unknown> = {};
+      let scriptingMode: 'run' | 'throw' | 'hang' = 'run';
+      (globalThis as Record<string, unknown>).chrome = {
+        runtime: {},
+        tabs: {
+          query(_query: unknown, cb: (tabs: unknown[]) => void) {
+            cb([
+              {
+                id: 9,
+                title: 'C'.repeat(230),
+                url: 'https://www.chromium.org/',
+                favIconUrl: 'https://www.chromium.org/favicon.ico',
+              },
+            ]);
+          },
+        },
+        scripting: {
+          executeScript(
+            injection: {
+              target: { tabId: number };
+              func: () => unknown;
+              injectImmediately?: boolean;
+            },
+            cb: (results: Array<{ result?: unknown }>) => void,
+          ) {
+            expect(injection.injectImmediately).toBe(true);
+            if (scriptingMode === 'throw') {
+              throw new Error('Cannot access contents of url');
+            }
+            if (scriptingMode === 'hang') {
+              return;
+            }
+            cb([{ result: runSerializedInjection(injection.func) }]);
+          },
+        },
+        storage: {
+          local: {
+            get(key: string, cb: (items: Record<string, unknown>) => void) {
+              cb({ [key]: chromeStore[key] });
+            },
+            set(items: Record<string, unknown>, cb: () => void) {
+              Object.assign(chromeStore, items);
+              cb();
+            },
+            remove(key: string, cb: () => void) {
+              delete chromeStore[key];
+              cb();
+            },
+          },
+        },
+      };
+
+      const crEnv = createBrowserEnvironment();
+      // DOM 无图标时回退至合法 tab.favIconUrl，且超长 tab.title 被截断至 200 字符
+      const crTab = await crEnv.getActiveTab();
+      expect(crTab?.url).toBe('https://www.chromium.org/');
+      expect(crTab?.description).toBe('Open Graph 描述信息 多行内容');
+      expect(crTab?.iconUrl).toBe('https://www.chromium.org/favicon.ico');
+      expect(crTab?.title?.length).toBe(200);
+      expect(crTab?.title?.endsWith('...')).toBe(true);
+
+      // 受限页注入抛错时静默降级
+      scriptingMode = 'throw';
+      const fallbackOnThrow = await crEnv.getActiveTab();
+      expect(fallbackOnThrow?.description).toBeUndefined();
+      expect(fallbackOnThrow?.iconUrl).toBe('https://www.chromium.org/favicon.ico');
+
+      // 页面阻塞导致 executeScript 永不回调时，短超时自动降级不卡死弹窗
+      scriptingMode = 'hang';
+      const pendingTab = crEnv.getActiveTab();
+      await vi.advanceTimersByTimeAsync(700);
+      const fallbackOnTimeout = await pendingTab;
+      expect(fallbackOnTimeout?.url).toBe('https://www.chromium.org/');
+      expect(fallbackOnTimeout?.description).toBeUndefined();
+      expect(fallbackOnTimeout?.iconUrl).toBe('https://www.chromium.org/favicon.ico');
+
+      await crEnv.saveConfig({ siteUrl: 'https://nav.example.com', token: 'hmn_cr_token' });
+      expect(await crEnv.loadConfig()).toEqual({
+        siteUrl: 'https://nav.example.com',
+        token: 'hmn_cr_token',
+      });
+      await crEnv.clearConfig();
+      expect(await crEnv.loadConfig()).toBeNull();
+    } finally {
+      base.remove();
+      ogTitle.remove();
+      metaDesc.remove();
+      ogDesc.remove();
+      maskIcon.remove();
+      dataIcon.remove();
+      appleIcon.remove();
+      stdIcon.remove();
+    }
   });
 });

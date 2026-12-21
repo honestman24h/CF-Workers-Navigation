@@ -5,6 +5,14 @@ import { isHttpUrl, normalizeSiteOrigin } from '@shared/url';
 import { submitBookmark, verifyConnection } from './api';
 
 const AUTO_CLOSE_DELAY_MS = 1200;
+const MAX_TITLE_LENGTH = 200;
+const MAX_DESCRIPTION_LENGTH = 2000;
+
+function truncateTitle(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length <= MAX_TITLE_LENGTH) return trimmed;
+  return `${trimmed.slice(0, MAX_TITLE_LENGTH - 3).trimEnd()}...`;
+}
 
 function fallbackTitleForUrl(url: string): string {
   try {
@@ -34,6 +42,12 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   const tabHint = doc.querySelector<HTMLElement>('[data-role="tab-hint"]')!;
   const titleInput = doc.querySelector<HTMLInputElement>('#bookmark-title')!;
   const urlInput = doc.querySelector<HTMLInputElement>('#bookmark-url')!;
+  const descriptionInput = doc.querySelector<HTMLTextAreaElement>('#bookmark-description')!;
+  const iconUrlInput = doc.querySelector<HTMLInputElement>('#bookmark-icon')!;
+  const iconPreviewImg = doc.querySelector<HTMLImageElement>('[data-role="icon-preview-img"]')!;
+  const iconPreviewFallback = doc.querySelector<HTMLElement>(
+    '[data-role="icon-preview-fallback"]',
+  )!;
   const addFeedbackBox = doc.querySelector<HTMLElement>('[data-role="add-feedback-box"]')!;
   const addFeedback = doc.querySelector<HTMLElement>('[data-role="add-feedback"]')!;
   const addSubmitBtn = doc.querySelector<HTMLButtonElement>('[data-role="add-submit"]')!;
@@ -113,6 +127,25 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     focusCurrentView();
   }
 
+  function syncIconPreview() {
+    const trimmed = iconUrlInput.value.trim();
+    if (trimmed && isHttpUrl(trimmed)) {
+      // 地址未变时保留当前加载/失败状态，避免因首尾输入空白而重新露出已失效的破损图标
+      if (iconPreviewImg.getAttribute('src') === trimmed) return;
+      iconPreviewImg.hidden = true;
+      iconPreviewFallback.hidden = false;
+      iconPreviewImg.src = trimmed;
+      if (iconPreviewImg.complete && iconPreviewImg.naturalWidth > 0) {
+        iconPreviewImg.hidden = false;
+        iconPreviewFallback.hidden = true;
+      }
+    } else {
+      iconPreviewImg.removeAttribute('src');
+      iconPreviewImg.hidden = true;
+      iconPreviewFallback.hidden = false;
+    }
+  }
+
   async function initActiveTab() {
     if (tabInitialized) return;
     tabInitialized = true;
@@ -120,16 +153,22 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     const rawUrl = tab?.url?.trim() ?? '';
     if (rawUrl && isHttpUrl(rawUrl)) {
       urlInput.value = rawUrl;
-      titleInput.value = tab?.title?.trim() || fallbackTitleForUrl(rawUrl);
+      titleInput.value = truncateTitle(tab?.title?.trim() || fallbackTitleForUrl(rawUrl));
+      descriptionInput.value = tab?.description?.trim() ?? '';
+      const detectedIcon = tab?.iconUrl?.trim() ?? '';
+      iconUrlInput.value = detectedIcon && isHttpUrl(detectedIcon) ? detectedIcon : '';
       tabHint.hidden = true;
       tabHint.textContent = '';
     } else {
       titleInput.value = '';
       urlInput.value = '';
+      descriptionInput.value = '';
+      iconUrlInput.value = '';
       tabHint.textContent =
-        '无法自动读取当前页面（仅支持 http/https 网页），可手动粘贴网址与标题后添加。';
+        '无法自动读取当前页面（仅支持 http/https 网页），可手动填写信息后添加。';
       tabHint.hidden = false;
     }
+    syncIconPreview();
   }
 
   function openConfigView() {
@@ -225,7 +264,21 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       showAddFeedback('请输入合法的 http(s) 网址');
       return;
     }
+    const trimmedDescription = descriptionInput.value.trim();
+    if (trimmedDescription.length > MAX_DESCRIPTION_LENGTH) {
+      showAddFeedback(`描述长度不能超过 ${MAX_DESCRIPTION_LENGTH} 字符`);
+      return;
+    }
+    const trimmedIconUrl = iconUrlInput.value.trim();
+    if (trimmedIconUrl && !isHttpUrl(trimmedIconUrl)) {
+      showAddFeedback('请输入合法的 http(s) 图标地址，或留空使用站点默认策略');
+      return;
+    }
     const trimmedTitle = titleInput.value.trim() || fallbackTitleForUrl(trimmedUrl);
+    if (trimmedTitle.length > MAX_TITLE_LENGTH) {
+      showAddFeedback(`标题长度不能超过 ${MAX_TITLE_LENGTH} 字符`);
+      return;
+    }
 
     busy = true;
     addSubmitBtn.disabled = true;
@@ -235,6 +288,8 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       const result = await submitBookmark(env, currentConfig, {
         title: trimmedTitle,
         url: trimmedUrl,
+        ...(trimmedDescription ? { description: trimmedDescription } : {}),
+        ...(trimmedIconUrl ? { iconUrl: trimmedIconUrl } : {}),
       });
       if (!result.ok) {
         showAddFeedback(result.message, { showReconfig: result.status === 401 });
@@ -273,11 +328,35 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     }
   };
 
+  const onIconPreviewLoad = () => {
+    const trimmed = iconUrlInput.value.trim();
+    if (trimmed && iconPreviewImg.getAttribute('src') === trimmed) {
+      iconPreviewImg.hidden = false;
+      iconPreviewFallback.hidden = true;
+    }
+  };
+
+  const onIconPreviewError = () => {
+    iconPreviewImg.hidden = true;
+    iconPreviewFallback.hidden = false;
+  };
+
+  const onDescriptionKeyDown = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      addForm.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    }
+  };
+
   toggleConfigBtn.addEventListener('click', onToggleConfig);
   clearConfigBtn.addEventListener('click', onClearConfig);
   openConfigBtn.addEventListener('click', onOpenConfigFromError);
   configForm.addEventListener('submit', onConfigSubmit);
   addForm.addEventListener('submit', onAddSubmit);
+  iconUrlInput.addEventListener('input', syncIconPreview);
+  iconPreviewImg.addEventListener('load', onIconPreviewLoad);
+  iconPreviewImg.addEventListener('error', onIconPreviewError);
+  descriptionInput.addEventListener('keydown', onDescriptionKeyDown);
   doc.addEventListener('keydown', onKeyDown);
   doc.body.addEventListener('pointerenter', onUserInteraction);
   doc.body.addEventListener('mouseenter', onUserInteraction);
@@ -303,6 +382,10 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     openConfigBtn.removeEventListener('click', onOpenConfigFromError);
     configForm.removeEventListener('submit', onConfigSubmit);
     addForm.removeEventListener('submit', onAddSubmit);
+    iconUrlInput.removeEventListener('input', syncIconPreview);
+    iconPreviewImg.removeEventListener('load', onIconPreviewLoad);
+    iconPreviewImg.removeEventListener('error', onIconPreviewError);
+    descriptionInput.removeEventListener('keydown', onDescriptionKeyDown);
     doc.removeEventListener('keydown', onKeyDown);
     doc.body.removeEventListener('pointerenter', onUserInteraction);
     doc.body.removeEventListener('mouseenter', onUserInteraction);

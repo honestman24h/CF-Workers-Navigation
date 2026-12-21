@@ -115,7 +115,7 @@ function createManifest(target, version) {
       default_popup: 'popup.html',
       default_icon: icons,
     },
-    permissions: ['activeTab', 'storage'],
+    permissions: ['activeTab', 'storage', 'scripting'],
     commands: {
       _execute_action: {
         suggested_key: {

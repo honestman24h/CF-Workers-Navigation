@@ -151,6 +151,46 @@ body {
   font-size: 12px;
 }
 
+.field-textarea {
+  min-height: 54px;
+  max-height: 112px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.icon-field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.icon-preview {
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+  overflow: hidden;
+}
+
+.icon-preview-img {
+  width: 18px;
+  height: 18px;
+  object-fit: contain;
+  display: block;
+}
+
+.icon-preview-fallback {
+  font-size: 13px;
+  line-height: 1;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
 .field-input::placeholder {
   color: var(--muted);
   opacity: 0.75;
@@ -310,6 +350,7 @@ body {
 @media (forced-colors: active) {
   .view-panel,
   .field-input,
+  .icon-preview,
   .btn,
   .icon-btn {
     border: 1px solid ButtonText;
