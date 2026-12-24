@@ -1,6 +1,6 @@
 {
   "name": "cf-workers-nav",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Cloudflare Workers bookmark service with a React web app",
   "license": "MIT",
