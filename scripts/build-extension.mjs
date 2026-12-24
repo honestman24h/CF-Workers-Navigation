@@ -12,8 +12,22 @@ const sharedRoot = path.join(projectRoot, 'src/shared');
 const ICON_SIZES = [16, 32, 48, 128];
 const EXTENSION_NAME = 'HonestMan Nav快速添加';
 const EXTENSION_DESCRIPTION = '一键将当前网页快速添加到自部署导航站的「未分类」。';
-const FIREFOX_GECKO_ID = 'cf-workers-nav@extension.local';
+const DEFAULT_FIREFOX_GECKO_ID = 'cf-workers-nav@honestman.net';
 const FIREFOX_MIN_VERSION = '140.0';
+const FIREFOX_ANDROID_MIN_VERSION = '142.0';
+const VALID_GECKO_ID_PATTERN =
+  /^(\{[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\}|[a-z0-9-._]+@[a-z0-9-._]+)$/i;
+
+function resolveFirefoxGeckoId(explicitId) {
+  const candidate = (explicitId ?? process.env.FIREFOX_GECKO_ID ?? '').trim();
+  const id = candidate || DEFAULT_FIREFOX_GECKO_ID;
+  if (!VALID_GECKO_ID_PATTERN.test(id)) {
+    throw new Error(
+      `Invalid FIREFOX_GECKO_ID "${id}": must be an email-style ID (e.g. nav@example.com) or a braced UUID (e.g. {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx})`,
+    );
+  }
+  return id;
+}
 
 function createCrc32Table() {
   const table = new Uint32Array(256);
@@ -100,7 +114,7 @@ function createZipBuffer(entries) {
   return Buffer.concat([...localParts, centralDir, eocd]);
 }
 
-function createManifest(target, version) {
+function createManifest(target, version, firefoxGeckoId) {
   const icons = Object.fromEntries(
     ICON_SIZES.map((size) => [String(size), `icons/icon-${size}.png`]),
   );
@@ -131,11 +145,14 @@ function createManifest(target, version) {
       ...base,
       browser_specific_settings: {
         gecko: {
-          id: FIREFOX_GECKO_ID,
+          id: firefoxGeckoId,
           strict_min_version: FIREFOX_MIN_VERSION,
           data_collection_permissions: {
             required: ['none'],
           },
+        },
+        gecko_android: {
+          strict_min_version: FIREFOX_ANDROID_MIN_VERSION,
         },
       },
     };
@@ -179,6 +196,7 @@ async function compilePopupScript() {
 
 export async function buildExtension(options = {}) {
   const outDir = options.outDir ?? path.join(projectRoot, 'dist/extension');
+  const firefoxGeckoId = resolveFirefoxGeckoId(options.firefoxGeckoId);
   const pkg = JSON.parse(readFileSync(path.join(projectRoot, 'package.json'), 'utf8'));
   const version = pkg.version;
   const popupJs = await compilePopupScript();
@@ -195,7 +213,7 @@ export async function buildExtension(options = {}) {
     mkdirSync(iconsDir, { recursive: true });
 
     const manifestJson = Buffer.from(
-      `${JSON.stringify(createManifest(target, version), null, 2)}\n`,
+      `${JSON.stringify(createManifest(target, version, firefoxGeckoId), null, 2)}\n`,
       'utf8',
     );
     const popupJsBuf = Buffer.from(popupJs, 'utf8');
@@ -228,7 +246,7 @@ export async function buildExtension(options = {}) {
     zips[target] = zipPath;
   }
 
-  return { outDir, version, zips };
+  return { outDir, version, firefoxGeckoId, zips };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -236,6 +254,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   console.log(
     `Built extension v${result.version}:\n` +
       `  Chromium: ${path.join(result.outDir, 'chromium')} (${result.zips.chromium})\n` +
-      `  Firefox:  ${path.join(result.outDir, 'firefox')} (${result.zips.firefox})`,
+      `  Firefox:  ${path.join(result.outDir, 'firefox')} (${result.zips.firefox})\n` +
+      `  Gecko ID: ${result.firefoxGeckoId}`,
   );
 }

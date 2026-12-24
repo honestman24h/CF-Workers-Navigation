@@ -90,11 +90,14 @@ describe('extension build artifacts and MV3 manifest contract', () => {
         },
         browser_specific_settings: {
           gecko: {
-            id: 'cf-workers-nav@extension.local',
+            id: 'cf-workers-nav@honestman.net',
             strict_min_version: '140.0',
             data_collection_permissions: {
               required: ['none'],
             },
+          },
+          gecko_android: {
+            strict_min_version: '142.0',
           },
         },
       });
@@ -102,6 +105,39 @@ describe('extension build artifacts and MV3 manifest contract', () => {
       expect(firefoxManifest).not.toHaveProperty('optional_host_permissions');
       expect(firefoxManifest).not.toHaveProperty('background');
     } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  });
+
+  it('supports overriding Firefox gecko.id via option or FIREFOX_GECKO_ID env var and rejects invalid IDs', async () => {
+    const outDir = mkdtempSync(path.join(tmpdir(), 'hmn-ext-build-id-'));
+    const previousEnvId = process.env.FIREFOX_GECKO_ID;
+    try {
+      const uuidId = '{11111111-2222-4333-8444-555555555555}';
+      const fromOption = await buildExtension({ outDir, firefoxGeckoId: uuidId });
+      expect(fromOption.firefoxGeckoId).toBe(uuidId);
+      const manifestFromOption = JSON.parse(
+        readFileSync(path.join(outDir, 'firefox/manifest.json'), 'utf8'),
+      ) as { browser_specific_settings: { gecko: { id: string } } };
+      expect(manifestFromOption.browser_specific_settings.gecko.id).toBe(uuidId);
+
+      process.env.FIREFOX_GECKO_ID = 'custom-nav@example.com';
+      const fromEnv = await buildExtension({ outDir });
+      expect(fromEnv.firefoxGeckoId).toBe('custom-nav@example.com');
+      const manifestFromEnv = JSON.parse(
+        readFileSync(path.join(outDir, 'firefox/manifest.json'), 'utf8'),
+      ) as { browser_specific_settings: { gecko: { id: string } } };
+      expect(manifestFromEnv.browser_specific_settings.gecko.id).toBe('custom-nav@example.com');
+
+      await expect(
+        buildExtension({ outDir, firefoxGeckoId: 'not-a-valid-gecko-id' }),
+      ).rejects.toThrow(/Invalid FIREFOX_GECKO_ID/);
+    } finally {
+      if (previousEnvId === undefined) {
+        delete process.env.FIREFOX_GECKO_ID;
+      } else {
+        process.env.FIREFOX_GECKO_ID = previousEnvId;
+      }
       rmSync(outDir, { recursive: true, force: true });
     }
   });

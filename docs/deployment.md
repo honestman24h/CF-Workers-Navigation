@@ -85,7 +85,7 @@ pnpm build:extension
 2. **Chromium 系浏览器（Chrome / Edge / Brave 等）**：打开 `chrome://extensions`（或 `edge://extensions`），开启「开发者模式」，点击「加载已解压的扩展程序」并选择 `dist/extension/chromium`。
 3. **Firefox 桌面版**：
    - **临时调试**：打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件…」，选择 `dist/extension/firefox/manifest.json`（注意：正式版 Firefox 重启后会移除未签名的临时扩展）。
-   - **长期持久化使用（AMO Unlisted 自签名）**：在 [Mozilla Add-ons Developer Hub](https://addons.mozilla.org/developers/) 免费上传 `dist/extension/honestman-nav-quick-add-firefox.zip`，分发渠道选择「自行分发（On your own / Unlisted）」即可由 Mozilla 自动签名并下载持久化 `.xpi` 文件安装。清单已预设固定 `gecko.id`（`cf-workers-nav@extension.local`）、`strict_min_version: "140.0"` 与 `data_collection_permissions.required: ["none"]`，提交签名后请勿更改该 ID。
+   - **长期持久化使用（AMO Unlisted 自签名）**：在 [Mozilla Add-ons Developer Hub](https://addons.mozilla.org/developers/) 免费上传 `dist/extension/honestman-nav-quick-add-firefox.zip`，分发渠道选择「自行分发（On your own / Unlisted）」即可由 Mozilla 自动签名并下载持久化 `.xpi` 文件安装。清单默认 `gecko.id` 为 `cf-workers-nav@honestman.net`、`gecko.strict_min_version: "140.0"`、`gecko_android.strict_min_version: "142.0"`、`data_collection_permissions.required: ["none"]`；若 AMO 提示附加组件 ID 重复，构建时可通过环境变量指定你自己的唯一 ID（如 `FIREFOX_GECKO_ID="{你的UUID}" pnpm build:extension` 或 `FIREFOX_GECKO_ID="nav@你的域名" pnpm build:extension`），提交签名后后续升级请保持该 ID 不变并递增 `package.json` 版本号。
 4. **首次配对**：点击工具栏「HonestMan Nav快速添加」图标（或按默认快捷键 `Alt+Shift+D`），填入导航站地址与扩展令牌，验证通过后即可零等待一键添加到「未分类」。配置仅保存在当前浏览器本机 `storage.local`，不会同步至浏览器云端。
 
 ## GitHub Actions 自动部署
