@@ -12,6 +12,7 @@ export * from './api/endpoints';
 export * from './api/client';
 export * from './bookmarks';
 export * from './errors';
+export * from './extension-config';
 export * from './navigation';
 export * from './settings';
 export * from './theme';

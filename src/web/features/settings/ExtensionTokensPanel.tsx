@@ -1,5 +1,6 @@
 import type { ApiToken, CreateApiTokenResponse } from '@shared/api/types';
 
+import { formatExtensionConnectionBundle } from '@shared';
 import { Check, Copy, KeyRound, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -28,8 +29,13 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
   const [name, setName] = useState('');
   const [creating, setCreating] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
-  const [createdSecret, setCreatedSecret] = useState<CreateApiTokenResponse | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [createdSecretState, setCreatedSecretState] = useState<{
+    secret: CreateApiTokenResponse;
+    copiedMode: 'config' | 'token' | null;
+  } | null>(null);
+
+  const createdSecret = createdSecretState?.secret ?? null;
+  const copiedMode = createdSecretState?.copiedMode ?? null;
 
   useEffect(() => {
     mountedRef.current = true;
@@ -84,7 +90,6 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
     }
     setCreating(true);
     setError(null);
-    setCopied(false);
     try {
       const created = await api.createApiToken(trimmed);
       if (!mountedRef.current) return;
@@ -92,7 +97,7 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
       refreshControllerRef.current?.abort();
       requestSeqRef.current += 1;
       setLoading(false);
-      setCreatedSecret(created);
+      setCreatedSecretState({ secret: created, copiedMode: null });
       setName('');
       setTokens((prev) => [created.item, ...prev.filter((item) => item.id !== created.item.id)]);
       pushToast('已创建扩展令牌，请立即复制保存', 'success');
@@ -108,12 +113,39 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
     }
   }
 
-  async function handleCopy() {
+  async function handleCopyConfig() {
     if (!createdSecret) return;
+    const targetId = createdSecret.item.id;
+    const bundle = formatExtensionConnectionBundle({
+      siteUrl: window.location.origin,
+      token: createdSecret.token,
+    });
+    if (!bundle) {
+      pushToast('当前页面地址无效，请改用「复制令牌」并手动填写导航站地址', 'error');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(bundle);
+      if (!mountedRef.current) return;
+      setCreatedSecretState((current) =>
+        current?.secret.item.id === targetId ? { ...current, copiedMode: 'config' } : current,
+      );
+      pushToast('已复制扩展配置，粘贴到扩展任意输入框即可自动填入', 'success');
+    } catch {
+      if (!mountedRef.current) return;
+      pushToast('复制失败，请手动复制或改用「复制令牌」', 'error');
+    }
+  }
+
+  async function handleCopyToken() {
+    if (!createdSecret) return;
+    const targetId = createdSecret.item.id;
     try {
       await navigator.clipboard.writeText(createdSecret.token);
       if (!mountedRef.current) return;
-      setCopied(true);
+      setCreatedSecretState((current) =>
+        current?.secret.item.id === targetId ? { ...current, copiedMode: 'token' } : current,
+      );
       pushToast('已复制扩展令牌', 'success');
     } catch {
       if (!mountedRef.current) return;
@@ -128,7 +160,7 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
     try {
       await api.revokeApiToken(item.id);
       if (!mountedRef.current) return;
-      setCreatedSecret((current) => (current?.item.id === item.id ? null : current));
+      setCreatedSecretState((current) => (current?.secret.item.id === item.id ? null : current));
       pushToast('已撤销该扩展令牌并立即生效', 'success');
       await refreshTokens();
     } catch (caught) {
@@ -201,29 +233,41 @@ export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }
               已创建令牌「{createdSecret.item.name}」— 明文仅展示一次
             </p>
             <p className="text-xs text-muted-foreground">
-              关闭或离开此页面后将无法再次查看完整令牌，请立即复制并粘贴到浏览器扩展中。
+              关闭或离开此页面后将无法再次查看完整令牌。推荐点击「复制扩展配置」并粘贴到浏览器扩展任意输入框，自动填入站点地址与令牌。
             </p>
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <code className="min-w-0 flex-1 overflow-x-auto rounded-lg border border-border/70 bg-background/85 px-3 py-2 font-mono text-xs break-all text-foreground select-all">
+          <div className="flex flex-col gap-2">
+            <code className="block w-full overflow-x-auto rounded-lg border border-border/70 bg-background/85 px-3 py-2 font-mono text-xs break-all text-foreground select-all">
               {createdSecret.token}
             </code>
-            <div className="flex shrink-0 items-center gap-2">
-              <Button type="button" size="sm" onClick={() => void handleCopy()}>
-                {copied ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" onClick={() => void handleCopyConfig()}>
+                {copiedMode === 'config' ? (
                   <Check aria-hidden="true" className="size-3.5" />
                 ) : (
                   <Copy aria-hidden="true" className="size-3.5" />
                 )}
-                {copied ? '已复制' : '复制令牌'}
+                {copiedMode === 'config' ? '已复制配置' : '复制扩展配置'}
               </Button>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
+                onClick={() => void handleCopyToken()}
+              >
+                {copiedMode === 'token' ? (
+                  <Check aria-hidden="true" className="size-3.5" />
+                ) : (
+                  <Copy aria-hidden="true" className="size-3.5" />
+                )}
+                {copiedMode === 'token' ? '已复制令牌' : '复制令牌'}
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
                 onClick={() => {
-                  setCreatedSecret(null);
-                  setCopied(false);
+                  setCreatedSecretState(null);
                 }}
               >
                 我已保存

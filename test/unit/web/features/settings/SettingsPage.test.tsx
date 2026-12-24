@@ -12,6 +12,7 @@ import {
   DEFAULT_SETTINGS,
   LOCAL_PREFS_STORAGE_KEY,
   SITE_APPEARANCE_CACHE_KEY,
+  parseExtensionConnectionBundle,
   toPublicSettings,
 } from '@shared';
 import { createMemoryHistory } from '@tanstack/react-router';
@@ -894,9 +895,19 @@ it('支持在「登录设备与安全」内创建命名扩展令牌、一次性�
   expect(container.textContent).toContain('尚未使用');
   expect(nameInput.value).toBe('');
 
+  await click(buttonWithText(container, '复制扩展配置'));
+  await flushAsync();
+  expect(writeText).toHaveBeenCalledTimes(1);
+  expect(parseExtensionConnectionBundle(String(writeText.mock.calls[0]?.[0] ?? ''))).toEqual({
+    siteUrl: window.location.origin,
+    token: 'hmn_secret_token_value_1_abcdef1234567890',
+  });
+  expect(container.textContent).toContain('已复制配置');
+
   await click(buttonWithText(container, '复制令牌'));
   await flushAsync();
-  expect(writeText).toHaveBeenCalledWith('hmn_secret_token_value_1_abcdef1234567890');
+  expect(writeText).toHaveBeenLastCalledWith('hmn_secret_token_value_1_abcdef1234567890');
+  expect(container.textContent).toContain('已复制令牌');
 
   await click(buttonWithText(container, '我已保存'));
   expect(container.textContent).not.toContain('hmn_secret_token_value_1_abcdef1234567890');

@@ -3,6 +3,7 @@ import type { Bookmark } from '@shared/api/types';
 import type {
   ActiveTabInfo,
   ExtensionConfig,
+  ExtensionConfigDraft,
   ExtensionEnvironment,
 } from '../../../src/extension/browser';
 
@@ -11,7 +12,9 @@ import { resolve } from 'node:path';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createBrowserEnvironment } from '../../../src/extension/browser';
+import { formatExtensionConnectionBundle } from '@shared/extension-config';
+
+import { CONFIG_DRAFT_TTL_MS, createBrowserEnvironment } from '../../../src/extension/browser';
 import { mountPopup } from '../../../src/extension/popup';
 
 const popupHtml = readFileSync(resolve(process.cwd(), 'src/extension/popup.html'), 'utf8');
@@ -45,10 +48,12 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
 
 function createFakeEnv(options?: {
   initialConfig?: ExtensionConfig | null;
+  initialDraft?: ExtensionConfigDraft | null;
   activeTab?: ActiveTabInfo | null;
   fetchHandler?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 }) {
   let storedConfig: ExtensionConfig | null = options?.initialConfig ?? null;
+  let storedDraft: ExtensionConfigDraft | null = options?.initialDraft ?? null;
   const fetchMock = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     if (options?.fetchHandler) {
       return options.fetchHandler(input, init);
@@ -66,6 +71,13 @@ function createFakeEnv(options?: {
     clearConfig: vi.fn(async () => {
       storedConfig = null;
     }),
+    loadConfigDraft: vi.fn(async () => storedDraft),
+    saveConfigDraft: vi.fn(async (draft) => {
+      storedDraft = draft;
+    }),
+    clearConfigDraft: vi.fn(async () => {
+      storedDraft = null;
+    }),
     fetch: fetchMock,
     closeWindow,
     setTimeout: window.setTimeout.bind(window),
@@ -77,6 +89,7 @@ function createFakeEnv(options?: {
     fetchMock,
     closeWindow,
     getStoredConfig: () => storedConfig,
+    getStoredDraft: () => storedDraft,
   };
 }
 
@@ -130,6 +143,16 @@ function getButton(name: string): HTMLButtonElement {
 function setFieldValue(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
   input.value = value;
   input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function pasteIntoField(input: HTMLInputElement, text: string): boolean {
+  const event = new Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'clipboardData', {
+    value: {
+      getData: (type: string) => (type === 'text' || type === 'text/plain' ? text : ''),
+    },
+  });
+  return input.dispatchEvent(event);
 }
 
 function submitForm(form: HTMLFormElement) {
@@ -730,5 +753,242 @@ describe('HonestMan Nav快速添加 Popup', () => {
       appleIcon.remove();
       stdIcon.remove();
     }
+  });
+
+  it('在任意配置输入框粘贴连接配置可自动拆分填入并聚焦保存，校验通过后落盘并清空草稿', async () => {
+    const { env, fetchMock, getStoredConfig, getStoredDraft } = createFakeEnv({
+      initialConfig: null,
+      activeTab: { title: 'Docs', url: 'https://docs.example.com' },
+      fetchHandler: async () => jsonResponse({ ok: true }, 200),
+    });
+
+    await mountPopup(document, env);
+
+    const siteInput = getFieldByLabel('导航站地址');
+    const tokenInput = getFieldByLabel('扩展令牌');
+    const submitBtn = getButton('保存并验证');
+    const bundle = formatExtensionConnectionBundle({
+      siteUrl: 'https://nav.example.com/settings',
+      token: 'hmn_one_click_token',
+    })!;
+
+    // 粘贴到令牌框同样可自动拆分填入两个输入框并阻止默认粘贴
+    const notPrevented = pasteIntoField(tokenInput, bundle);
+    expect(notPrevented).toBe(false);
+    expect(siteInput.value).toBe('https://nav.example.com');
+    expect(tokenInput.value).toBe('hmn_one_click_token');
+    expect(document.activeElement).toBe(submitBtn);
+    expect(document.body.textContent).toContain('已自动识别导航站地址与扩展令牌');
+    await flushMicrotasks();
+    expect(getStoredDraft()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: 'hmn_one_click_token',
+    });
+
+    // 兼容两行文本粘贴到导航站地址框
+    const multilineNotPrevented = pasteIntoField(
+      siteInput,
+      'https://alt.example.com/settings\nhmn_multiline_token',
+    );
+    expect(multilineNotPrevented).toBe(false);
+    expect(siteInput.value).toBe('https://alt.example.com');
+    expect(tokenInput.value).toBe('hmn_multiline_token');
+
+    submitForm(siteInput.form!);
+    await flushMicrotasks();
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      'https://alt.example.com/api/v1/auth/me',
+      expect.objectContaining({ method: 'GET', credentials: 'omit' }),
+    );
+    expect(getStoredConfig()).toEqual({
+      siteUrl: 'https://alt.example.com',
+      token: 'hmn_multiline_token',
+    });
+    expect(getStoredDraft()).toBeNull();
+    expect(isVisible(getFieldByLabel('标题'))).toBe(true);
+  });
+
+  it('未登录时离开弹窗重开可恢复会话草稿并自动聚焦空白项，手动清空或验证通过后清除草稿', async () => {
+    const { env, getStoredConfig, getStoredDraft } = createFakeEnv({
+      initialConfig: null,
+      activeTab: { title: 'Guide', url: 'https://guide.example.com' },
+      fetchHandler: async () => jsonResponse({ ok: true }, 200),
+    });
+
+    // 第一次打开弹窗：只填写导航站地址后模拟弹窗失焦关闭
+    const unmountFirst = await mountPopup(document, env);
+    setFieldValue(getFieldByLabel('导航站地址'), 'https://nav.example.com');
+    await flushMicrotasks();
+    expect(getStoredDraft()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: '',
+    });
+    unmountFirst();
+
+    // 重新渲染并挂载弹窗：自动恢复地址并聚焦至扩展令牌输入框
+    renderPopupDocument();
+    const unmountSecond = await mountPopup(document, env);
+    const reopenedSiteInput = getFieldByLabel('导航站地址');
+    const reopenedTokenInput = getFieldByLabel('扩展令牌');
+    expect(reopenedSiteInput.value).toBe('https://nav.example.com');
+    expect(reopenedTokenInput.value).toBe('');
+    expect(document.activeElement).toBe(reopenedTokenInput);
+    expect(document.body.textContent).toContain('已恢复上次未保存的输入');
+
+    // 只填令牌、清空地址后重开：自动恢复令牌并聚焦至导航站地址输入框
+    setFieldValue(reopenedSiteInput, '');
+    setFieldValue(reopenedTokenInput, 'hmn_only_token_draft');
+    await flushMicrotasks();
+    unmountSecond();
+
+    renderPopupDocument();
+    const unmountThird = await mountPopup(document, env);
+    expect(getFieldByLabel('导航站地址').value).toBe('');
+    expect(getFieldByLabel('扩展令牌').value).toBe('hmn_only_token_draft');
+    expect(document.activeElement).toBe(getFieldByLabel('导航站地址'));
+
+    // 手动清空两项输入会立即清除草稿
+    setFieldValue(getFieldByLabel('扩展令牌'), '');
+    await flushMicrotasks();
+    expect(getStoredDraft()).toBeNull();
+
+    // 填入完整配置并提交通过后草稿保持清空
+    setFieldValue(getFieldByLabel('导航站地址'), 'https://nav.example.com');
+    setFieldValue(getFieldByLabel('扩展令牌'), 'hmn_complete_token');
+    submitForm(getFieldByLabel('导航站地址').form!);
+    await flushMicrotasks();
+    expect(getStoredConfig()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: 'hmn_complete_token',
+    });
+    expect(getStoredDraft()).toBeNull();
+    unmountThird();
+  });
+
+  it('浏览器适配层在 Firefox/Chromium 下将草稿仅保存在 storage.session 并在超时后自动清理', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-24T12:00:00.000Z'));
+
+    // 1. Firefox: browser.storage.session 严格 Promise-only，且草稿绝不写入 storage.local
+    const ffLocal: Record<string, unknown> = {};
+    const ffSession: Record<string, unknown> = {};
+    (globalThis as Record<string, unknown>).browser = {
+      storage: {
+        local: {
+          get(key: string) {
+            return Promise.resolve({ [key]: ffLocal[key] });
+          },
+          set(items: Record<string, unknown>) {
+            Object.assign(ffLocal, items);
+            return Promise.resolve();
+          },
+          remove(key: string) {
+            delete ffLocal[key];
+            return Promise.resolve();
+          },
+        },
+        session: {
+          get(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Expected single arg');
+            const key = String(args[0]);
+            return Promise.resolve({ [key]: ffSession[key] });
+          },
+          set(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Expected single arg');
+            Object.assign(ffSession, args[0] as Record<string, unknown>);
+            return Promise.resolve();
+          },
+          remove(...args: unknown[]) {
+            if (args.length !== 1) throw new TypeError('Expected single arg');
+            delete ffSession[String(args[0])];
+            return Promise.resolve();
+          },
+        },
+      },
+    };
+
+    const ffEnv = createBrowserEnvironment();
+    await ffEnv.saveConfigDraft({ siteUrl: 'https://nav.example.com', token: 'hmn_ff_draft' });
+    expect(Object.keys(ffLocal)).toHaveLength(0);
+    expect(await ffEnv.loadConfigDraft()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: 'hmn_ff_draft',
+    });
+
+    // 超过草稿有效期后自动返回 null 并移除会话存储键
+    vi.advanceTimersByTime(CONFIG_DRAFT_TTL_MS + 1);
+    expect(await ffEnv.loadConfigDraft()).toBeNull();
+    expect(Object.keys(ffSession)).toHaveLength(0);
+
+    // 2. Chromium: chrome.storage.session 回调式 API
+    delete (globalThis as Record<string, unknown>).browser;
+    const crLocal: Record<string, unknown> = {};
+    const crSession: Record<string, unknown> = {};
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {},
+      storage: {
+        local: {
+          get(key: string, cb: (items: Record<string, unknown>) => void) {
+            cb({ [key]: crLocal[key] });
+          },
+          set(items: Record<string, unknown>, cb: () => void) {
+            Object.assign(crLocal, items);
+            cb();
+          },
+          remove(key: string, cb: () => void) {
+            delete crLocal[key];
+            cb();
+          },
+        },
+        session: {
+          get(key: string, cb: (items: Record<string, unknown>) => void) {
+            cb({ [key]: crSession[key] });
+          },
+          set(items: Record<string, unknown>, cb: () => void) {
+            Object.assign(crSession, items);
+            cb();
+          },
+          remove(key: string, cb: () => void) {
+            delete crSession[key];
+            cb();
+          },
+        },
+      },
+    };
+
+    const crEnv = createBrowserEnvironment();
+    await crEnv.saveConfigDraft({ siteUrl: 'https://nav.example.com', token: '' });
+    expect(Object.keys(crLocal)).toHaveLength(0);
+    expect(await crEnv.loadConfigDraft()).toEqual({
+      siteUrl: 'https://nav.example.com',
+      token: '',
+    });
+    await crEnv.clearConfigDraft();
+    expect(await crEnv.loadConfigDraft()).toBeNull();
+
+    // 3. 若运行环境无 storage.session，应静默降级且绝不写入 storage.local
+    (globalThis as Record<string, unknown>).chrome = {
+      runtime: {},
+      storage: {
+        local: {
+          get(key: string, cb: (items: Record<string, unknown>) => void) {
+            cb({ [key]: crLocal[key] });
+          },
+          set(items: Record<string, unknown>, cb: () => void) {
+            Object.assign(crLocal, items);
+            cb();
+          },
+          remove(key: string, cb: () => void) {
+            delete crLocal[key];
+            cb();
+          },
+        },
+      },
+    };
+    const noSessionEnv = createBrowserEnvironment();
+    await noSessionEnv.saveConfigDraft({ siteUrl: 'https://nav.example.com', token: 'hmn_secret' });
+    expect(Object.keys(crLocal)).toHaveLength(0);
+    expect(await noSessionEnv.loadConfigDraft()).toBeNull();
   });
 });

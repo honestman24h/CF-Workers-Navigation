@@ -16,11 +16,19 @@ export interface ExtensionConfig {
   token: string;
 }
 
+export interface ExtensionConfigDraft {
+  siteUrl: string;
+  token: string;
+}
+
 export interface ExtensionEnvironment {
   getActiveTab(): Promise<ActiveTabInfo | null>;
   loadConfig(): Promise<ExtensionConfig | null>;
   saveConfig(config: ExtensionConfig): Promise<void>;
   clearConfig(): Promise<void>;
+  loadConfigDraft(): Promise<ExtensionConfigDraft | null>;
+  saveConfigDraft(draft: ExtensionConfigDraft): Promise<void>;
+  clearConfigDraft(): Promise<void>;
   fetch: typeof globalThis.fetch;
   closeWindow(): void;
   setTimeout: typeof globalThis.setTimeout;
@@ -28,6 +36,10 @@ export interface ExtensionEnvironment {
 }
 
 const STORAGE_KEY = 'hmn_quick_add_config';
+const STORAGE_DRAFT_KEY = 'hmn_quick_add_config_draft';
+export const CONFIG_DRAFT_TTL_MS = 10 * 60 * 1000;
+const MAX_DRAFT_SITE_URL_LENGTH = 2048;
+const MAX_DRAFT_TOKEN_LENGTH = 512;
 const DOM_EXTRACT_TIMEOUT_MS = 600;
 const MAX_TITLE_LENGTH = 200;
 
@@ -77,7 +89,10 @@ interface BrowserScriptingApi {
 
 interface WebExtensionGlobal {
   runtime?: { lastError?: { message?: string } };
-  storage?: { local?: BrowserStorageArea };
+  storage?: {
+    local?: BrowserStorageArea;
+    session?: BrowserStorageArea;
+  };
   tabs?: BrowserTabsApi;
   scripting?: BrowserScriptingApi;
 }
@@ -153,6 +168,42 @@ function parseStoredConfig(raw: unknown): ExtensionConfig | null {
   const token = record.token.trim();
   if (!siteUrl || !token) return null;
   return { siteUrl, token };
+}
+
+function parseStoredConfigDraft(
+  raw: unknown,
+  now: number,
+): { draft: ExtensionConfigDraft | null; stale: boolean } {
+  if (raw === undefined || raw === null) return { draft: null, stale: false };
+  if (typeof raw !== 'object') return { draft: null, stale: true };
+  const record = raw as Record<string, unknown>;
+  if (
+    typeof record.siteUrl !== 'string' ||
+    typeof record.token !== 'string' ||
+    typeof record.updatedAt !== 'number' ||
+    !Number.isFinite(record.updatedAt)
+  ) {
+    return { draft: null, stale: true };
+  }
+  if (
+    now - record.updatedAt > CONFIG_DRAFT_TTL_MS ||
+    record.updatedAt - now > CONFIG_DRAFT_TTL_MS
+  ) {
+    return { draft: null, stale: true };
+  }
+  if (
+    record.siteUrl.length > MAX_DRAFT_SITE_URL_LENGTH ||
+    record.token.length > MAX_DRAFT_TOKEN_LENGTH
+  ) {
+    return { draft: null, stale: true };
+  }
+  if (!record.siteUrl.trim() && !record.token.trim()) {
+    return { draft: null, stale: true };
+  }
+  return {
+    draft: { siteUrl: record.siteUrl, token: record.token },
+    stale: false,
+  };
 }
 
 function pickHttpIconUrl(...candidates: Array<string | undefined>): string | undefined {
@@ -281,6 +332,58 @@ export function createBrowserEnvironment(): ExtensionEnvironment {
         runtime,
         () => local.remove(STORAGE_KEY),
         (cb) => local.remove(STORAGE_KEY, cb),
+      );
+    },
+
+    async loadConfigDraft() {
+      const session = runtime?.api.storage?.session;
+      if (!runtime || !session) return null;
+      const items = await invokeExtensionApi<Record<string, unknown>>(
+        runtime,
+        () => session.get(STORAGE_DRAFT_KEY),
+        (cb) => session.get(STORAGE_DRAFT_KEY, cb),
+      );
+      const { draft, stale } = parseStoredConfigDraft(items?.[STORAGE_DRAFT_KEY], Date.now());
+      if (stale) {
+        await invokeExtensionApi<void>(
+          runtime,
+          () => session.remove(STORAGE_DRAFT_KEY),
+          (cb) => session.remove(STORAGE_DRAFT_KEY, cb),
+        ).catch(() => {});
+      }
+      return draft;
+    },
+
+    async saveConfigDraft(draft) {
+      const session = runtime?.api.storage?.session;
+      if (!runtime || !session) return;
+      if (!draft.siteUrl.trim() && !draft.token.trim()) {
+        await invokeExtensionApi<void>(
+          runtime,
+          () => session.remove(STORAGE_DRAFT_KEY),
+          (cb) => session.remove(STORAGE_DRAFT_KEY, cb),
+        );
+        return;
+      }
+      const payload = {
+        siteUrl: draft.siteUrl.slice(0, MAX_DRAFT_SITE_URL_LENGTH),
+        token: draft.token.slice(0, MAX_DRAFT_TOKEN_LENGTH),
+        updatedAt: Date.now(),
+      };
+      await invokeExtensionApi<void>(
+        runtime,
+        () => session.set({ [STORAGE_DRAFT_KEY]: payload }),
+        (cb) => session.set({ [STORAGE_DRAFT_KEY]: payload }, cb),
+      );
+    },
+
+    async clearConfigDraft() {
+      const session = runtime?.api.storage?.session;
+      if (!runtime || !session) return;
+      await invokeExtensionApi<void>(
+        runtime,
+        () => session.remove(STORAGE_DRAFT_KEY),
+        (cb) => session.remove(STORAGE_DRAFT_KEY, cb),
       );
     },
 

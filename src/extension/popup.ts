@@ -1,5 +1,6 @@
-import type { ExtensionConfig, ExtensionEnvironment } from './browser';
+import type { ExtensionConfig, ExtensionConfigDraft, ExtensionEnvironment } from './browser';
 
+import { parseExtensionConnectionBundle } from '@shared/extension-config';
 import { isHttpUrl, normalizeSiteOrigin } from '@shared/url';
 
 import { submitBookmark, verifyConnection } from './api';
@@ -56,10 +57,75 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   const openSiteLink = doc.querySelector<HTMLAnchorElement>('[data-role="open-site-link"]')!;
 
   let currentConfig: ExtensionConfig | null = null;
+  let pendingDraft: ExtensionConfigDraft | null = null;
   let currentView: 'config' | 'add' | 'success' = 'config';
   let tabInitialized = false;
   let busy = false;
   let closeTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let hasQueuedDraft = false;
+  let queuedDraft: ExtensionConfigDraft | null = null;
+  let activeDraftFlush: Promise<void> | null = null;
+
+  function runDraftFlush(): Promise<void> {
+    if (activeDraftFlush) return activeDraftFlush;
+    activeDraftFlush = (async () => {
+      try {
+        while (hasQueuedDraft) {
+          const next = queuedDraft;
+          hasQueuedDraft = false;
+          queuedDraft = null;
+          try {
+            if (next) {
+              await env.saveConfigDraft(next);
+            } else {
+              await env.clearConfigDraft();
+            }
+          } catch {
+            // 会话存储不可用时静默降级，不阻塞正常配置流程
+          }
+        }
+      } finally {
+        activeDraftFlush = null;
+      }
+    })();
+    return activeDraftFlush;
+  }
+
+  function persistConfigDraft(draft: ExtensionConfigDraft | null): Promise<void> {
+    pendingDraft = draft;
+    queuedDraft = draft;
+    hasQueuedDraft = true;
+    return runDraftFlush();
+  }
+
+  function syncDraftFromInputs() {
+    const nextSiteUrl = siteUrlInput.value;
+    const nextToken = tokenInput.value;
+    if (!nextSiteUrl.trim() && !nextToken.trim()) {
+      void persistConfigDraft(null);
+      return;
+    }
+    if (
+      currentConfig &&
+      nextSiteUrl.trim() === currentConfig.siteUrl &&
+      nextToken.trim() === currentConfig.token
+    ) {
+      void persistConfigDraft(null);
+      return;
+    }
+    void persistConfigDraft({ siteUrl: nextSiteUrl, token: nextToken });
+  }
+
+  function applyConnectionBundle(raw: string): boolean {
+    const parsed = parseExtensionConnectionBundle(raw);
+    if (!parsed) return false;
+    siteUrlInput.value = parsed.siteUrl;
+    tokenInput.value = parsed.token;
+    syncDraftFromInputs();
+    showConfigFeedback('已自动识别导航站地址与扩展令牌，点击「保存并验证」即可完成配置', 'info');
+    configSubmitBtn.focus();
+    return true;
+  }
 
   function cancelAutoClose() {
     if (closeTimer !== null) {
@@ -94,7 +160,15 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
 
   function focusCurrentView() {
     if (currentView === 'config') {
-      siteUrlInput.focus();
+      if (!siteUrlInput.value.trim()) {
+        siteUrlInput.focus();
+      } else if (!tokenInput.value.trim()) {
+        tokenInput.focus();
+      } else if (!currentConfig) {
+        configSubmitBtn.focus();
+      } else {
+        siteUrlInput.focus();
+      }
     } else if (currentView === 'add') {
       if (urlInput.value.trim()) {
         titleInput.focus();
@@ -172,11 +246,16 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   }
 
   function openConfigView() {
-    if (currentConfig) {
-      siteUrlInput.value = currentConfig.siteUrl;
-      tokenInput.value = currentConfig.token;
+    const source = pendingDraft ?? currentConfig;
+    if (source) {
+      siteUrlInput.value = source.siteUrl;
+      tokenInput.value = source.token;
     }
-    showConfigFeedback(null);
+    if (pendingDraft) {
+      showConfigFeedback('已恢复上次未保存的输入（仅暂存在当前浏览器会话中）', 'info');
+    } else {
+      showConfigFeedback(null);
+    }
     setView('config');
   }
 
@@ -194,7 +273,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     if (busy) return;
     busy = true;
     try {
-      await env.clearConfig();
+      await Promise.all([env.clearConfig(), persistConfigDraft(null)]);
       currentConfig = null;
       siteUrlInput.value = '';
       tokenInput.value = '';
@@ -242,6 +321,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       }
       await env.saveConfig(candidateConfig);
       currentConfig = candidateConfig;
+      await persistConfigDraft(null);
       showConfigFeedback(null);
       showAddFeedback(null);
       await initActiveTab();
@@ -348,10 +428,30 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     }
   };
 
+  const onConfigPaste = (event: ClipboardEvent) => {
+    const pasted = event.clipboardData?.getData('text') ?? '';
+    if (!pasted) return;
+    if (applyConnectionBundle(pasted)) {
+      event.preventDefault();
+    }
+  };
+
+  const onConfigInput = (event: Event) => {
+    const target = event.currentTarget;
+    if (target instanceof HTMLInputElement && applyConnectionBundle(target.value)) {
+      return;
+    }
+    syncDraftFromInputs();
+  };
+
   toggleConfigBtn.addEventListener('click', onToggleConfig);
   clearConfigBtn.addEventListener('click', onClearConfig);
   openConfigBtn.addEventListener('click', onOpenConfigFromError);
   configForm.addEventListener('submit', onConfigSubmit);
+  siteUrlInput.addEventListener('paste', onConfigPaste);
+  tokenInput.addEventListener('paste', onConfigPaste);
+  siteUrlInput.addEventListener('input', onConfigInput);
+  tokenInput.addEventListener('input', onConfigInput);
   addForm.addEventListener('submit', onAddSubmit);
   iconUrlInput.addEventListener('input', syncIconPreview);
   iconPreviewImg.addEventListener('load', onIconPreviewLoad);
@@ -365,13 +465,25 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   doc.body.addEventListener('pointerdown', onUserInteraction);
   doc.body.addEventListener('focusin', onUserInteraction);
 
-  currentConfig = await env.loadConfig().catch(() => null);
+  const [loadedConfig, loadedDraft] = await Promise.all([
+    env.loadConfig().catch(() => null),
+    env.loadConfigDraft().catch(() => null),
+  ]);
+  currentConfig = loadedConfig;
+  pendingDraft = loadedDraft;
+
   if (currentConfig) {
-    siteUrlInput.value = currentConfig.siteUrl;
-    tokenInput.value = currentConfig.token;
+    const initialFields = pendingDraft ?? currentConfig;
+    siteUrlInput.value = initialFields.siteUrl;
+    tokenInput.value = initialFields.token;
     await initActiveTab();
     setView('add');
   } else {
+    if (pendingDraft) {
+      siteUrlInput.value = pendingDraft.siteUrl;
+      tokenInput.value = pendingDraft.token;
+      showConfigFeedback('已恢复上次未保存的输入（仅暂存在当前浏览器会话中）', 'info');
+    }
     setView('config');
   }
 
@@ -381,6 +493,10 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     clearConfigBtn.removeEventListener('click', onClearConfig);
     openConfigBtn.removeEventListener('click', onOpenConfigFromError);
     configForm.removeEventListener('submit', onConfigSubmit);
+    siteUrlInput.removeEventListener('paste', onConfigPaste);
+    tokenInput.removeEventListener('paste', onConfigPaste);
+    siteUrlInput.removeEventListener('input', onConfigInput);
+    tokenInput.removeEventListener('input', onConfigInput);
     addForm.removeEventListener('submit', onAddSubmit);
     iconUrlInput.removeEventListener('input', syncIconPreview);
     iconPreviewImg.removeEventListener('load', onIconPreviewLoad);
