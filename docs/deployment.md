@@ -1,55 +1,78 @@
 # 部署指南
 
-环境要求：Node.js `>=24`、pnpm `>=12`、Cloudflare Workers/D1 账户。
+环境要求：Node.js `>=24`、pnpm `>=12`、Cloudflare `cf` CLI（全局安装后会自动委托至项目锁定版本）、Cloudflare Workers/D1 账户。
 
 > **重要升级提醒**：当前数据库采用 5 表精简结构（`migrations/0000_init.sql` 至 `migrations/0003_api_tokens.sql`）。从早期旧版重建升级时请先导出 JSON 备份再重建 D1；已有新版数据库升级至包含扩展令牌的版本时，须**先执行远端 D1 迁移（`0003_api_tokens.sql`），再发布新版本 Worker 与前端静态资源**。
 
 ## 前置配置与隔离
 
-- 在 `wrangler.jsonc` 中确认 Worker `name`，并将占位 `database_id` 替换为目标 D1 数据库 ID。
-- 保留 `AUTH_RATE_LIMITER` 绑定及其 namespace，修改前确认未与其他 Worker 共用。
-- 预览或演练请使用独立配置、独立 D1 与 secrets，并通过 `--config` 指定，切勿绑定生产库。
+- Worker 与绑定统一声明在 `cloudflare.config.ts` 中：默认 Worker 名称为 `nav`，D1 名称与 ID 支持通过环境变量 `D1_DATABASE_NAME`（或 `NAME`）和 `D1_DATABASE_ID` 注入（未设置时默认回退到 `nav-db` 与本地占位 UUID `00000000-0000-4000-8000-000000000000`）。
+- 保留 `AUTH_RATE_LIMITER` 绑定及其 namespace（`1001`），修改前确认未与其他 Worker 共用。
+- 预览或演练请使用独立 Worker 名称（可在 `cloudflare.config.ts` 按 `--mode` 分支或使用独立环境变量）、独立 D1 与 secrets，切勿绑定生产库。
+- `cf` CLI 不复用旧 Wrangler 登录态，首次手动操作远端前需先执行 `cf auth login`（自动化环境则通过 `CLOUDFLARE_API_TOKEN` 与 `CLOUDFLARE_ACCOUNT_ID` 鉴权）。
 
 ## 手动部署
 
-1. **首次部署创建 D1**（升级跳过），并将返回的 `database_id` 填入 `wrangler.jsonc`：
+1. **首次部署创建 D1**（升级跳过），记下返回 JSON 中的数据库 `uuid`（下文记为 `<DATABASE_ID>`；若使用非默认库名，后续构建请一并传入 `D1_DATABASE_NAME=<DATABASE_NAME>`）：
 
 ```bash
-pnpm exec wrangler d1 create nav-db
+cf d1 create --name nav-db
 ```
 
-2. **检查与打包验证**：
+2. **一次构建并 dry-run 校验**（将 Web 与 Worker 统一构建至 `.cloudflare/output/v1/`，后续直接发布该同一产物）：
 
 ```bash
 pnpm install --frozen-lockfile
-pnpm cf:types:check
 pnpm check
-pnpm build
 pnpm build:extension
-WRANGLER_SEND_METRICS=false pnpm exec wrangler deploy --dry-run --config wrangler.jsonc
+D1_DATABASE_ID=<DATABASE_ID> pnpm build
+# 若使用自定义 D1 名称，改用：D1_DATABASE_NAME=<DATABASE_NAME> D1_DATABASE_ID=<DATABASE_ID> pnpm build
+CF_SEND_TELEMETRY=false cf deploy --prebuilt --dry-run
 ```
 
-3. **首次部署或轮换时设置 Secrets**：
+3. **核对目标库并记录恢复点**（先取 Time Travel bookmark，再列迁移，避免提前初始化 `d1_migrations` 跟踪表）：
 
 ```bash
-pnpm exec wrangler secret put ADMIN_PASSWORD --config wrangler.jsonc
-pnpm exec wrangler secret put SESSION_SECRET --config wrangler.jsonc
+cf auth whoami
+cf d1 get <DATABASE_ID>
+cf d1 time-travel get-bookmark <DATABASE_ID> > recovery-before.json
+cf d1 migrations list <DATABASE_ID>
 ```
 
-4. **核对目标库并记录恢复点**（先取 Time Travel bookmark，再列迁移，避免提前初始化跟踪表）：
+4. **应用远端迁移**（支持 `--dry-run` 预检；注意 `cf deploy` 不含数据库迁移）：
 
 ```bash
-pnpm exec wrangler whoami
-pnpm exec wrangler d1 info DB --config wrangler.jsonc
-pnpm exec wrangler d1 time-travel info DB --config wrangler.jsonc --json > recovery-before.json
-pnpm exec wrangler d1 migrations list DB --remote --config wrangler.jsonc
+D1_DATABASE_ID=<DATABASE_ID> pnpm db:migrate:remote
+# 或直接执行：cf d1 migrations apply <DATABASE_ID>
 ```
 
-5. **应用远端迁移并发布**（注意 `pnpm run deploy` 不含迁移）：
+5. **直接发布第 2 步验证过的 Build Output（零重编，`--no-provision` 防止意外自动创建孤儿资源）**：
+
+- **首次部署**（Worker `nav` 尚未创建，因 `cloudflare.config.ts` 声明了必选密钥 `ADMIN_PASSWORD`，无法在创建前调用 `cf workers secrets update`，须通过 `--secrets-file` 随首次发布一起注入，完成后立即删除临时文件）：
 
 ```bash
-pnpm exec wrangler d1 migrations apply DB --remote --config wrangler.jsonc
-pnpm exec wrangler deploy --config wrangler.jsonc
+cat <<'EOF' > /tmp/cf.secrets.json
+{
+  "ADMIN_PASSWORD": "<YOUR_ADMIN_PASSWORD>",
+  "SESSION_SECRET": "<YOUR_SESSION_SECRET>"
+}
+EOF
+chmod 600 /tmp/cf.secrets.json
+cf deploy --prebuilt --no-provision --secrets-file /tmp/cf.secrets.json
+rm -f /tmp/cf.secrets.json
+```
+
+- **后续常规版本发布**（Secrets 已存在时直接发布第 2 步同一产物；如需单步构建并发布，也可执行 `D1_DATABASE_ID=<DATABASE_ID> pnpm deploy`）：
+
+```bash
+cf deploy --prebuilt --no-provision
+```
+
+- **已部署后的 Secrets 轮换**（仅适用于已存在的 Worker，交互式终端会提示选择 `secret_text` 并隐藏输入）：
+
+```bash
+cf workers secrets update ADMIN_PASSWORD --worker nav
+cf workers secrets update SESSION_SECRET --worker nav
 ```
 
 6. **线上冒烟验证**（检查 `/health` 与未认证 `/api/v1/snapshot`）：
@@ -90,8 +113,8 @@ pnpm build:extension
 
 ## GitHub Actions 自动部署
 
-- `.github/workflows/ci.yml` 在 push / PR 运行 `pnpm check`（含格式、lint、`cf:types:check`、类型检查与全部测试）、Web 构建、扩展双端构建（`pnpm build:extension`）与 `wrangler deploy --dry-run`。
-- `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖。若未显式设置 `D1_DATABASE_ID` 且账户下不存在名为 `NAME`（默认 `nav-db`）的 D1 数据库，流水线会自动创建该数据库并执行初始化迁移；已有数据库则直接复用并记录 Time Travel 恢复点。
+- `.github/workflows/ci.yml` 在 push / PR 运行 `pnpm check`（含格式、lint、`cf:typegen`、类型检查与全部测试）、统一构建（`pnpm build`，即 `cf build`）、扩展双端构建（`pnpm build:extension`）与 `pnpm exec cf deploy --prebuilt --dry-run`。
+- `.github/workflows/deploy.yml` 仅发布 `main` 分支通过 CI 的提交；采用固定并发组防并发覆盖。若未显式设置 `D1_DATABASE_ID` 且账户下不存在名为 `NAME`（默认 `nav-db`）的 D1 数据库，流水线会自动执行 `cf d1 create --name "$NAME"` 并执行初始化迁移；已有数据库则直接复用并记录 Time Travel 恢复点。
 
 必需 Actions **Secrets**：
 
@@ -106,23 +129,24 @@ pnpm build:extension
 - `D1_DATABASE_ID`：已有 D1 数据库 ID（显式配置后仅匹配该固定 ID，不再自动创建新库）
 - `SITE_URL`：公开站点地址（如 `https://nav.example`），配置后自动执行线上冒烟（`/health` 与 `/api/v1/snapshot`）
 
-流水线按序执行：固定提交校验 → 全量检查与构建 dry-run → 确认唯一目标 D1 → 记录 Time Travel 恢复点与迁移清单 → 执行迁移 → 发布 Worker → 冒烟测试。
+流水线按序执行：固定提交校验 → 全量检查与默认包构建 dry-run → 确认唯一目标 D1 → 注入目标 `D1_DATABASE_NAME` / `D1_DATABASE_ID` 构建并 dry-run → 记录 Time Travel 恢复点与待执行迁移清单 → 执行远端迁移 → 使用 `cf deploy --prebuilt --no-provision --secrets-file` 发布 Worker → 冒烟测试。
 
 ## 备份、恢复与回滚
 
-- **离线备份**：在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 13 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。重构移除 FTS5 虚拟表后，也可按需辅以 `wrangler d1 export DB --remote --output=backup.sql`。
+- **离线备份**：优先在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 13 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。当前 `cf v1.4.0` 暂未提供 `cf d1 export` 命令，如需导出原始 SQL 文件，可调用 Cloudflare D1 `/export` REST API，或按需临时执行 `npx wrangler d1 export <DATABASE_NAME> --remote --output=backup.sql`。
 - **代码回滚**（仅回退 Worker 版本，不回退 D1；先确认旧代码兼容当前 schema）：
 
 ```bash
-pnpm exec wrangler versions list --config wrangler.jsonc
-pnpm exec wrangler rollback <WORKER_VERSION_ID> --config wrangler.jsonc
+cf workers versions list --worker nav
+cf workers deployments create --worker nav --strategy percentage \
+  --versions '[{"version_id":"<WORKER_VERSION_ID>","percentage":100}]'
 ```
 
 - **数据库恢复**（D1 Time Travel 会回退 bookmark 之后的全部写入、schema 与迁移记录；先暂停写入并记录当前 bookmark 与恢复返回的 `previous_bookmark`）：
 
 ```bash
-pnpm exec wrangler d1 time-travel info DB --config wrangler.jsonc --json > recovery-current.json
-pnpm exec wrangler d1 time-travel restore DB --bookmark=<BEFORE_MIGRATION_BOOKMARK> --config wrangler.jsonc
+cf d1 time-travel get-bookmark <DATABASE_ID> > recovery-current.json
+cf d1 time-travel restore <DATABASE_ID> --bookmark <BEFORE_MIGRATION_BOOKMARK>
 ```
 
 恢复后核对迁移状态、书签与分类数量、站点设置与私有权限，再运行冒烟验证。

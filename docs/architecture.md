@@ -2,7 +2,7 @@
 
 ## 运行时、路由与目录边界
 
-单包仓库，Worker API 与 React SPA 统一部署。Web 构建到 `dist/web` 由 Wrangler 静态资源托管；`/api`、`/api/*` 与 `/health` 进入 Worker，其余路径走 SPA 回退。
+单包仓库，Worker API 与 React SPA 由 `@cloudflare/vite-plugin` v2 与 `cloudflare.config.ts` 统一构建至 `.cloudflare/output/v1/` 并通过 `cf deploy` 发布；`/api`、`/api/*` 与 `/health` 进入 Worker，其余路径走 SPA 回退。
 
 SPA 仅保留 3 条路由：
 
@@ -10,16 +10,16 @@ SPA 仅保留 3 条路由：
 - `/login`：单管理员密码登录页（含「信任此设备（保持登录 7 天）」开关）
 - `/settings`：极简单页设置页（「站点个性化与液态玻璃」「默认权限与图标」「登录设备与安全」「备份与迁移」）
 
-| 目录             | 职责                                                              |
-| ---------------- | ----------------------------------------------------------------- |
-| `src/shared/`    | 跨端 API 契约、客户端、存储键、主题 WCAG 对比度派生与纯规则       |
-| `src/worker/`    | Hono 路由、业务服务、Drizzle schema、导入导出规划与 D1 访问       |
-| `src/web/`       | React 页面、基础组件、`useSyncExternalStore` 状态与功能模块       |
-| `src/extension/` | Chromium / Firefox MV3 快速添加扩展源码（原生 TS + 轻量现代 CSS） |
-| `scripts/`       | 扩展双端构建与 `.zip` 打包脚本（`build-extension.mjs`）           |
-| `migrations/`    | 5 表 D1 迁移脚本、部分唯一索引与两层深度触发器                    |
-| `test/unit/`     | shared、Web 页面/交互、扩展 Popup 与零 I/O Worker 纯逻辑单元测试  |
-| `test/worker/`   | Cloudflare Workers 运行时与真实本地 D1 集成测试                   |
+| 目录             | 职责                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `src/shared/`    | 跨端 API 契约、客户端、存储键、主题 WCAG 对比度派生与纯规则                                                        |
+| `src/worker/`    | Hono 路由、业务服务、Drizzle schema、导入导出规划与 D1 访问                                                        |
+| `src/web/`       | React 页面、基础组件、`useSyncExternalStore` 状态与功能模块                                                        |
+| `src/extension/` | Chromium / Firefox MV3 快速添加扩展源码（原生 TS + 轻量现代 CSS）                                                  |
+| `scripts/`       | 扩展双端构建脚本（`build-extension.mjs`）、D1 公共配置（`d1-config.mjs`）与远端迁移入口（`d1-migrate-remote.mjs`） |
+| `migrations/`    | 5 表 D1 迁移脚本、部分唯一索引与两层深度触发器                                                                     |
+| `test/unit/`     | shared、Web 页面/交互、扩展 Popup 与零 I/O Worker 纯逻辑单元测试                                                   |
+| `test/worker/`   | Cloudflare Workers 运行时与真实本地 D1 集成测试                                                                    |
 
 依赖方向由独立 `tsconfig.*.json` 与 `.oxlintrc.json` 强制约束：`shared` 不依赖 `web`/`worker`/`extension`；`worker` 不依赖 `web`/`extension`；`web` 仅经 `shared` 访问 Worker 且不依赖 `extension`；`extension` 仅依赖 `shared`；前台导航模块不依赖后台页面模块；共享书签 Hook 不依赖 UI 组件或后台模块。
 
@@ -57,12 +57,12 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 状态管理基于 React 原生 `useSyncExternalStore`（无外部原子状态库），严格划清三层存储边界：
 
-| 存储位置       | 键 / 作用域                   | 职责与写入规则                                                                             |
-| -------------- | ----------------------------- | ------------------------------------------------------------------------------------------ |
-| Cloudflare D1  | 业务五表                      | 唯一持久化真相来源：书签、分类、13 项站点设置、登录会话与扩展令牌                          |
-| `localStorage` | `nav-local-prefs`（唯一写入） | 仅存本机显示覆盖 `{ theme, density, sidebarOpen }`，支持跨标签页 `storage` 事件同步        |
-| `localStorage` | `nav-site-appearance`（只读） | 仅在收到服务端权威 `PublicSettings` 时刷新，供 `src/web/index.html` 内联脚本首屏防闪烁水合 |
-| `IndexedDB`    | `public` / `private` 离线快照 | 仅作离线只读回退；访客始终写入 `public`，管理员仅 `persistent === true` 写入 `private`     |
+| 存储位置       | 键 / 作用域                   | 职责与写入规则                                                                         |
+| -------------- | ----------------------------- | -------------------------------------------------------------------------------------- |
+| Cloudflare D1  | 业务五表                      | 唯一持久化真相来源：书签、分类、13 项站点设置、登录会话与扩展令牌                      |
+| `localStorage` | `nav-local-prefs`（唯一写入） | 仅存本机显示覆盖 `{ theme, density, sidebarOpen }`，支持跨标签页 `storage` 事件同步    |
+| `localStorage` | `nav-site-appearance`（只读） | 仅在收到服务端权威 `PublicSettings` 时刷新，供根 `index.html` 内联脚本首屏防闪烁水合   |
+| `IndexedDB`    | `public` / `private` 离线快照 | 仅作离线只读回退；访客始终写入 `public`，管理员仅 `persistent === true` 写入 `private` |
 
 单一 Network-First Snapshot Store（`src/web/features/snapshot/store.ts`）驱动整站数据：
 
@@ -83,6 +83,6 @@ Drizzle schema 定义在 `src/worker/schema.ts`，完整结构由 `migrations/00
 
 ## 液态玻璃视觉与无障碍基线
 
-- **安全头与首屏防闪烁**：构建插件生成静态资源 `_headers`（含内联脚本精确 SHA-256 CSP 哈希），API 安全头由 Worker 独立输出；`src/web/index.html` 内联脚本在首屏同步恢复 `nav-local-prefs` 与 `nav-site-appearance`。
+- **安全头与首屏防闪烁**：构建插件在 `client` 产物中生成静态资源 `_headers`（含内联脚本精确 SHA-256 CSP 哈希）与 `sw.js`，API 安全头由 Worker 独立输出；根 `index.html` 注入的内联脚本在首屏同步恢复 `nav-local-prefs` 与 `nav-site-appearance`。
 - **Modern Web 视觉基线**：统一使用 `color-scheme: light dark`、`light-dark(<color>, <color>)` 与 `color-mix(in oklab, ...)`（禁用 `in oklch` 混合中性色引起的色偏）构建 `[data-glass='clear'|'balanced'|'frosted']` 液态玻璃材质层、高光内描边与环境柔光渐变。
 - **对比度与无障碍**：全部主题色预设及 `deriveCustomPaletteTokens()` 派生的任意 Hex 主色均满足 WCAG AA（正文 >= 4.5:1，界面边界 >= 3:1）；完整适配 `prefers-reduced-motion`、`prefers-contrast: more` 与 `@media (forced-colors: active)`，保留 `:focus-visible`、完整键盘路径、Light Dismiss 与浮层关闭焦点恢复。

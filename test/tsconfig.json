@@ -6,6 +6,8 @@
     "types": ["@cloudflare/workers-types", "node", "@cloudflare/vitest-plugin/types"]
   },
   "include": [
+    "../cloudflare.config.ts",
+    "../.cloudflare/types/index.d.ts",
     "./worker/**/*.ts",
     "./unit/worker/**/*.test.ts",
     "./apply-migrations.ts",

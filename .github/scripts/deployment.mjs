@@ -2,8 +2,10 @@ import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { isValidRemoteD1DatabaseId } from '../../scripts/d1-config.mjs';
+
+const WORKER_NAME = 'nav';
 const shaPattern = /^[a-f\d]{40}$/i;
-const databaseIdPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const databaseNamePattern = /^[a-z\d][a-z\d_-]{0,62}$/i;
 
 export function deploymentSha({ eventName, event, ref, sha, repository }) {
@@ -49,11 +51,7 @@ export function resolveDatabase(databases, name, id = '') {
     return databaseName === name && (!id || databaseId === id);
   });
   const databaseId = matches[0]?.uuid ?? matches[0]?.id ?? matches[0]?.database_id;
-  if (
-    matches.length !== 1 ||
-    !databaseIdPattern.test(databaseId ?? '') ||
-    databaseId === '00000000-0000-0000-0000-000000000000'
-  ) {
+  if (matches.length !== 1 || !isValidRemoteD1DatabaseId(databaseId)) {
     throw new Error(
       'D1 target not found or ambiguous. Create it explicitly and verify NAME and D1_DATABASE_ID.',
     );
@@ -62,10 +60,11 @@ export function resolveDatabase(databases, name, id = '') {
 }
 
 export function recoveryBookmark(info) {
-  if (typeof info?.bookmark !== 'string' || !/^[a-z\d-]+$/i.test(info.bookmark)) {
+  const bookmark = info?.bookmark ?? info?.result?.bookmark;
+  if (typeof bookmark !== 'string' || !/^[a-z\d-]+$/i.test(bookmark)) {
     throw new Error('D1 did not return a valid recovery bookmark; stopping before migrations.');
   }
-  return info.bookmark;
+  return bookmark;
 }
 
 export async function smokeTest(siteUrl, fetcher = fetch) {
@@ -150,19 +149,41 @@ async function main() {
     );
   } else if (action === 'recovery') {
     const bookmark = recoveryBookmark(JSON.parse(readFileSync(inputPath, 'utf8')));
-    const config = JSON.parse(readFileSync('wrangler.ci.jsonc', 'utf8'));
-    const database = config.d1_databases.find((entry) => entry.binding === 'DB');
+    const databaseName = process.env.DB_NAME || process.env.NAME;
+    const databaseId = process.env.DB_ID || process.env.D1_DATABASE_ID;
+    if (!databaseName || !isValidRemoteD1DatabaseId(databaseId)) {
+      throw new Error('DB_NAME and valid DB_ID are required when recording recovery bookmark.');
+    }
     summary(
       `\n## D1 recovery point\n\nRecorded at: ${new Date().toISOString()}\n\n` +
-        `Worker: \`${config.name}\`\n\nDatabase: \`${database.database_name}\` ` +
-        `(\`${database.database_id}\`)\n\nCommit: \`${process.env.DEPLOYMENT_SHA}\`\n\n` +
+        `Worker: \`${WORKER_NAME}\`\n\nDatabase: \`${databaseName}\` ` +
+        `(\`${databaseId}\`)\n\nCommit: \`${process.env.DEPLOYMENT_SHA}\`\n\n` +
         `Bookmark before migration tracking or application: \`${bookmark}\`\n\n` +
         'A database restore also rewinds writes made after this point. See docs/deployment.md before restoring.',
     );
   } else if (action === 'migrations') {
-    const output = readFileSync(inputPath, 'utf8');
-    if (!output.trim()) throw new Error('Missing D1 migration inventory.');
-    summary(`\n## Pending D1 migrations\n\n\`\`\`text\n${output.replaceAll('```', '')}\n\`\`\``);
+    const raw = readFileSync(inputPath, 'utf8');
+    if (!raw.trim()) throw new Error('Missing D1 migration inventory.');
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      throw new Error('D1 migration inventory must be a JSON array from `cf d1 migrations list`.');
+    }
+    if (
+      !Array.isArray(parsed) ||
+      parsed.some(
+        (entry) =>
+          !entry ||
+          typeof entry !== 'object' ||
+          typeof (entry.Name ?? entry.name) !== 'string' ||
+          !(entry.Name ?? entry.name).trim(),
+      )
+    ) {
+      throw new Error('D1 migration inventory must be a JSON array of named migrations.');
+    }
+    const formatted = JSON.stringify(parsed, null, 2);
+    summary(`\n## Pending D1 migrations\n\n\`\`\`json\n${formatted.replaceAll('```', '')}\n\`\`\``);
   } else if (action === 'smoke') {
     if (!process.env.SITE_URL) {
       summary(

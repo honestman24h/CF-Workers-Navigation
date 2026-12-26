@@ -5,10 +5,10 @@
   "semi": true,
   "trailingComma": "all",
   "ignorePatterns": [
+    "**/.cloudflare/**",
     "**/node_modules/**",
     "**/dist/**",
     "**/coverage/**",
-    "src/worker/bindings.d.ts",
     "migrations/meta/**",
     "pnpm-lock.yaml"
   ],

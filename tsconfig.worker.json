@@ -3,9 +3,12 @@
   "compilerOptions": {
     "lib": ["ES2023"],
     "types": ["@cloudflare/workers-types", "node"],
+    "allowImportingTsExtensions": true,
     "noEmit": true
   },
   "include": [
+    "cloudflare.config.ts",
+    ".cloudflare/types/index.d.ts",
     "src/worker/**/*.ts",
     "src/worker/**/*.d.ts",
     "src/shared/**/*.ts",

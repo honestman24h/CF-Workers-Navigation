@@ -13,18 +13,18 @@
 
 ## 技术栈
 
-| 部分       | 技术                                                                               |
-| ---------- | ---------------------------------------------------------------------------------- |
-| 运行存储   | Cloudflare Workers、D1（5 表精简 Schema）                                          |
-| 服务端     | Hono 5、Drizzle ORM、Zod 4                                                         |
-| 前端       | React 19、TanStack Router、Base UI、Tailwind CSS 4、Vite 8（原生状态无外部状态库） |
-| 浏览器扩展 | 原生 TypeScript + 轻量现代 CSS（Chromium / Firefox Manifest V3，零运行时框架）     |
-| 跨端契约   | `src/shared`（DTO 类型、端点、客户端、主题对比度与纯规则）                         |
-| 工程测试   | TypeScript 7、Vitest 5、`@cloudflare/vitest-plugin`、oxlint、oxfmt                 |
+| 部分       | 技术                                                                                    |
+| ---------- | --------------------------------------------------------------------------------------- |
+| 运行存储   | Cloudflare Workers、D1（5 表精简 Schema）                                               |
+| 服务端     | Hono 5、Drizzle ORM、Zod 4                                                              |
+| 前端       | React 19、TanStack Router、Base UI、Tailwind CSS 4、Vite 8、`@cloudflare/vite-plugin` 2 |
+| 浏览器扩展 | 原生 TypeScript + 轻量现代 CSS（Chromium / Firefox Manifest V3，零运行时框架）          |
+| 跨端契约   | `src/shared`（DTO 类型、端点、客户端、主题对比度与纯规则）                              |
+| 工程测试   | Cloudflare `cf` CLI、TypeScript 7、Vitest 5、`@cloudflare/vitest-plugin`、oxlint、oxfmt |
 
 ## 本地开发
 
-环境要求：Node.js `>=24`、pnpm `>=12`。
+环境要求：Node.js `>=24`、pnpm `>=12`（全局已安装 `cf` CLI 时会自动委托到项目锁定版本）。
 
 ```bash
 pnpm install
@@ -35,21 +35,25 @@ pnpm dev                         # 访问 http://localhost:8788
 
 常用命令：
 
-| 命令                    | 说明                                                  |
-| ----------------------- | ----------------------------------------------------- |
-| `pnpm dev`              | 构建 Web 并并行启动本地 Worker（8788）与 Web 监听     |
-| `pnpm build`            | 构建 Web 到 `dist/web`                                |
-| `pnpm build:extension`  | 同步构建 Chromium 与 Firefox 扩展目录及 `.zip` 安装包 |
-| `pnpm db:migrate:local` | 应用本地 D1 迁移（持久化在 `.wrangler/state`）        |
-| `pnpm test`             | 运行单元测试、Worker 集成测试与部署脚本测试           |
-| `pnpm check`            | 格式检查、lint、Wrangler 绑定类型、类型检查与全部测试 |
-| `pnpm cf:types:check`   | 校验 Wrangler 绑定类型声明                            |
+| 命令                     | 说明                                                                 |
+| ------------------------ | -------------------------------------------------------------------- |
+| `pnpm dev`               | 运行 `cf dev` 启动统一 Vite HMR + 本地 Worker 开发服务（8788）       |
+| `pnpm build`             | 运行 `cf build` 将 Web 与 Worker 统一构建至 `.cloudflare/output/v1/` |
+| `pnpm deploy:dry-run`    | 构建并离线校验 `.cloudflare/output/v1/` 发布包（不上传）             |
+| `pnpm deploy`            | 构建并以 `--prebuilt --no-provision` 发布同一份 Build Output         |
+| `pnpm build:extension`   | 同步构建 Chromium 与 Firefox 扩展目录及 `.zip` 安装包                |
+| `pnpm db:migrate:local`  | 应用本地 D1 迁移（持久化在 `.cloudflare/state`）                     |
+| `pnpm db:migrate:remote` | 对 `D1_DATABASE_ID` 指定的远端 D1 UUID 应用迁移                      |
+| `pnpm cf:typegen`        | 从 `cloudflare.config.ts` 生成 `.cloudflare/types/index.d.ts`        |
+| `pnpm test`              | 运行单元测试、Worker 集成测试与部署脚本测试                          |
+| `pnpm check`             | 格式检查、lint、绑定类型生成、类型检查与全部测试                     |
 
 ## 文档
 
 - [架构与核心设计](docs/architecture.md)：运行时、目录边界、5 表模型、存储/缓存边界、安全与视觉基线
 - [API 与契约](docs/api.md)：Cookie 会话与独立扩展令牌认证、`/api/v1` 路由总表、快照/设置 DTO、导入导出与错误码
 - [部署指南](docs/deployment.md)：D1 迁移、手动/CI 发布、浏览器扩展打包与安装（含 Firefox 自签名）、备份与回滚
+- [架构决策记录](docs/adr/0001-migrate-from-wrangler-to-cf-and-vite-plugin-v2.md)：迁移至 Cloudflare `cf` CLI 与 Vite Plugin v2 的背景与权衡
 
 ## 许可证
 

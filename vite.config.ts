@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { cloudflare } from '@cloudflare/vite-plugin';
 import babel from '@rolldown/plugin-babel';
 import tailwindcss from '@tailwindcss/vite';
 import react, { reactCompilerPreset } from '@vitejs/plugin-react';
@@ -45,20 +46,31 @@ export async function compileAppearanceInitScript(): Promise<string> {
   throw new Error('Failed to compile appearance init script');
 }
 
-function appearanceInitScript(): Plugin {
+export function appearanceInitScript(): Plugin {
+  const watchedFiles = new Set([
+    path.join(webRoot, 'appearance-init.ts'),
+    path.join(sharedRoot, 'theme.ts'),
+  ]);
   let compiledScript: string | null = null;
   return {
     name: 'navigation-appearance-init',
     enforce: 'pre',
     async buildStart() {
+      if (this.environment.name !== 'client') return;
       compiledScript = await compileAppearanceInitScript();
     },
+    hotUpdate({ file }) {
+      if (this.environment.name !== 'client') return;
+      if (!watchedFiles.has(path.resolve(file))) return;
+      compiledScript = null;
+      this.environment.hot.send({ type: 'full-reload' });
+    },
     async transformIndexHtml() {
-      const script = compiledScript ?? (await compileAppearanceInitScript());
+      compiledScript ??= await compileAppearanceInitScript();
       return [
         {
           tag: 'script',
-          children: script,
+          children: compiledScript,
           injectTo: 'head',
         },
       ];
@@ -70,16 +82,14 @@ function staticHeaders(): Plugin {
   return {
     name: 'navigation-static-headers',
     enforce: 'post',
-    config(config) {
-      // pnpm dev starts Wrangler alongside the watch build. Keep the initial
-      // build available while Wrangler discovers assets and while rebuilding.
-      if (config.build?.watch) return { build: { emptyOutDir: false } };
-    },
     generateBundle(_options, bundle) {
+      if (this.environment.name !== 'client') return;
       const html = bundle['index.html'];
       if (!html || html.type !== 'asset') throw new Error('Missing built index.html');
       const source = String(html.source);
-      const assets = Object.keys(bundle).filter((name) => name.startsWith('assets/'));
+      const assets = Object.keys(bundle)
+        .filter((name) => name.startsWith('assets/') && !name.endsWith('.map'))
+        .sort();
       const buildId = createHash('sha256').update(source).digest('hex').slice(0, 16);
       const serviceWorker = readFileSync(path.join(webRoot, 'service-worker.js'), 'utf8')
         .replace('__NAV_BUILD__', buildId)
@@ -110,9 +120,14 @@ function staticHeaders(): Plugin {
 }
 
 export default defineConfig({
-  root: webRoot,
+  root: projectRoot,
   publicDir: path.join(projectRoot, 'public'),
   plugins: [
+    cloudflare({
+      types: {
+        includeRuntime: false,
+      },
+    }),
     appearanceInitScript(),
     react(),
     babel({ presets: [reactCompilerPreset()] }),
@@ -125,33 +140,38 @@ export default defineConfig({
       '@shared': sharedRoot,
     },
   },
-  build: {
-    outDir: path.join(projectRoot, 'dist/web'),
-    emptyOutDir: true,
-    rollupOptions: {
-      output: {
-        entryFileNames: 'assets/[name]-[hash].js',
-        chunkFileNames: 'assets/[name]-[hash].js',
-        assetFileNames: 'assets/[name]-[hash].[ext]',
-        manualChunks(id) {
-          const normalized = id.replace(/\\/g, '/');
-          if (!normalized.includes('/node_modules/')) return;
-          if (normalized.includes('/@base-ui/react/')) {
-            return 'vendor-base-ui';
-          }
-          if (
-            normalized.includes('/react/') ||
-            normalized.includes('/react-dom/') ||
-            normalized.includes('/scheduler/')
-          ) {
-            return 'vendor-react';
-          }
-          if (normalized.includes('/@tanstack/react-router/')) {
-            return 'vendor-router';
-          }
-          if (normalized.includes('/lucide-react/')) {
-            return 'vendor-icons';
-          }
+  server: {
+    port: 8788,
+  },
+  environments: {
+    client: {
+      build: {
+        rollupOptions: {
+          output: {
+            entryFileNames: 'assets/[name]-[hash].js',
+            chunkFileNames: 'assets/[name]-[hash].js',
+            assetFileNames: 'assets/[name]-[hash].[ext]',
+            manualChunks(id) {
+              const normalized = id.replace(/\\/g, '/');
+              if (!normalized.includes('/node_modules/')) return;
+              if (normalized.includes('/@base-ui/react/')) {
+                return 'vendor-base-ui';
+              }
+              if (
+                normalized.includes('/react/') ||
+                normalized.includes('/react-dom/') ||
+                normalized.includes('/scheduler/')
+              ) {
+                return 'vendor-react';
+              }
+              if (normalized.includes('/@tanstack/react-router/')) {
+                return 'vendor-router';
+              }
+              if (normalized.includes('/lucide-react/')) {
+                return 'vendor-icons';
+              }
+            },
+          },
         },
       },
     },

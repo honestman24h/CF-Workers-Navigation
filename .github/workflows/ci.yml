@@ -11,6 +11,9 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  CF_SEND_TELEMETRY: 'false'
+
 jobs:
   check:
     name: Check
@@ -35,13 +38,11 @@ jobs:
       - name: Check
         run: pnpm check
 
-      - name: Build Web
+      - name: Build Web and Worker
         run: pnpm build
 
       - name: Build Extension
         run: pnpm build:extension
 
       - name: Validate Worker package
-        env:
-          WRANGLER_SEND_METRICS: 'false'
-        run: pnpm exec wrangler deploy --dry-run
+        run: pnpm exec cf deploy --prebuilt --dry-run

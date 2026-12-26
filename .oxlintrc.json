@@ -14,7 +14,7 @@
     "jsx-a11y/prefer-tag-over-role": "off",
     "jsx-a11y/label-has-associated-control": "off"
   },
-  "ignorePatterns": ["**/node_modules/**", "**/dist/**", "**/coverage/**"],
+  "ignorePatterns": ["**/.cloudflare/**", "**/node_modules/**", "**/dist/**", "**/coverage/**"],
   "overrides": [
     {
       "files": ["src/shared/**/*.ts"],

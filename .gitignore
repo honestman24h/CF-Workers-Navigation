@@ -3,6 +3,7 @@ node_modules
 .pnpm-store
 
 # build and tooling
+.cloudflare
 dist
 coverage
 .vitest
@@ -11,8 +12,6 @@ coverage
 
 # local configuration
 .dev.vars
-wrangler.ci.jsonc
-wrangler.secrets.json
 .env
 .env.*
 !.env.example
