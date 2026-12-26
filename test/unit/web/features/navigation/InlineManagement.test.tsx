@@ -696,6 +696,16 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
   await waitFor(() => Boolean(container.querySelector('a[aria-label*="已加入常用"]')));
 
+  const iconLink = container.querySelector<HTMLAnchorElement>('a[aria-label*="内网面板"]')!;
+  await act(async () => {
+    iconLink.focus();
+  });
+  await waitFor(() => Boolean(document.querySelector('[role="tooltip"]')));
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('内网面板');
+  await act(async () => {
+    iconLink.blur();
+  });
+
   await openMenuAndClick(
     container,
     '[aria-label="更多操作：内网面板"]',

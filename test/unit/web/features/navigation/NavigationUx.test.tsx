@@ -126,4 +126,17 @@ it('supports switching between card and icon density views and retrying failed s
   const iconToggle = container.querySelector<HTMLButtonElement>('button[aria-label="图标视图"]')!;
   await click(iconToggle);
   expect(iconToggle.getAttribute('aria-pressed')).toBe('true');
+
+  // 图标模式下悬停/聚焦书签时，提示框仅展示书签标题（title），不展示描述、域名或分类等冗余信息
+  const bookmarkLink = container.querySelector<HTMLAnchorElement>('a[href="https://example.com"]')!;
+  expect(bookmarkLink).not.toBeNull();
+  expect(bookmarkLink.getAttribute('title')).toBeNull();
+  await act(async () => {
+    bookmarkLink.focus();
+  });
+  const tooltip = document.querySelector('[role="tooltip"]');
+  expect(tooltip?.textContent).toBe('Example');
+  expect(tooltip?.textContent).not.toContain('Desc');
+  expect(tooltip?.textContent).not.toContain('example.com');
+  expect(tooltip?.textContent).not.toContain('常用');
 });

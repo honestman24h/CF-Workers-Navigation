@@ -173,7 +173,6 @@ const BookmarkCard = memo(function BookmarkCard({
 }) {
   const isPrivate = bookmark.effectiveVisibility === 'private';
   const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
-  const metaSummary = showCategoryBadge && categoryBadgeLabel ? [categoryBadgeLabel] : [];
   const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
   const inCommon = Boolean(commonCopy);
   const statusLabels: string[] = [];
@@ -209,36 +208,8 @@ const BookmarkCard = memo(function BookmarkCard({
             describeTrigger
             side="top"
             sideOffset={8}
-            className="max-w-[min(16rem,calc(100vw-1.5rem))] flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left"
-            content={
-              <>
-                <span className="flex w-full min-w-0 items-center gap-1.5">
-                  <span className="truncate text-xs leading-snug font-semibold">
-                    {bookmark.title}
-                  </span>
-                  {inCommon ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
-                      <Star aria-hidden="true" className="size-2.5 fill-current" />
-                      常用
-                    </span>
-                  ) : null}
-                  {isPrivate ? (
-                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
-                      <LockKeyhole aria-hidden="true" className="size-2.5" />
-                      {privateLabel}
-                    </span>
-                  ) : null}
-                </span>
-                <span className="line-clamp-2 w-full text-[11px] leading-snug font-normal opacity-80">
-                  {secondaryText}
-                </span>
-                {metaSummary.length > 0 ? (
-                  <span className="mt-0.5 line-clamp-1 w-full text-[10px] leading-snug font-normal opacity-70">
-                    {metaSummary.join(' · ')}
-                  </span>
-                ) : null}
-              </>
-            }
+            className="max-w-[min(16rem,calc(100vw-1.5rem))] text-center wrap-break-word"
+            content={bookmark.title}
           >
             <a
               href={bookmark.url}
@@ -646,15 +617,18 @@ export function FeedContent({
             className={cn(gridClass, canReorder && 'bookmark-sort-list relative')}
           >
             {sortable.orderedItems.map((bookmark, index) => {
-              const secondaryText =
-                bookmark.description ||
-                actions.domainById?.get(bookmark.id) ||
-                domainOf(bookmark.url);
-              const categoryBadgeLabel = showCategoryBadge
-                ? ((bookmark.categoryId !== null
-                    ? actions.categoryPathById?.get(bookmark.categoryId)
-                    : undefined) ?? bookmark.categoryName)
-                : bookmark.categoryName;
+              const secondaryText = compact
+                ? ''
+                : bookmark.description ||
+                  actions.domainById?.get(bookmark.id) ||
+                  domainOf(bookmark.url);
+              const categoryBadgeLabel = compact
+                ? null
+                : showCategoryBadge
+                  ? ((bookmark.categoryId !== null
+                      ? actions.categoryPathById?.get(bookmark.categoryId)
+                      : undefined) ?? bookmark.categoryName)
+                  : bookmark.categoryName;
               const canToggleCommon = Boolean(
                 actions.authed &&
                 actions.commonCategoryId != null &&
