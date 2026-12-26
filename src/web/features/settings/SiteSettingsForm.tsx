@@ -22,7 +22,7 @@ import {
   normalizeHexColor,
   toPublicSettings,
 } from '@shared';
-import { Check, ExternalLink, RotateCcw, Shield, Sparkles } from 'lucide-react';
+import { Check, ExternalLink, Palette, RotateCcw, Shield } from 'lucide-react';
 import { useCallback, useEffect, useState, type CSSProperties } from 'react';
 
 import { ApiError, api } from '@/api/client';
@@ -208,7 +208,7 @@ export function SiteSettingsForm({ refreshKey = 0 }: { refreshKey?: number }) {
         <Card className="glass-panel rounded-3xl border ring-0 [--card-spacing:--spacing(6)] sm:[--card-spacing:--spacing(7)]">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Sparkles aria-hidden="true" className="size-4.5 text-primary" />
+              <Palette aria-hidden="true" className="size-4.5 text-primary" />
               <h2>站点个性化与液态玻璃</h2>
             </CardTitle>
             <CardDescription>
@@ -224,6 +224,8 @@ export function SiteSettingsForm({ refreshKey = 0 }: { refreshKey?: number }) {
                     src={debouncedBgUrl}
                     alt=""
                     aria-hidden="true"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
                     className="pointer-events-none absolute inset-0 size-full object-cover"
                     style={{ filter: `blur(${Math.min(draft.bgBlur, 24)}px)` }}
                   />

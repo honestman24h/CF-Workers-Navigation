@@ -19,7 +19,16 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 
 import { api, ApiError } from '@/api/client';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
@@ -43,8 +52,7 @@ import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/k
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
 import { COMMON_SYSTEM_KEY } from '@shared/api/types';
-import { filterSnapshotBookmarks } from '@shared/bookmarks';
-import { normalizeUrl } from '@shared/url';
+import { createBookmarkSearchIndex, filterIndexedBookmarks } from '@shared/bookmarks';
 
 import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
 import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
@@ -158,6 +166,10 @@ function NavigationSurface() {
   });
   const roots = useMemo(() => buildCategoryTree(snapshot.categories), [snapshot.categories]);
   const totals = useMemo(() => descendantTotals(snapshot.categories), [snapshot.categories]);
+  const bookmarkIndex = useMemo(
+    () => createBookmarkSearchIndex(snapshot.bookmarks),
+    [snapshot.bookmarks],
+  );
   const commonCategory = useMemo(
     () => snapshot.categories.find((item) => item.systemKey === COMMON_SYSTEM_KEY) ?? null,
     [snapshot.categories],
@@ -165,13 +177,13 @@ function NavigationSurface() {
   const commonBookmarksByUrl = useMemo(() => {
     const map = new Map<string, Bookmark>();
     if (!auth.authed || !commonCategory) return map;
-    for (const item of snapshot.bookmarks) {
-      if (item.categoryId === commonCategory.id) {
-        map.set(normalizeUrl(item.url), item);
+    for (const entry of bookmarkIndex.entries) {
+      if (entry.bookmark.categoryId === commonCategory.id) {
+        map.set(entry.normalizedUrl, entry.bookmark);
       }
     }
     return map;
-  }, [auth.authed, commonCategory, snapshot.bookmarks]);
+  }, [auth.authed, commonCategory, bookmarkIndex]);
   const categoryPathById = useMemo(() => {
     const byId = new Map(snapshot.categories.map((item) => [item.id, item]));
     const paths = new Map<number, string>();
@@ -182,31 +194,35 @@ function NavigationSurface() {
     return paths;
   }, [snapshot.categories]);
   const browse = useCategoryBrowse(roots, snapshot.data !== null);
-  const { search, update, fallbackUncategorized } = browse;
+  const { search, update, fallbackUncategorized, selectCategory: browseSelectCategory } = browse;
 
   const [draft, setDraft] = useState(search.q ?? '');
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const activeQuery = draft.trim() || undefined;
-  const searching = Boolean(activeQuery);
+  const deferredQuery = useDeferredValue(activeQuery);
+  const searching = Boolean(deferredQuery);
   const isCommonRoot = Boolean(!searching && browse.root?.systemKey === COMMON_SYSTEM_KEY);
 
-  // 本地毫秒级过滤整站快照（支持两层分类范围与关键词匹配标题、简介与网址）
+  // 在预计算索引上执行零 URL 解析、零临时字符串分配的本地过滤（结合 useDeferredValue 保持键入 0ms 响应）
   const filteredBookmarks = useMemo(() => {
     if (searching) {
-      return filterSnapshotBookmarks(snapshot.bookmarks, { query: activeQuery });
+      return filterIndexedBookmarks(bookmarkIndex, { query: deferredQuery });
     }
     if (isCommonRoot && browse.root) {
-      return filterSnapshotBookmarks(snapshot.bookmarks, {
+      return filterIndexedBookmarks(bookmarkIndex, {
         categoryIds: new Set([browse.root.id]),
       });
     }
     if (search.category === 'uncategorized' || fallbackUncategorized) {
-      return filterSnapshotBookmarks(snapshot.bookmarks, { uncategorized: true });
+      return filterIndexedBookmarks(bookmarkIndex, { uncategorized: true });
     }
     return snapshot.bookmarks;
   }, [
+    bookmarkIndex,
     snapshot.bookmarks,
     searching,
-    activeQuery,
+    deferredQuery,
     isCommonRoot,
     browse.root,
     search.category,
@@ -405,13 +421,16 @@ function NavigationSurface() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [editor, categoryEditor, pendingDelete, pendingCategoryDelete, drawerOpen, toggleSidebar]);
 
-  function selectCategory(category?: string) {
-    void browse.selectCategory(category, draft);
-  }
-  function clearSearch() {
+  const selectCategory = useCallback(
+    (category?: string) => {
+      void browseSelectCategory(category, draftRef.current);
+    },
+    [browseSelectCategory],
+  );
+  const clearSearch = useCallback(() => {
     setDraft('');
-    void update({ ...search, q: undefined }, true);
-  }
+    void update((previous) => ({ ...previous, q: undefined }), true);
+  }, [update]);
 
   const mutations = useBookmarkMutations({
     onContentChange() {
@@ -522,33 +541,77 @@ function NavigationSurface() {
     await mutations.remove(pendingDelete.id);
   }
 
-  const actions: BookmarkActions = {
-    authed: auth.authed,
-    density: activeDensity,
-    pendingIds: mutations.pendingIds,
-    commonCategoryId: commonCategory?.id ?? null,
-    commonBookmarksByUrl,
-    categoryPathById,
-    onCreate: openCreateBookmark,
-    onPreloadEditor: preloadEditor,
-    onEdit: (bookmark) => setEditor({ kind: 'edit', bookmark }),
-    onToggleCommon: commonCategory
-      ? (bookmark, existingCommon) => {
-          if (existingCommon) {
-            void mutations.removeFromCommon(bookmark.id, existingCommon.id);
-          } else {
-            void mutations.addToCommon(bookmark, commonCategory.id);
+  const handleEditBookmark = useCallback((bookmark: Bookmark) => {
+    setEditor({ kind: 'edit', bookmark });
+  }, []);
+  const handleDeleteBookmark = useCallback((bookmark: Bookmark) => {
+    setPendingDelete(bookmark);
+  }, []);
+  const handleToggleVisibility = useCallback(
+    (bookmark: Bookmark) => {
+      void mutations.toggleVisibility(bookmark);
+    },
+    [mutations.toggleVisibility],
+  );
+  const commonCategoryId = commonCategory?.id ?? null;
+  const handleToggleCommon = useMemo(
+    () =>
+      commonCategoryId !== null
+        ? (bookmark: Bookmark, existingCommon?: Bookmark) => {
+            if (existingCommon) {
+              void mutations.removeFromCommon(bookmark.id, existingCommon.id);
+            } else {
+              void mutations.addToCommon(bookmark, commonCategoryId);
+            }
           }
-        }
-      : undefined,
-    onToggleVisibility: (bookmark) => void mutations.toggleVisibility(bookmark),
-    onDelete: (bookmark) => setPendingDelete(bookmark),
-    onSelectCategory: (slug) => selectCategory(slug),
-    onReorder: snapshot.applyBookmarksOrder,
-    onReorderCommitted: snapshot.refresh,
-    onNotice: notifyMessage,
-    onUnauthorized: unauthorized,
-  };
+        : undefined,
+    [commonCategoryId, mutations.addToCommon, mutations.removeFromCommon],
+  );
+
+  const actions: BookmarkActions = useMemo(
+    () => ({
+      authed: auth.authed,
+      density: activeDensity,
+      pendingIds: mutations.pendingIds,
+      commonCategoryId,
+      commonBookmarksByUrl,
+      categoryPathById,
+      domainById: bookmarkIndex.domainById,
+      normalizedUrlById: bookmarkIndex.normalizedUrlById,
+      onCreate: openCreateBookmark,
+      onPreloadEditor: preloadEditor,
+      onEdit: handleEditBookmark,
+      onToggleCommon: handleToggleCommon,
+      onToggleVisibility: handleToggleVisibility,
+      onDelete: handleDeleteBookmark,
+      onSelectCategory: selectCategory,
+      onReorder: snapshot.applyBookmarksOrder,
+      onReorderCommitted: snapshot.refresh,
+      onNotice: notifyMessage,
+      onUnauthorized: unauthorized,
+    }),
+    [
+      auth.authed,
+      activeDensity,
+      mutations.pendingIds,
+      commonCategoryId,
+      commonBookmarksByUrl,
+      categoryPathById,
+      bookmarkIndex.domainById,
+      bookmarkIndex.normalizedUrlById,
+      openCreateBookmark,
+      preloadEditor,
+      handleEditBookmark,
+      handleToggleCommon,
+      handleToggleVisibility,
+      handleDeleteBookmark,
+      selectCategory,
+      snapshot.applyBookmarksOrder,
+      snapshot.refresh,
+      notifyMessage,
+      unauthorized,
+    ],
+  );
 
   function submitSearch() {
     if (composing) return;
@@ -651,7 +714,7 @@ function NavigationSurface() {
     <div
       data-sidebar-state={sidebarOpen ? 'expanded' : 'collapsed'}
       className={cn(
-        'front-surface min-h-dvh pb-[max(2rem,env(safe-area-inset-bottom))] text-foreground lg:grid lg:pb-0 motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-200',
+        'front-surface min-h-dvh pb-[max(2rem,env(safe-area-inset-bottom))] text-foreground lg:grid lg:pb-0 motion-safe:lg:transition-[grid-template-columns] motion-safe:lg:duration-180 motion-safe:lg:ease-[cubic-bezier(0.22,1,0.36,1)]',
         sidebarOpen ? 'lg:grid-cols-[264px_minmax(0,1fr)]' : 'lg:grid-cols-[72px_minmax(0,1fr)]',
       )}
     >
@@ -722,10 +785,8 @@ function NavigationSurface() {
           id="front-sidebar"
           data-state={sidebarOpen ? 'expanded' : 'collapsed'}
           className={cn(
-            'glass-surface hidden border-r lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col lg:justify-between motion-safe:lg:transition-[width,padding] motion-safe:lg:duration-200',
-            sidebarOpen
-              ? 'lg:w-[264px] lg:px-4 lg:py-5'
-              : 'lg:w-[72px] lg:items-center lg:px-2 lg:py-4',
+            'glass-surface hidden border-r lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-full lg:flex-col lg:justify-between lg:[contain:layout_style]',
+            sidebarOpen ? 'lg:px-4 lg:py-5' : 'lg:items-center lg:px-2 lg:py-4',
           )}
         >
           <div
@@ -781,10 +842,10 @@ function NavigationSurface() {
                     <PanelLeftClose aria-hidden="true" className="size-4" />
                   ) : (
                     <>
-                      <BrandIcon className="size-9 shrink-0 group-focus-visible:scale-90 group-focus-visible:opacity-0 motion-safe:transition-[opacity,transform] motion-safe:duration-150 hover-capable:group-hover:scale-90 hover-capable:group-hover:opacity-0" />
+                      <BrandIcon className="size-9 shrink-0 group-focus-visible:scale-90 group-focus-visible:opacity-0 motion-safe:transition-[opacity,scale] motion-safe:duration-150 hover-capable:group-hover:scale-90 hover-capable:group-hover:opacity-0" />
                       <PanelLeftOpen
                         aria-hidden="true"
-                        className="pointer-events-none absolute size-4.5 scale-90 text-foreground opacity-0 group-focus-visible:scale-100 group-focus-visible:opacity-100 motion-safe:transition-[opacity,transform] motion-safe:duration-150 hover-capable:group-hover:scale-100 hover-capable:group-hover:opacity-100"
+                        className="pointer-events-none absolute size-4.5 scale-90 text-foreground opacity-0 group-focus-visible:scale-100 group-focus-visible:opacity-100 motion-safe:transition-[opacity,scale] motion-safe:duration-150 hover-capable:group-hover:scale-100 hover-capable:group-hover:opacity-100"
                       />
                     </>
                   )}
@@ -1175,7 +1236,7 @@ function NavigationSurface() {
                   actions={actions}
                   categoryActions={auth.authed && isCommonRoot ? categoryActions : undefined}
                   highlighted={highlighted}
-                  activeQuery={activeQuery}
+                  activeQuery={deferredQuery}
                   onRemoveQuery={clearSearch}
                   onClear={clearSearch}
                 />

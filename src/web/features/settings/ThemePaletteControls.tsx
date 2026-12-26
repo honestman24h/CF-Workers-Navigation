@@ -19,7 +19,7 @@ const THEME_ITEMS = [
 ] as const;
 
 const themeSegmentItem =
-  'group flex min-h-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow] outline-none focus-visible:ring-2 focus-visible:ring-ring/45 data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-primary/25 hover:text-foreground';
+  'group flex min-h-12 cursor-pointer flex-col items-center justify-center gap-1 rounded-lg px-1.5 py-1.5 text-xs font-medium text-muted-foreground transition-[background-color,color,box-shadow,scale] duration-150 ease-out outline-none focus-visible:ring-2 focus-visible:ring-ring/45 motion-safe:active:scale-[0.97] data-checked:bg-card data-checked:text-foreground data-checked:shadow-xs data-checked:ring-1 data-checked:ring-primary/25 hover:text-foreground';
 
 export type ThemeModeProps = {
   theme: Theme;

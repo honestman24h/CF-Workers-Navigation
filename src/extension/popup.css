@@ -1,22 +1,22 @@
 :root {
   color-scheme: light dark;
-  --bg: light-dark(#f3f5fb, #0c101b);
-  --bg-accent: light-dark(rgba(91, 108, 249, 0.12), rgba(124, 141, 255, 0.16));
-  --surface: light-dark(rgba(255, 255, 255, 0.84), rgba(20, 25, 39, 0.84));
-  --surface-strong: light-dark(rgba(255, 255, 255, 0.96), rgba(26, 33, 52, 0.96));
-  --border: light-dark(rgba(15, 23, 42, 0.12), rgba(226, 232, 240, 0.14));
-  --text: light-dark(#0f172a, #f1f5f9);
-  --muted: light-dark(#475569, #94a3b8);
-  --primary: light-dark(#4f5ef7, #7b8cff);
-  --primary-hover: light-dark(#4150e8, #8e9dff);
-  --primary-fg: light-dark(#ffffff, #0c101b);
-  --danger-bg: light-dark(rgba(220, 38, 38, 0.08), rgba(248, 113, 113, 0.14));
-  --danger-border: light-dark(rgba(220, 38, 38, 0.25), rgba(248, 113, 113, 0.35));
-  --danger-text: light-dark(#b91c1c, #fca5a5);
-  --hint-bg: light-dark(rgba(79, 94, 247, 0.08), rgba(123, 140, 255, 0.12));
-  --hint-border: light-dark(rgba(79, 94, 247, 0.22), rgba(123, 140, 255, 0.3));
-  --success-text: light-dark(#15803d, #86efac);
-  --ring: light-dark(rgba(79, 94, 247, 0.45), rgba(123, 140, 255, 0.55));
+  --bg: light-dark(#f6f7f8, #0c0d10);
+  --bg-accent: light-dark(rgb(49 78 138 / 0.06), rgb(138 169 222 / 0.09));
+  --surface: light-dark(rgb(255 255 255 / 0.86), rgb(22 24 29 / 0.86));
+  --surface-strong: light-dark(rgb(255 255 255 / 0.96), rgb(28 31 38 / 0.96));
+  --border: light-dark(rgb(20 22 26 / 0.11), rgb(255 255 255 / 0.11));
+  --text: light-dark(#14161a, #f1f3f5);
+  --muted: light-dark(#525866, #98a0ad);
+  --primary: light-dark(#314e8a, #8aa9de);
+  --primary-hover: light-dark(#263f73, #7698d4);
+  --primary-fg: light-dark(#ffffff, #0b0f19);
+  --danger-bg: light-dark(rgb(185 28 28 / 0.08), rgb(229 115 115 / 0.14));
+  --danger-border: light-dark(rgb(185 28 28 / 0.24), rgb(229 115 115 / 0.34));
+  --danger-text: light-dark(#b91c1c, #f09a9a);
+  --hint-bg: light-dark(rgb(49 78 138 / 0.07), rgb(138 169 222 / 0.1));
+  --hint-border: light-dark(rgb(49 78 138 / 0.2), rgb(138 169 222 / 0.26));
+  --success-text: light-dark(#1d6650, #6fc3a7);
+  --ring: light-dark(rgb(49 78 138 / 0.42), rgb(138 169 222 / 0.52));
 }
 
 * {
@@ -333,11 +333,8 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    transition-duration: 0.01ms !important;
-    animation-duration: 0.01ms !important;
+  .view-panel {
+    animation: none;
   }
 }
 

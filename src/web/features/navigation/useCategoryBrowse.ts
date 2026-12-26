@@ -105,14 +105,17 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
     void update((previous) => ({ ...previous, category: undefined }), true);
   }, [invalidCategory, update]);
 
-  function selectCategory(slug?: string, query = search.q ?? '') {
-    setMissingCategory(false);
-    return update((previous) => ({
-      ...previous,
-      category: slug,
-      q: query.trim() || undefined,
-    }));
-  }
+  const selectCategory = useCallback(
+    (slug?: string, query?: string) => {
+      setMissingCategory(false);
+      return update((previous) => ({
+        ...previous,
+        category: slug,
+        q: (query ?? previous.q ?? '').trim() || undefined,
+      }));
+    },
+    [update],
+  );
 
   return {
     search,

@@ -18,7 +18,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 
 import { ImageWithFallback } from '@/components/ImageWithFallback';
 import { TooltipHint, TooltipProvider } from '@/components/ui/tooltip';
@@ -35,6 +35,9 @@ import { categorySectionId } from './categoryBrowse';
 import { CategoryCardMenu } from './CategoryCardMenu';
 import { FrontButton } from './controls';
 
+const DEFERRED_CARD_START_INDEX = 24;
+const MAX_STAGGER_CARDS = 10;
+
 export type BookmarkActions = {
   authed: boolean;
   density?: ViewDensity;
@@ -42,6 +45,8 @@ export type BookmarkActions = {
   commonCategoryId?: number | null;
   commonBookmarksByUrl?: ReadonlyMap<string, Bookmark>;
   categoryPathById?: ReadonlyMap<number, string>;
+  domainById?: ReadonlyMap<number, string>;
+  normalizedUrlById?: ReadonlyMap<number, string>;
   onCreate?: (categoryId: number | null) => void;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
@@ -94,6 +99,416 @@ export function SortModeToggle({ active, onToggle }: { active: boolean; onToggle
   );
 }
 
+type SortableItemProps = ReturnType<ReturnType<typeof useSortableList<Bookmark>>['getItemProps']>;
+type SortableHandleProps = ReturnType<
+  ReturnType<typeof useSortableList<Bookmark>>['getHandleProps']
+>;
+
+const BookmarkCard = memo(function BookmarkCard({
+  bookmark,
+  index,
+  totalCount,
+  isHighlighted,
+  compact,
+  iconOnly,
+  canReorder,
+  sortingActive,
+  reorderSaving,
+  isGrabbed,
+  staggerEnter,
+  deferred,
+  eagerIcon,
+  secondaryText,
+  categoryBadgeLabel,
+  showCategoryBadge,
+  canToggleCommon,
+  commonCopy,
+  pending,
+  authed,
+  onPreloadEditor,
+  onEdit,
+  onToggleCommon,
+  onToggleVisibility,
+  onDelete,
+  onSelectCategory,
+  itemProps,
+  handleProps,
+  movePrevRef,
+  moveNextRef,
+  onMovePrev,
+  onMoveNext,
+}: {
+  bookmark: Bookmark;
+  index: number;
+  totalCount: number;
+  isHighlighted: boolean;
+  compact: boolean;
+  iconOnly: boolean;
+  canReorder: boolean;
+  sortingActive: boolean;
+  reorderSaving: boolean;
+  isGrabbed: boolean;
+  staggerEnter: boolean;
+  deferred: boolean;
+  eagerIcon: boolean;
+  secondaryText: string;
+  categoryBadgeLabel: string | null;
+  showCategoryBadge: boolean;
+  canToggleCommon: boolean;
+  commonCopy: Bookmark | undefined;
+  pending: boolean;
+  authed: boolean;
+  onPreloadEditor?: () => void;
+  onEdit: (bookmark: Bookmark) => void;
+  onToggleCommon?: (bookmark: Bookmark, existingCommon?: Bookmark) => void;
+  onToggleVisibility?: (bookmark: Bookmark) => void;
+  onDelete?: (bookmark: Bookmark) => void;
+  onSelectCategory?: (slug: string) => void;
+  itemProps?: SortableItemProps;
+  handleProps?: SortableHandleProps;
+  movePrevRef?: (node: HTMLButtonElement | null) => void;
+  moveNextRef?: (node: HTMLButtonElement | null) => void;
+  onMovePrev?: () => void;
+  onMoveNext?: () => void;
+}) {
+  const isPrivate = bookmark.effectiveVisibility === 'private';
+  const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
+  const metaSummary = showCategoryBadge && categoryBadgeLabel ? [categoryBadgeLabel] : [];
+  const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
+  const inCommon = Boolean(commonCopy);
+  const statusLabels: string[] = [];
+  if (inCommon) statusLabels.push('已加入常用');
+  if (isPrivate) statusLabels.push(privateLabel);
+  const linkAriaLabel =
+    statusLabels.length > 0
+      ? `打开 ${bookmark.title}（${statusLabels.join('，')}）`
+      : `打开 ${bookmark.title}`;
+
+  return (
+    <li
+      {...itemProps}
+      data-density={compact ? 'compact' : 'comfortable'}
+      style={staggerEnter ? ({ '--sibling-index': index + 1 } as CSSProperties) : undefined}
+      className={cn(
+        'bookmark-card group relative flex min-w-0 flex-col rounded-2xl border border-border/80 bg-background/62 shadow-2xs hover:border-primary/40 hover:bg-card hover:shadow-sm dark:bg-secondary/45 dark:hover:bg-card',
+        staggerEnter && 'card-stagger-enter',
+        deferred && 'deferred-card',
+        canReorder && 'sortable-item',
+        iconOnly
+          ? 'aspect-square items-center justify-center'
+          : compact
+            ? 'justify-between gap-2 overflow-hidden p-2.5'
+            : 'justify-between gap-3 overflow-hidden p-4',
+        isHighlighted && 'border-primary bg-accent ring-2 ring-primary/25 dark:bg-accent',
+      )}
+    >
+      {iconOnly ? (
+        <>
+          <TooltipHint
+            enabled
+            describeTrigger
+            side="top"
+            sideOffset={8}
+            className="max-w-[min(16rem,calc(100vw-1.5rem))] flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left"
+            content={
+              <>
+                <span className="flex w-full min-w-0 items-center gap-1.5">
+                  <span className="truncate text-xs leading-snug font-semibold">
+                    {bookmark.title}
+                  </span>
+                  {inCommon ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
+                      <Star aria-hidden="true" className="size-2.5 fill-current" />
+                      常用
+                    </span>
+                  ) : null}
+                  {isPrivate ? (
+                    <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
+                      <LockKeyhole aria-hidden="true" className="size-2.5" />
+                      {privateLabel}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="line-clamp-2 w-full text-[11px] leading-snug font-normal opacity-80">
+                  {secondaryText}
+                </span>
+                {metaSummary.length > 0 ? (
+                  <span className="mt-0.5 line-clamp-1 w-full text-[10px] leading-snug font-normal opacity-70">
+                    {metaSummary.join(' · ')}
+                  </span>
+                ) : null}
+              </>
+            }
+          >
+            <a
+              href={bookmark.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={linkAriaLabel}
+              className="flex size-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+            >
+              <span
+                aria-hidden="true"
+                className="bookmark-card-icon grid size-10 place-items-center"
+              >
+                <ImageWithFallback
+                  src={bookmarkIconSrc(bookmark)}
+                  loading={eagerIcon ? 'eager' : 'lazy'}
+                  width={32}
+                  height={32}
+                  className="size-8 rounded-lg object-contain"
+                  fallback={
+                    <span className="text-lg font-semibold text-primary">
+                      {firstGlyph(bookmark.title)}
+                    </span>
+                  }
+                />
+              </span>
+            </a>
+          </TooltipHint>
+          {inCommon ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-1.5 left-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
+            >
+              <Star className="size-2.5 fill-current" />
+            </span>
+          ) : null}
+          {isPrivate ? (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute right-1.5 bottom-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
+            >
+              <LockKeyhole className="size-2.5" />
+            </span>
+          ) : null}
+          {authed ? (
+            <BookmarkCardMenu
+              bookmark={bookmark}
+              disabled={pending}
+              variant="icon"
+              inCommon={inCommon}
+              onPreloadEditor={onPreloadEditor}
+              onEdit={onEdit}
+              onToggleCommon={
+                canToggleCommon ? (target) => onToggleCommon?.(target, commonCopy) : undefined
+              }
+              onToggleVisibility={onToggleVisibility}
+              onDelete={onDelete}
+            />
+          ) : null}
+        </>
+      ) : compact ? (
+        <div className="relative min-w-0">
+          <a
+            href={bookmark.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={
+              isPrivate ? `打开 ${bookmark.title}（${privateLabel}）` : `打开 ${bookmark.title}`
+            }
+            className="flex flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+          >
+            <span
+              aria-hidden="true"
+              className="bookmark-card-icon grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60"
+            >
+              <ImageWithFallback
+                src={bookmarkIconSrc(bookmark)}
+                loading={eagerIcon ? 'eager' : 'lazy'}
+                width={24}
+                height={24}
+                className="size-6 rounded-md object-contain"
+                fallback={
+                  <span className="text-sm font-semibold text-primary">
+                    {firstGlyph(bookmark.title)}
+                  </span>
+                }
+              />
+            </span>
+            <span
+              className="w-full truncate text-xs leading-4 font-medium text-foreground transition-colors group-hover:text-primary"
+              title={bookmark.title}
+            >
+              {bookmark.title}
+            </span>
+          </a>
+          {isPrivate ? (
+            <span
+              aria-hidden="true"
+              title={
+                bookmark.visibility === 'private'
+                  ? '私有书签，仅管理员可见'
+                  : '受上级私有分类限制，仅管理员可见'
+              }
+              className="pointer-events-none absolute top-0.5 right-0.5 grid size-4 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
+            >
+              <LockKeyhole className="size-2.5" />
+            </span>
+          ) : null}
+        </div>
+      ) : (
+        <>
+          <div className="flex min-w-0 items-start gap-1.5">
+            <a
+              href={bookmark.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={linkAriaLabel}
+              className="flex min-w-0 flex-1 items-start gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+            >
+              <span className="bookmark-card-icon grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60">
+                <ImageWithFallback
+                  src={bookmarkIconSrc(bookmark)}
+                  loading={eagerIcon ? 'eager' : 'lazy'}
+                  width={24}
+                  height={24}
+                  className="size-6 rounded-md object-contain"
+                  fallback={
+                    <span className="text-base font-semibold text-primary">
+                      {firstGlyph(bookmark.title)}
+                    </span>
+                  }
+                />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className="truncate text-[15px] leading-5 font-semibold text-foreground transition-colors group-hover:text-primary"
+                    title={bookmark.title}
+                  >
+                    {bookmark.title}
+                  </span>
+                  {inCommon ? (
+                    <span
+                      aria-hidden="true"
+                      title="已加入常用"
+                      className="inline-flex shrink-0 items-center text-primary"
+                    >
+                      <Star className="size-3.5 fill-current" />
+                    </span>
+                  ) : null}
+                </span>
+                <span
+                  className="mt-1 block truncate text-xs leading-4 text-muted-foreground"
+                  title={bookmark.description ?? bookmark.url}
+                >
+                  {secondaryText}
+                </span>
+              </span>
+            </a>
+            {authed && !sortingActive ? (
+              <BookmarkCardMenu
+                bookmark={bookmark}
+                disabled={pending}
+                variant="card"
+                inCommon={inCommon}
+                onPreloadEditor={onPreloadEditor}
+                onEdit={onEdit}
+                onToggleCommon={
+                  canToggleCommon ? (target) => onToggleCommon?.(target, commonCopy) : undefined
+                }
+                onToggleVisibility={onToggleVisibility}
+                onDelete={onDelete}
+              />
+            ) : null}
+          </div>
+
+          {hasMetaRow ? (
+            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+              {isPrivate ? (
+                <span
+                  title={
+                    bookmark.visibility === 'private'
+                      ? '私有书签，仅管理员可见'
+                      : '受上级私有分类限制，仅管理员可见'
+                  }
+                  className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-accent px-1.5 py-0.5 text-[11px] font-medium text-primary"
+                >
+                  <LockKeyhole aria-hidden="true" className="size-3 shrink-0" />
+                  {privateLabel}
+                </span>
+              ) : null}
+              {categoryBadgeLabel ? (
+                showCategoryBadge && bookmark.categorySlug && onSelectCategory ? (
+                  <button
+                    type="button"
+                    onClick={() => onSelectCategory(bookmark.categorySlug!)}
+                    title={`查看分类：${categoryBadgeLabel}`}
+                    className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
+                  >
+                    <Folder aria-hidden="true" className="size-3 shrink-0" />
+                    <span className="truncate">{categoryBadgeLabel}</span>
+                  </button>
+                ) : (
+                  <span
+                    title={categoryBadgeLabel}
+                    className="inline-flex max-w-48 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+                  >
+                    <Folder aria-hidden="true" className="size-3 shrink-0" />
+                    <span className="truncate">{categoryBadgeLabel}</span>
+                  </span>
+                )
+              ) : null}
+            </div>
+          ) : null}
+        </>
+      )}
+
+      {sortingActive ? (
+        <div
+          className={cn(
+            'flex shrink-0 items-center gap-1 border-t border-border/70 pt-2',
+            compact ? 'justify-center' : 'justify-end',
+          )}
+        >
+          {handleProps ? (
+            <FrontButton
+              {...handleProps}
+              title="拖拽或按空格调整顺序"
+              className="drag-handle min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
+            >
+              <GripVertical aria-hidden="true" className="size-3.5" />
+            </FrontButton>
+          ) : null}
+          <FrontButton
+            ref={movePrevRef}
+            className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
+            aria-label={`前移：${bookmark.title}`}
+            title="前移一位"
+            disabled={index === 0 || reorderSaving}
+            onClick={onMovePrev}
+          >
+            <ChevronLeft aria-hidden="true" className="size-3.5" />
+          </FrontButton>
+          <FrontButton
+            ref={moveNextRef}
+            className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
+            aria-label={`后移：${bookmark.title}`}
+            title="后移一位"
+            disabled={index === totalCount - 1 || reorderSaving}
+            onClick={onMoveNext}
+          >
+            <ChevronRight aria-hidden="true" className="size-3.5" />
+          </FrontButton>
+        </div>
+      ) : null}
+      {sortingActive ? (
+        <p
+          aria-hidden="true"
+          className={cn(
+            'text-[11px] text-primary',
+            compact && 'text-center',
+            isGrabbed ? 'block font-medium' : 'hidden group-focus-within:block',
+          )}
+        >
+          {isGrabbed ? '方向键移动 · 空格放置 · Esc 取消' : '空格调整顺序'}
+        </p>
+      ) : null}
+    </li>
+  );
+});
+
 export function FeedContent({
   items,
   scopeKey,
@@ -102,6 +517,7 @@ export function FeedContent({
   highlighted = -1,
   showCategoryBadge = true,
   eagerIcons = true,
+  stagger = true,
   reorderable = false,
   sortMode = false,
   emptyMessage = '这里还没有网站',
@@ -114,6 +530,7 @@ export function FeedContent({
   highlighted?: number;
   showCategoryBadge?: boolean;
   eagerIcons?: boolean;
+  stagger?: boolean;
   reorderable?: boolean;
   sortMode?: boolean;
   emptyMessage?: string;
@@ -176,6 +593,8 @@ export function FeedContent({
   }
 
   const ListTag = canReorder ? 'ol' : 'ul';
+  const eagerLimit = compact ? 12 : 8;
+  const totalCount = sortable.orderedItems.length;
 
   return (
     <div className="@container">
@@ -227,383 +646,71 @@ export function FeedContent({
             className={cn(gridClass, canReorder && 'bookmark-sort-list relative')}
           >
             {sortable.orderedItems.map((bookmark, index) => {
-              const isPrivate = bookmark.effectiveVisibility === 'private';
-              const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
-              const secondaryText = bookmark.description || domainOf(bookmark.url);
+              const secondaryText =
+                bookmark.description ||
+                actions.domainById?.get(bookmark.id) ||
+                domainOf(bookmark.url);
               const categoryBadgeLabel = showCategoryBadge
                 ? ((bookmark.categoryId !== null
                     ? actions.categoryPathById?.get(bookmark.categoryId)
                     : undefined) ?? bookmark.categoryName)
                 : bookmark.categoryName;
-              const metaSummary =
-                showCategoryBadge && categoryBadgeLabel ? [categoryBadgeLabel] : [];
-              const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
               const canToggleCommon = Boolean(
                 actions.authed &&
                 actions.commonCategoryId != null &&
                 bookmark.categoryId !== actions.commonCategoryId &&
                 actions.onToggleCommon,
               );
-              const commonCopy = canToggleCommon
-                ? actions.commonBookmarksByUrl?.get(normalizeUrl(bookmark.url))
-                : undefined;
-              const inCommon = Boolean(commonCopy);
-              const statusLabels: string[] = [];
-              if (inCommon) statusLabels.push('已加入常用');
-              if (isPrivate) statusLabels.push(privateLabel);
-              const linkAriaLabel =
-                statusLabels.length > 0
-                  ? `打开 ${bookmark.title}（${statusLabels.join('，')}）`
-                  : `打开 ${bookmark.title}`;
+              const normalized = canToggleCommon
+                ? (actions.normalizedUrlById?.get(bookmark.id) ?? normalizeUrl(bookmark.url))
+                : null;
+              const commonCopy =
+                normalized !== null ? actions.commonBookmarksByUrl?.get(normalized) : undefined;
               const itemProps = canReorder ? sortable.getItemProps(bookmark.id) : undefined;
               const handleProps = sortingActive
                 ? sortable.getHandleProps(bookmark, index)
                 : undefined;
-              const isGrabbed = sortingActive && sortable.grabbedId === bookmark.id;
 
               return (
-                <li
+                <BookmarkCard
                   key={bookmark.id}
-                  {...itemProps}
-                  data-density={compact ? 'compact' : 'comfortable'}
-                  style={{ '--sibling-index': Math.min(index + 1, 12) } as CSSProperties}
-                  onPointerMove={(event) => {
-                    if (event.pointerType !== 'mouse' || sortable.draggingId === bookmark.id)
-                      return;
-                    const rect = event.currentTarget.getBoundingClientRect();
-                    event.currentTarget.style.setProperty(
-                      '--pointer-x',
-                      `${event.clientX - rect.left}px`,
-                    );
-                    event.currentTarget.style.setProperty(
-                      '--pointer-y',
-                      `${event.clientY - rect.top}px`,
-                    );
-                  }}
-                  className={cn(
-                    'bookmark-card card-stagger-enter group relative flex min-w-0 flex-col rounded-2xl border border-border/80 bg-background/58 shadow-2xs hover:border-primary/45 hover:bg-card hover:shadow-md dark:bg-secondary/42 dark:hover:bg-card',
-                    canReorder && 'sortable-item',
-                    iconOnly
-                      ? 'aspect-square items-center justify-center'
-                      : compact
-                        ? 'justify-between gap-2 overflow-hidden p-2.5'
-                        : 'justify-between gap-3 overflow-hidden p-4',
-                    highlighted === index &&
-                      'border-primary bg-accent ring-2 ring-primary/25 dark:bg-accent',
-                  )}
-                >
-                  {iconOnly ? (
-                    <>
-                      <TooltipHint
-                        enabled
-                        describeTrigger
-                        side="top"
-                        sideOffset={8}
-                        className="max-w-[min(16rem,calc(100vw-1.5rem))] flex-col items-start gap-0.5 rounded-xl px-3 py-2 text-left"
-                        content={
-                          <>
-                            <span className="flex w-full min-w-0 items-center gap-1.5">
-                              <span className="truncate text-xs leading-snug font-semibold">
-                                {bookmark.title}
-                              </span>
-                              {inCommon ? (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
-                                  <Star aria-hidden="true" className="size-2.5 fill-current" />
-                                  常用
-                                </span>
-                              ) : null}
-                              {isPrivate ? (
-                                <span className="inline-flex shrink-0 items-center gap-0.5 rounded border border-current/25 px-1 py-0.5 text-[10px] leading-none font-medium opacity-90">
-                                  <LockKeyhole aria-hidden="true" className="size-2.5" />
-                                  {privateLabel}
-                                </span>
-                              ) : null}
-                            </span>
-                            <span className="line-clamp-2 w-full text-[11px] leading-snug font-normal opacity-80">
-                              {secondaryText}
-                            </span>
-                            {metaSummary.length > 0 ? (
-                              <span className="mt-0.5 line-clamp-1 w-full text-[10px] leading-snug font-normal opacity-70">
-                                {metaSummary.join(' · ')}
-                              </span>
-                            ) : null}
-                          </>
-                        }
-                      >
-                        <a
-                          href={bookmark.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={linkAriaLabel}
-                          className="flex size-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="bookmark-card-icon grid size-10 place-items-center"
-                          >
-                            <ImageWithFallback
-                              src={bookmarkIconSrc(bookmark)}
-                              loading={eagerIcons && index < 12 ? 'eager' : 'lazy'}
-                              width={32}
-                              height={32}
-                              className="size-8 rounded-lg object-contain"
-                              fallback={
-                                <span className="text-lg font-semibold text-primary">
-                                  {firstGlyph(bookmark.title)}
-                                </span>
-                              }
-                            />
-                          </span>
-                        </a>
-                      </TooltipHint>
-                      {inCommon ? (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute bottom-1.5 left-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
-                        >
-                          <Star className="size-2.5 fill-current" />
-                        </span>
-                      ) : null}
-                      {isPrivate ? (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute right-1.5 bottom-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
-                        >
-                          <LockKeyhole className="size-2.5" />
-                        </span>
-                      ) : null}
-                      {actions.authed ? (
-                        <BookmarkCardMenu
-                          bookmark={bookmark}
-                          disabled={actions.pendingIds.has(bookmark.id)}
-                          variant="icon"
-                          inCommon={inCommon}
-                          onPreloadEditor={actions.onPreloadEditor}
-                          onEdit={actions.onEdit}
-                          onToggleCommon={
-                            canToggleCommon
-                              ? (target) => actions.onToggleCommon?.(target, commonCopy)
-                              : undefined
-                          }
-                          onToggleVisibility={actions.onToggleVisibility}
-                          onDelete={actions.onDelete}
-                        />
-                      ) : null}
-                    </>
-                  ) : compact ? (
-                    <div className="relative min-w-0">
-                      <a
-                        href={bookmark.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        aria-label={
-                          isPrivate
-                            ? `打开 ${bookmark.title}（${privateLabel}）`
-                            : `打开 ${bookmark.title}`
-                        }
-                        className="flex flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-                      >
-                        <span
-                          aria-hidden="true"
-                          className="bookmark-card-icon grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60"
-                        >
-                          <ImageWithFallback
-                            src={bookmarkIconSrc(bookmark)}
-                            loading={eagerIcons && index < 12 ? 'eager' : 'lazy'}
-                            width={24}
-                            height={24}
-                            className="size-6 rounded-md object-contain"
-                            fallback={
-                              <span className="text-sm font-semibold text-primary">
-                                {firstGlyph(bookmark.title)}
-                              </span>
-                            }
-                          />
-                        </span>
-                        <span
-                          className="w-full truncate text-xs leading-4 font-medium text-foreground transition-colors group-hover:text-primary"
-                          title={bookmark.title}
-                        >
-                          {bookmark.title}
-                        </span>
-                      </a>
-                      {isPrivate ? (
-                        <span
-                          aria-hidden="true"
-                          title={
-                            bookmark.visibility === 'private'
-                              ? '私有书签，仅管理员可见'
-                              : '受上级私有分类限制，仅管理员可见'
-                          }
-                          className="pointer-events-none absolute top-0.5 right-0.5 grid size-4 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
-                        >
-                          <LockKeyhole className="size-2.5" />
-                        </span>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <>
-                      <div className="flex min-w-0 items-start gap-1.5">
-                        <a
-                          href={bookmark.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          aria-label={linkAriaLabel}
-                          className="flex min-w-0 flex-1 items-start gap-3 rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-                        >
-                          <span className="bookmark-card-icon grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60">
-                            <ImageWithFallback
-                              src={bookmarkIconSrc(bookmark)}
-                              loading={eagerIcons && index < 8 ? 'eager' : 'lazy'}
-                              width={24}
-                              height={24}
-                              className="size-6 rounded-md object-contain"
-                              fallback={
-                                <span className="text-base font-semibold text-primary">
-                                  {firstGlyph(bookmark.title)}
-                                </span>
-                              }
-                            />
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <span
-                                className="truncate text-[15px] leading-5 font-semibold text-foreground transition-colors group-hover:text-primary"
-                                title={bookmark.title}
-                              >
-                                {bookmark.title}
-                              </span>
-                              {inCommon ? (
-                                <span
-                                  aria-hidden="true"
-                                  title="已加入常用"
-                                  className="inline-flex shrink-0 items-center text-primary"
-                                >
-                                  <Star className="size-3.5 fill-current" />
-                                </span>
-                              ) : null}
-                            </span>
-                            <span
-                              className="mt-1 block truncate text-xs leading-4 text-muted-foreground"
-                              title={bookmark.description ?? bookmark.url}
-                            >
-                              {secondaryText}
-                            </span>
-                          </span>
-                        </a>
-                        {actions.authed && !sortingActive ? (
-                          <BookmarkCardMenu
-                            bookmark={bookmark}
-                            disabled={actions.pendingIds.has(bookmark.id)}
-                            variant="card"
-                            inCommon={inCommon}
-                            onPreloadEditor={actions.onPreloadEditor}
-                            onEdit={actions.onEdit}
-                            onToggleCommon={
-                              canToggleCommon
-                                ? (target) => actions.onToggleCommon?.(target, commonCopy)
-                                : undefined
-                            }
-                            onToggleVisibility={actions.onToggleVisibility}
-                            onDelete={actions.onDelete}
-                          />
-                        ) : null}
-                      </div>
-
-                      {hasMetaRow ? (
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          {isPrivate ? (
-                            <span
-                              title={
-                                bookmark.visibility === 'private'
-                                  ? '私有书签，仅管理员可见'
-                                  : '受上级私有分类限制，仅管理员可见'
-                              }
-                              className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-accent px-1.5 py-0.5 text-[11px] font-medium text-primary"
-                            >
-                              <LockKeyhole aria-hidden="true" className="size-3 shrink-0" />
-                              {privateLabel}
-                            </span>
-                          ) : null}
-                          {categoryBadgeLabel ? (
-                            showCategoryBadge &&
-                            bookmark.categorySlug &&
-                            actions.onSelectCategory ? (
-                              <button
-                                type="button"
-                                onClick={() => actions.onSelectCategory?.(bookmark.categorySlug!)}
-                                title={`查看分类：${categoryBadgeLabel}`}
-                                className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
-                              >
-                                <Folder aria-hidden="true" className="size-3 shrink-0" />
-                                <span className="truncate">{categoryBadgeLabel}</span>
-                              </button>
-                            ) : (
-                              <span
-                                title={categoryBadgeLabel}
-                                className="inline-flex max-w-48 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-                              >
-                                <Folder aria-hidden="true" className="size-3 shrink-0" />
-                                <span className="truncate">{categoryBadgeLabel}</span>
-                              </span>
-                            )
-                          ) : null}
-                        </div>
-                      ) : null}
-                    </>
-                  )}
-
-                  {sortingActive ? (
-                    <div
-                      className={cn(
-                        'flex shrink-0 items-center gap-1 border-t border-border/70 pt-2',
-                        compact ? 'justify-center' : 'justify-end',
-                      )}
-                    >
-                      {handleProps ? (
-                        <FrontButton
-                          {...handleProps}
-                          title="拖拽或按空格调整顺序"
-                          className="drag-handle min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
-                        >
-                          <GripVertical aria-hidden="true" className="size-3.5" />
-                        </FrontButton>
-                      ) : null}
-                      <FrontButton
-                        ref={sortable.registerMoveButton(bookmark.id, -1)}
-                        className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
-                        aria-label={`前移：${bookmark.title}`}
-                        title="前移一位"
-                        disabled={index === 0 || reorder.saving}
-                        onClick={() => sortable.moveBy(bookmark.id, -1)}
-                      >
-                        <ChevronLeft aria-hidden="true" className="size-3.5" />
-                      </FrontButton>
-                      <FrontButton
-                        ref={sortable.registerMoveButton(bookmark.id, 1)}
-                        className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
-                        aria-label={`后移：${bookmark.title}`}
-                        title="后移一位"
-                        disabled={index === sortable.orderedItems.length - 1 || reorder.saving}
-                        onClick={() => sortable.moveBy(bookmark.id, 1)}
-                      >
-                        <ChevronRight aria-hidden="true" className="size-3.5" />
-                      </FrontButton>
-                    </div>
-                  ) : null}
-                  {sortingActive ? (
-                    <p
-                      aria-hidden="true"
-                      className={cn(
-                        'text-[11px] text-primary',
-                        compact && 'text-center',
-                        isGrabbed ? 'block font-medium' : 'hidden group-focus-within:block',
-                      )}
-                    >
-                      {isGrabbed ? '方向键移动 · 空格放置 · Esc 取消' : '空格调整顺序'}
-                    </p>
-                  ) : null}
-                </li>
+                  bookmark={bookmark}
+                  index={index}
+                  totalCount={totalCount}
+                  isHighlighted={highlighted === index}
+                  compact={compact}
+                  iconOnly={iconOnly}
+                  canReorder={canReorder}
+                  sortingActive={sortingActive}
+                  reorderSaving={reorder.saving}
+                  isGrabbed={sortingActive && sortable.grabbedId === bookmark.id}
+                  staggerEnter={stagger && index < MAX_STAGGER_CARDS}
+                  deferred={!sortingActive && index >= DEFERRED_CARD_START_INDEX}
+                  eagerIcon={eagerIcons && index < eagerLimit}
+                  secondaryText={secondaryText}
+                  categoryBadgeLabel={categoryBadgeLabel ?? null}
+                  showCategoryBadge={showCategoryBadge}
+                  canToggleCommon={canToggleCommon}
+                  commonCopy={commonCopy}
+                  pending={actions.pendingIds.has(bookmark.id)}
+                  authed={actions.authed}
+                  onPreloadEditor={actions.onPreloadEditor}
+                  onEdit={actions.onEdit}
+                  onToggleCommon={actions.onToggleCommon}
+                  onToggleVisibility={actions.onToggleVisibility}
+                  onDelete={actions.onDelete}
+                  onSelectCategory={actions.onSelectCategory}
+                  itemProps={itemProps}
+                  handleProps={handleProps}
+                  movePrevRef={
+                    sortingActive ? sortable.registerMoveButton(bookmark.id, -1) : undefined
+                  }
+                  moveNextRef={
+                    sortingActive ? sortable.registerMoveButton(bookmark.id, 1) : undefined
+                  }
+                  onMovePrev={sortingActive ? () => sortable.moveBy(bookmark.id, -1) : undefined}
+                  onMoveNext={sortingActive ? () => sortable.moveBy(bookmark.id, 1) : undefined}
+                />
               );
             })}
           </ListTag>
@@ -763,6 +870,7 @@ export function BookmarkSection({
         actions={actions}
         highlighted={highlighted}
         showCategoryBadge={searching || selectedSlug === 'uncategorized'}
+        stagger={!searching}
         reorderable={reorderable}
         sortMode={sortMode && canReorder}
         emptyMessage={

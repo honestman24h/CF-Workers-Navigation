@@ -49,13 +49,13 @@ export function BookmarkCardMenu({
               'shrink-0 rounded-lg p-0 text-muted-foreground contrast-more:opacity-100 forced-colors:opacity-100 hover-capable:group-focus-within:opacity-100 hover-capable:group-hover:opacity-100 hover-capable:hover:opacity-100 hover-capable:focus-visible:opacity-100',
               isIcon
                 ? cn(
-                    'absolute top-1 right-1 z-10 size-6 min-h-6 min-w-6 border border-transparent transition-[color,background-color,border-color,opacity,transform] duration-150 pointer-coarse:size-7 pointer-coarse:min-h-7 pointer-coarse:min-w-7 pointer-coarse:border-border/70 pointer-coarse:bg-card/90 hover-capable:hover:border-border/80 hover-capable:hover:bg-popover/95',
+                    'absolute top-1 right-1 z-10 size-6 min-h-6 min-w-6 border border-transparent transition-[color,background-color,border-color,opacity,scale] duration-150 pointer-coarse:size-7 pointer-coarse:min-h-7 pointer-coarse:min-w-7 pointer-coarse:border-border/70 pointer-coarse:bg-card/90 hover-capable:hover:border-border/80 hover-capable:hover:bg-popover/95',
                     menuOpen
                       ? 'border-primary/35 bg-accent text-primary opacity-100 shadow-2xs'
                       : 'bg-popover/85 opacity-85 shadow-2xs [@media(hover:hover)_and_(prefers-contrast:no-preference)_and_(forced-colors:none)]:opacity-0',
                   )
                 : cn(
-                    '-mt-1 -mr-1.5 size-7 min-h-7 min-w-7 transition-[color,background-color,opacity,transform] duration-150 pointer-coarse:-mt-1.5 pointer-coarse:-mr-2 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
+                    '-mt-1 -mr-1.5 size-7 min-h-7 min-w-7 transition-[color,background-color,opacity,scale] duration-150 pointer-coarse:-mt-1.5 pointer-coarse:-mr-2 pointer-coarse:size-11 pointer-coarse:min-h-11 pointer-coarse:min-w-11',
                     menuOpen
                       ? 'bg-accent text-primary opacity-100'
                       : 'opacity-80 [@media(hover:hover)_and_(prefers-contrast:no-preference)_and_(forced-colors:none)]:opacity-40',

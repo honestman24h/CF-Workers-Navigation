@@ -16,11 +16,11 @@ export const DEFAULT_PALETTE: Palette = 'indigo';
 export const DEFAULT_CUSTOM_PALETTE_COLOR = '#0369a1';
 export const CUSTOM_PALETTE_SWATCHES = [
   '#0369a1',
-  '#7c3aed',
-  '#0f766e',
-  '#15803d',
-  '#c2410c',
-  '#be185d',
+  '#314e8a',
+  '#1d6650',
+  '#475569',
+  '#925318',
+  '#9c334b',
 ] as const;
 
 export type PaletteOption = {
@@ -31,10 +31,10 @@ export type PaletteOption = {
 };
 
 export const PALETTE_OPTIONS: readonly PaletteOption[] = [
-  { id: 'indigo', label: '靛蓝晴空', light: '#4f46e5', dark: '#818cf8' },
-  { id: 'emerald', label: '翡翠森语', light: '#047857', dark: '#34d399' },
-  { id: 'amber', label: '暖珀微光', light: '#b45309', dark: '#fbbf24' },
-  { id: 'rose', label: '玫瑰暮霞', light: '#be123c', dark: '#fb7185' },
+  { id: 'indigo', label: '靛蓝晴空', light: '#314e8a', dark: '#8aa9de' },
+  { id: 'emerald', label: '翡翠森语', light: '#1d6650', dark: '#6fc3a7' },
+  { id: 'amber', label: '暖珀微光', light: '#925318', dark: '#dcae62' },
+  { id: 'rose', label: '玫瑰暮霞', light: '#9c334b', dark: '#dc90a1' },
 ] as const;
 
 export type GlassStrength = 'clear' | 'balanced' | 'frosted';

@@ -8,6 +8,10 @@ const stylesPath = path.join(
   fileURLToPath(new URL('../../../', import.meta.url)),
   'src/web/styles.css',
 );
+const extensionStylesPath = path.join(
+  fileURLToPath(new URL('../../../', import.meta.url)),
+  'src/extension/popup.css',
+);
 
 /** 解析所有 light-dark(...) 调用的顶层逗号分隔参数，支持嵌套函数括号。 */
 function extractLightDarkCalls(css: string): Array<{ raw: string; args: string[] }> {
@@ -48,13 +52,14 @@ const BARE_NUMERIC_OR_PERCENT = /^[+-]?(?:\d+\.?\d*|\.\d+)(?:%|px|rem|em|deg|ms|
 
 describe('styles.css 现代 CSS 静态守卫', () => {
   const css = readFileSync(stylesPath, 'utf8');
+  const cssWithoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
 
   it('禁止使用 color-mix(in oklch, ...) 以避免中性色混合产生色偏', () => {
-    expect(css).not.toMatch(/color-mix\(\s*in\s+oklch\b/i);
+    expect(cssWithoutComments).not.toMatch(/color-mix\(\s*in\s+oklch\b/i);
   });
 
   it('所有 light-dark() 调用均接收两个合法颜色表达式而非裸百分比/数值', () => {
-    const calls = extractLightDarkCalls(css);
+    const calls = extractLightDarkCalls(cssWithoutComments);
     expect(calls.length).toBeGreaterThan(0);
     for (const call of calls) {
       expect(call.args, `非法 light-dark 参数数量：${call.raw}`).toHaveLength(2);
@@ -65,5 +70,20 @@ describe('styles.css 现代 CSS 静态守卫', () => {
         );
       }
     }
+  });
+
+  it('禁止使用 background-attachment: fixed 以避免滚动触发全屏重绘', () => {
+    expect(cssWithoutComments).not.toMatch(/background-attachment\s*:\s*fixed/i);
+    expect(cssWithoutComments).not.toMatch(/\bno-repeat\s+fixed\b/i);
+  });
+
+  it('禁止全局 0.01ms 减少动态反模式，保留按规则精细降级', () => {
+    const extensionCss = readFileSync(extensionStylesPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(cssWithoutComments).not.toMatch(/(?:transition|animation)-duration\s*:\s*0\.01ms/i);
+    expect(extensionCss).not.toMatch(/(?:transition|animation)-duration\s*:\s*0\.01ms/i);
+  });
+
+  it('禁用硬编码霓虹紫/青氛围底色，保持克制中性与主题派生配色', () => {
+    expect(cssWithoutComments).not.toMatch(/#a855f7/i);
   });
 });

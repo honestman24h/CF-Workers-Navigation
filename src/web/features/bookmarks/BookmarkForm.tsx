@@ -208,7 +208,10 @@ export function BookmarkForm({
                   }
                 >
                   自定义图标
-                  <ChevronDown className={iconOpen ? 'rotate-180' : ''} />
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`transition-transform duration-200 ease-out ${iconOpen ? 'rotate-180' : ''}`}
+                  />
                 </CollapsibleTrigger>
                 <CollapsibleContent className="pt-3">
                   <Label htmlFor="bookmark-icon">图标地址（可选）</Label>

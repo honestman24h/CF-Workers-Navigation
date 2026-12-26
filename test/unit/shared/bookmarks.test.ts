@@ -2,7 +2,13 @@ import type { Bookmark } from '@shared/api/types';
 
 import { describe, expect, it } from 'vitest';
 
-import { domainOf, filterSnapshotBookmarks } from '@shared/bookmarks';
+import {
+  createBookmarkSearchIndex,
+  domainOf,
+  filterIndexedBookmarks,
+  filterSnapshotBookmarks,
+} from '@shared/bookmarks';
+import { normalizeUrl } from '@shared/url';
 
 function makeBookmark(
   overrides: Partial<Bookmark> & Pick<Bookmark, 'id' | 'title' | 'url'>,
@@ -91,5 +97,27 @@ describe('filterSnapshotBookmarks', () => {
     ]);
     // Non-matching query returns empty array
     expect(filterSnapshotBookmarks(sample, { query: 'nonexistent-xyz' })).toEqual([]);
+  });
+
+  it('produces identical results via precomputed search index and caches domains & normalized URLs', () => {
+    const index = createBookmarkSearchIndex(sample);
+    expect(index.domainById.get(1)).toBe(domainOf(sample[0]!.url));
+    expect(index.normalizedUrlById.get(2)).toBe(normalizeUrl(sample[1]!.url));
+
+    const cases = [
+      {},
+      { categoryIds: new Set([10]) },
+      { uncategorized: true },
+      { query: '  CLOUDFLARE  ' },
+      { query: 'cloudflare guide' },
+      { query: 'cloudflare', categoryIds: new Set([10]) },
+      { query: '   ' },
+      { query: 'nonexistent-xyz' },
+    ];
+    for (const options of cases) {
+      expect(filterIndexedBookmarks(index, options).map((b) => b.id)).toEqual(
+        filterSnapshotBookmarks(sample, options).map((b) => b.id),
+      );
+    }
   });
 });

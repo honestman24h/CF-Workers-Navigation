@@ -35,6 +35,7 @@ type DragSession = {
   startContainerLeft: number;
   startContainerTop: number;
   startItemRect: RectLike;
+  startItemRects: Map<number, RectLike>;
   active: boolean;
   handleEl: HTMLButtonElement;
   itemEl: HTMLElement;
@@ -264,6 +265,14 @@ export function useSortableList<T extends { id: number }>({
 
   const animateFlip = useCallback((beforeRects: Map<number, RectLike>, settledId?: number) => {
     if (prefersReducedMotion()) return;
+    // 批量先读后写，避免循环内交错触发布局回流
+    const pending: Array<{
+      id: number;
+      el: HTMLElement;
+      dx: number;
+      dy: number;
+      isSettling: boolean;
+    }> = [];
     for (const item of itemsRef.current) {
       const el = itemRefs.current.get(item.id);
       const before = beforeRects.get(item.id);
@@ -273,13 +282,17 @@ export function useSortableList<T extends { id: number }>({
       const dy = before.top - after.top;
       const isSettling = item.id === settledId;
       if (!isSettling && Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5) continue;
+      pending.push({ id: item.id, el, dx, dy, isSettling });
+    }
 
-      const token = (settleTokensRef.current.get(item.id) ?? 0) + 1;
-      settleTokensRef.current.set(item.id, token);
+    for (const entry of pending) {
+      const { id, el, dx, dy, isSettling } = entry;
+      const token = (settleTokensRef.current.get(id) ?? 0) + 1;
+      settleTokensRef.current.set(id, token);
       if (isSettling) el.dataset.settling = 'true';
 
       if (typeof el.animate !== 'function') {
-        if (isSettling && settleTokensRef.current.get(item.id) === token) {
+        if (isSettling && settleTokensRef.current.get(id) === token) {
           delete el.dataset.settling;
         }
         continue;
@@ -303,7 +316,7 @@ export function useSortableList<T extends { id: number }>({
       );
 
       const cleanup = () => {
-        if (settleTokensRef.current.get(item.id) === token) {
+        if (settleTokensRef.current.get(id) === token) {
           delete el.dataset.settling;
         }
       };
@@ -334,26 +347,27 @@ export function useSortableList<T extends { id: number }>({
       if (draggedIndex < 0) return null;
 
       const listRect = listEl.getBoundingClientRect();
-      const markerRect = markerEl.getBoundingClientRect();
+      const markerRect = markerEl === listEl ? listRect : markerEl.getBoundingClientRect();
       const containerDeltaX = listRect.left - session.startContainerLeft;
       const containerDeltaY = listRect.top - session.startContainerTop;
 
       const rects: RectLike[] = [];
       for (const id of orderedIds) {
+        const cached = session.startItemRects.get(id);
+        if (cached) {
+          rects.push({
+            left: cached.left + containerDeltaX,
+            top: cached.top + containerDeltaY,
+            right: cached.right + containerDeltaX,
+            bottom: cached.bottom + containerDeltaY,
+            width: cached.width,
+            height: cached.height,
+          });
+          continue;
+        }
         const el = itemRefs.current.get(id);
         if (!el) return null;
-        if (id === session.itemId) {
-          rects.push({
-            left: session.startItemRect.left + containerDeltaX,
-            top: session.startItemRect.top + containerDeltaY,
-            right: session.startItemRect.right + containerDeltaX,
-            bottom: session.startItemRect.bottom + containerDeltaY,
-            width: session.startItemRect.width,
-            height: session.startItemRect.height,
-          });
-        } else {
-          rects.push(toRectLike(el.getBoundingClientRect()));
-        }
+        rects.push(toRectLike(el.getBoundingClientRect()));
       }
 
       const py = clamp(session.lastY, listRect.top, listRect.bottom);
@@ -475,11 +489,12 @@ export function useSortableList<T extends { id: number }>({
 
   const updateDragVisuals = useCallback(
     (session: DragSession) => {
+      // 先完成几何读取与落点计算，再写入拖拽偏移变量，避免写后读强制同步回流
+      computeDropTarget(session);
       const dx = session.lastX - session.startX + (window.scrollX - session.startScrollX);
       const dy = session.lastY - session.startY + (window.scrollY - session.startScrollY);
       session.itemEl.style.setProperty('--drag-x', `${dx}px`);
       session.itemEl.style.setProperty('--drag-y', `${dy}px`);
-      computeDropTarget(session);
     },
     [computeDropTarget],
   );
@@ -792,7 +807,12 @@ export function useSortableList<T extends { id: number }>({
       }
 
       const listRect = listEl.getBoundingClientRect();
-      const itemRect = itemEl.getBoundingClientRect();
+      const startItemRects = new Map<number, RectLike>();
+      for (const entry of itemsRef.current) {
+        const el = itemRefs.current.get(entry.id);
+        if (el) startItemRects.set(entry.id, toRectLike(el.getBoundingClientRect()));
+      }
+      const itemRect = startItemRects.get(item.id) ?? toRectLike(itemEl.getBoundingClientRect());
       const session: DragSession = {
         itemId: item.id,
         pointerId: event.pointerId,
@@ -804,7 +824,8 @@ export function useSortableList<T extends { id: number }>({
         startScrollY: window.scrollY,
         startContainerLeft: listRect.left,
         startContainerTop: listRect.top,
-        startItemRect: toRectLike(itemRect),
+        startItemRect: itemRect,
+        startItemRects,
         active: false,
         handleEl: event.currentTarget,
         itemEl,

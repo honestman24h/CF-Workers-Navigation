@@ -7,61 +7,68 @@
 :root {
   color-scheme: light dark;
   interpolate-size: allow-keywords;
-  --background: light-dark(#f3f6fb, #080c16);
-  --foreground: light-dark(#0f172a, #f8fafc);
-  --card: light-dark(rgb(255 255 255 / 0.72), rgb(17 24 39 / 0.68));
-  --card-foreground: light-dark(#0f172a, #f8fafc);
-  --popover: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.9));
-  --popover-foreground: light-dark(#0f172a, #f8fafc);
-  --primary: light-dark(#4f46e5, #818cf8);
-  --primary-hover: light-dark(#4338ca, #6366f1);
+  --in-oklab: ;
+  --background: light-dark(#f6f7f8, #0c0d10);
+  --foreground: light-dark(#14161a, #f1f3f5);
+  --card: light-dark(rgb(255 255 255 / 0.78), rgb(22 24 29 / 0.74));
+  --card-foreground: light-dark(#14161a, #f1f3f5);
+  --popover: light-dark(rgb(255 255 255 / 0.92), rgb(24 26 32 / 0.92));
+  --popover-foreground: light-dark(#14161a, #f1f3f5);
+  --primary: light-dark(#314e8a, #8aa9de);
+  --primary-hover: light-dark(#263f73, #7698d4);
   --primary-foreground: light-dark(#ffffff, #0b0f19);
-  --secondary: light-dark(rgb(241 245 249 / 0.78), rgb(24 32 50 / 0.74));
-  --secondary-foreground: light-dark(#0f172a, #f8fafc);
-  --muted: light-dark(rgb(241 245 249 / 0.72), rgb(24 32 50 / 0.7));
-  --muted-foreground: light-dark(#475569, #94a3b8);
+  --secondary: light-dark(rgb(236 239 243 / 0.8), rgb(32 35 42 / 0.78));
+  --secondary-foreground: light-dark(#14161a, #f1f3f5);
+  --muted: light-dark(rgb(236 239 243 / 0.72), rgb(30 33 40 / 0.72));
+  --muted-foreground: light-dark(#525866, #98a0ad);
   --accent: light-dark(
-    color-mix(in oklab, var(--primary) 12%, transparent),
-    color-mix(in oklab, var(--primary) 18%, transparent)
+    color-mix(in oklab, var(--primary) 9%, transparent),
+    color-mix(in oklab, var(--primary) 14%, transparent)
   );
-  --accent-foreground: light-dark(#0f172a, #f8fafc);
-  --destructive: light-dark(#dc2626, #f87171);
-  --border: light-dark(rgb(15 23 42 / 0.1), rgb(226 232 240 / 0.14));
-  --border-strong: light-dark(rgb(15 23 42 / 0.2), rgb(226 232 240 / 0.26));
-  --input: light-dark(rgb(15 23 42 / 0.14), rgb(226 232 240 / 0.2));
+  --accent-foreground: light-dark(#14161a, #f1f3f5);
+  --destructive: light-dark(#b91c1c, #e57373);
+  --border: light-dark(rgb(20 22 26 / 0.09), rgb(255 255 255 / 0.1));
+  --border-strong: light-dark(rgb(20 22 26 / 0.18), rgb(255 255 255 / 0.2));
+  --input: light-dark(rgb(20 22 26 / 0.14), rgb(255 255 255 / 0.16));
   --ring: var(--primary);
-  --sidebar: light-dark(rgb(255 255 255 / 0.62), rgb(15 23 42 / 0.58));
-  --sidebar-foreground: light-dark(#0f172a, #f8fafc);
+  --sidebar: light-dark(rgb(255 255 255 / 0.68), rgb(18 20 25 / 0.66));
+  --sidebar-foreground: light-dark(#14161a, #f1f3f5);
   --sidebar-accent: light-dark(
-    color-mix(in oklab, var(--primary) 12%, transparent),
-    color-mix(in oklab, var(--primary) 18%, transparent)
+    color-mix(in oklab, var(--primary) 9%, transparent),
+    color-mix(in oklab, var(--primary) 14%, transparent)
   );
-  --sidebar-accent-foreground: light-dark(#0f172a, #f8fafc);
-  --sidebar-border: light-dark(rgb(15 23 42 / 0.09), rgb(226 232 240 / 0.12));
+  --sidebar-accent-foreground: light-dark(#14161a, #f1f3f5);
+  --sidebar-border: light-dark(rgb(20 22 26 / 0.08), rgb(255 255 255 / 0.09));
   --sidebar-ring: var(--primary);
   --safe-t: env(safe-area-inset-top, 0px);
   --radius-md: 0.625rem;
   --focus-ring: light-dark(
-    color-mix(in oklab, var(--primary) 50%, transparent),
-    color-mix(in oklab, var(--primary) 62%, transparent)
+    color-mix(in oklab, var(--primary) 46%, transparent),
+    color-mix(in oklab, var(--primary) 58%, transparent)
   );
-  --glass-blur: 18px;
-  --glass-saturate: 165%;
-  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.66), rgb(15 23 42 / 0.6));
-  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.7), rgb(17 24 39 / 0.62));
-  --glass-border: light-dark(rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.14));
-  --glass-specular: light-dark(rgb(255 255 255 / 0.85), rgb(255 255 255 / 0.18));
+  --glass-blur: 14px;
+  --glass-saturate: 132%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.72), rgb(18 20 25 / 0.7));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.76), rgb(20 22 28 / 0.72));
+  --glass-border: light-dark(rgb(255 255 255 / 0.76), rgb(255 255 255 / 0.1));
+  --glass-specular: light-dark(rgb(255 255 255 / 0.88), rgb(255 255 255 / 0.11));
   --glass-shadow:
     inset 0 1px 0 0 var(--glass-specular),
-    0 1px 2px light-dark(rgb(15 23 42 / 0.05), rgb(0 0 0 / 0.32)),
-    0 14px 36px -14px light-dark(rgb(15 23 42 / 0.12), rgb(0 0 0 / 0.56));
+    0 1px 2px light-dark(rgb(20 22 26 / 0.04), rgb(0 0 0 / 0.28)),
+    0 10px 28px -14px light-dark(rgb(20 22 26 / 0.09), rgb(0 0 0 / 0.48));
   --bg-blur: 12px;
-  --bg-overlay-rgb: 243 246 251;
+  --bg-overlay-rgb: 246 247 248;
   --bg-overlay-opacity: 0.72;
-  --scrollbar-thumb: light-dark(rgb(71 85 105 / 0.62), rgb(148 163 184 / 0.52));
-  --scrollbar-thumb-hover: light-dark(rgb(51 65 85 / 0.82), rgb(203 213 225 / 0.72));
+  --scrollbar-thumb: light-dark(rgb(82 88 102 / 0.56), rgb(152 160 173 / 0.46));
+  --scrollbar-thumb-hover: light-dark(rgb(56 62 74 / 0.78), rgb(196 202 212 / 0.68));
   --scrollbar-track: transparent;
   --shadow-soft-value: var(--glass-shadow);
+}
+
+@supports (background: linear-gradient(in oklab, white, black)) {
+  :root {
+    --in-oklab: in oklab;
+  }
 }
 
 .light {
@@ -70,94 +77,94 @@
 
 .dark {
   color-scheme: dark;
-  --bg-overlay-rgb: 8 12 22;
+  --bg-overlay-rgb: 12 13 16;
 }
 
 /* 液态玻璃通透度档位：clear（通透）/ balanced（均衡，默认）/ frosted（磨砂） */
 :root[data-glass='clear'] {
-  --glass-blur: 12px;
-  --glass-saturate: 185%;
-  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.48), rgb(15 23 42 / 0.44));
-  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.54), rgb(17 24 39 / 0.48));
-  --card: light-dark(rgb(255 255 255 / 0.58), rgb(17 24 39 / 0.54));
-  --glass-border: light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.18));
+  --glass-blur: 10px;
+  --glass-saturate: 145%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.54), rgb(18 20 25 / 0.5));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.6), rgb(20 22 28 / 0.54));
+  --card: light-dark(rgb(255 255 255 / 0.64), rgb(22 24 29 / 0.6));
+  --glass-border: light-dark(rgb(255 255 255 / 0.82), rgb(255 255 255 / 0.14));
 }
 
 :root[data-glass='frosted'] {
-  --glass-blur: 28px;
-  --glass-saturate: 140%;
-  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.84), rgb(15 23 42 / 0.8));
-  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.84));
-  --card: light-dark(rgb(255 255 255 / 0.88), rgb(17 24 39 / 0.84));
-  --glass-border: light-dark(rgb(15 23 42 / 0.12), rgb(255 255 255 / 0.16));
+  --glass-blur: 22px;
+  --glass-saturate: 118%;
+  --glass-surface-bg: light-dark(rgb(255 255 255 / 0.88), rgb(18 20 25 / 0.84));
+  --glass-panel-bg: light-dark(rgb(255 255 255 / 0.9), rgb(20 22 28 / 0.86));
+  --card: light-dark(rgb(255 255 255 / 0.92), rgb(22 24 29 / 0.88));
+  --glass-border: light-dark(rgb(20 22 26 / 0.11), rgb(255 255 255 / 0.13));
 }
 
 @media (prefers-contrast: more) {
   :root,
   .light {
-    --scrollbar-thumb: #0f172a;
+    --scrollbar-thumb: #14161a;
     --scrollbar-thumb-hover: #000000;
-    --scrollbar-track: #e2e8f0;
-    --border: rgb(15 23 42 / 0.45);
-    --border-strong: rgb(15 23 42 / 0.72);
+    --scrollbar-track: #e2e5ea;
+    --border: rgb(20 22 26 / 0.45);
+    --border-strong: rgb(20 22 26 / 0.72);
     --glass-surface-bg: rgb(255 255 255 / 0.96);
     --glass-panel-bg: rgb(255 255 255 / 0.97);
-    --glass-border: rgb(15 23 42 / 0.48);
+    --glass-border: rgb(20 22 26 / 0.48);
     --card: rgb(255 255 255 / 0.97);
     --popover: rgb(255 255 255 / 0.99);
   }
 
   .dark {
-    --scrollbar-thumb: #f8fafc;
+    --scrollbar-thumb: #f1f3f5;
     --scrollbar-thumb-hover: #ffffff;
-    --scrollbar-track: #1e293b;
-    --border: rgb(248 250 252 / 0.45);
-    --border-strong: rgb(248 250 252 / 0.72);
-    --glass-surface-bg: rgb(15 23 42 / 0.96);
-    --glass-panel-bg: rgb(17 24 39 / 0.97);
-    --glass-border: rgb(248 250 252 / 0.48);
-    --card: rgb(17 24 39 / 0.97);
-    --popover: rgb(17 24 39 / 0.99);
+    --scrollbar-track: #1f232b;
+    --border: rgb(241 243 245 / 0.45);
+    --border-strong: rgb(241 243 245 / 0.72);
+    --glass-surface-bg: rgb(18 20 25 / 0.96);
+    --glass-panel-bg: rgb(20 22 28 / 0.97);
+    --glass-border: rgb(241 243 245 / 0.48);
+    --card: rgb(22 24 29 / 0.97);
+    --popover: rgb(24 26 32 / 0.99);
   }
 }
 
-/* 主题主色覆盖（indigo 为默认基态，全部浅/深主色均通过 WCAG AA >= 4.5:1 校验，并经 color-mix(in oklab, ...) 派生强调/焦点色） */
+/* 主题主色覆盖（indigo 为默认克制墨蓝基态，全部浅/深主色均通过 WCAG AA >= 4.5:1 校验，并经 color-mix(in oklab, ...) 派生强调/焦点色） */
 :root[data-palette='emerald'],
 .light[data-palette='emerald'] {
-  --primary: #047857;
-  --primary-hover: #065f46;
+  --primary: #1d6650;
+  --primary-hover: #15523f;
   --primary-foreground: #ffffff;
 }
 
 :root[data-palette='amber'],
 .light[data-palette='amber'] {
-  --primary: #b45309;
-  --primary-hover: #92400e;
+  --primary: #925318;
+  --primary-hover: #784312;
   --primary-foreground: #ffffff;
 }
 
 :root[data-palette='rose'],
 .light[data-palette='rose'] {
-  --primary: #be123c;
-  --primary-hover: #9f1239;
+  --primary: #9c334b;
+  --primary-hover: #81273c;
   --primary-foreground: #ffffff;
 }
 
 .dark[data-palette='emerald'] {
-  --primary: #34d399;
-  --primary-hover: #10b981;
+  --primary: #6fc3a7;
+  --primary-hover: #59b395;
   --primary-foreground: #0b0f19;
 }
 
 .dark[data-palette='amber'] {
-  --primary: #fbbf24;
-  --primary-hover: #f59e0b;
+  --primary: #dcae62;
+  --primary-hover: #cfa050;
   --primary-foreground: #0b0f19;
 }
 
 .dark[data-palette='rose'] {
-  --primary: #fb7185;
-  --primary-hover: #f43f5e;
+  --primary: #dc90a1;
+  --primary-hover: #cf7c8f;
   --primary-foreground: #0b0f19;
 }
 
@@ -224,6 +231,7 @@
 
   html {
     @apply font-sans antialiased;
+    accent-color: var(--primary);
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     -webkit-font-smoothing: antialiased;
@@ -237,40 +245,40 @@
     @apply m-0 min-h-svh max-w-full bg-background text-foreground antialiased;
     min-width: 320px;
     overflow-wrap: break-word;
-    background-image:
-      radial-gradient(
-        68rem 38rem at 8% -6%,
-        light-dark(
-          color-mix(in oklab, var(--primary) 15%, transparent),
-          color-mix(in oklab, var(--primary) 22%, transparent)
-        ),
-        transparent 62%
-      ),
-      radial-gradient(
-        56rem 34rem at 94% 6%,
-        light-dark(
-          color-mix(in oklab, #38bdf8 16%, transparent),
-          color-mix(in oklab, #38bdf8 14%, transparent)
-        ),
-        transparent 60%
-      ),
-      radial-gradient(
-        60rem 40rem at 52% 108%,
-        light-dark(
-          color-mix(in oklab, #a855f7 10%, transparent),
-          color-mix(in oklab, #a855f7 14%, transparent)
-        ),
-        transparent 64%
-      );
-    background-attachment: fixed;
     font-feature-settings:
       'ss01' on,
       'cv11' on;
     letter-spacing: 0;
     line-height: 1.5;
-    transition:
-      background-color 0.2s ease,
-      color 0.2s ease;
+  }
+
+  /* 独立 GPU 固定环境光底板：避免 background-attachment: fixed 触发每帧全屏重绘，采用克制单主色柔光与中性纸墨层次。 */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    contain: strict;
+    background-image:
+      radial-gradient(
+        64rem 34rem at 12% -10% var(--in-oklab),
+        light-dark(
+          color-mix(in oklab, var(--primary) 6%, transparent),
+          color-mix(in oklab, var(--primary) 10%, transparent)
+        ),
+        transparent 62%
+      ),
+      radial-gradient(
+        52rem 30rem at 92% 4% var(--in-oklab),
+        light-dark(rgb(255 255 255 / 0.72), rgb(148 163 184 / 0.05)),
+        transparent 64%
+      ),
+      radial-gradient(
+        58rem 36rem at 52% 112% var(--in-oklab),
+        light-dark(rgb(20 22 26 / 0.03), rgb(255 255 255 / 0.025)),
+        transparent 66%
+      );
   }
 
   #root {
@@ -305,7 +313,7 @@
   }
 
   ::selection {
-    background-color: color-mix(in oklab, var(--primary) 22%, transparent);
+    background-color: color-mix(in oklab, var(--primary) 20%, transparent);
   }
 
   /* 原生 <details> 平滑高度展开/收起（渐进增强，需浏览器支持 ::details-content 与 interpolate-size）。 */
@@ -319,7 +327,7 @@
   @media (prefers-reduced-motion: no-preference) {
     details::details-content {
       transition: block-size, content-visibility, display;
-      transition-duration: 0.24s;
+      transition-duration: 0.22s;
       transition-timing-function: ease-out;
       transition-behavior: allow-discrete;
     }
@@ -342,18 +350,6 @@
 }
 
 @property --scroll-fade-bottom {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --scroll-fade-start {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --scroll-fade-end {
   syntax: '<length>';
   inherits: false;
   initial-value: 0px;
@@ -399,57 +395,6 @@
   }
 }
 
-/* 横向标签筛选条：隐藏溢出滚动条并按滚屏位置渐隐两端边缘，保留无障碍高对比与聚焦安全留白。 */
-@utility scroll-edge-fade-x {
-  --scroll-fade-x-size: 2rem;
-  --fade-dir: right;
-  --fade-start-pos: 0;
-  --fade-end-pos: 100%;
-  scroll-padding-inline: var(--scroll-fade-x-size);
-  scroll-snap-type: x proximity;
-  scrollbar-width: none;
-  &::-webkit-scrollbar {
-    display: none;
-  }
-  @media (prefers-contrast: more) {
-    scrollbar-width: thin;
-    &::-webkit-scrollbar {
-      display: initial;
-    }
-  }
-  mask:
-    linear-gradient(black, black) no-clip subtract,
-    linear-gradient(to var(--fade-dir), black, transparent) var(--fade-start-pos) 0 /
-      var(--scroll-fade-start) 100% no-repeat no-clip,
-    linear-gradient(to var(--fade-dir), transparent, black) var(--fade-end-pos) 0 /
-      var(--scroll-fade-end) 100% no-repeat no-clip;
-  &:dir(rtl) {
-    --fade-dir: left;
-    --fade-start-pos: 100%;
-    --fade-end-pos: 0;
-  }
-  @supports (animation-timeline: scroll()) {
-    animation:
-      scroll-fade-start linear both,
-      scroll-fade-end linear both;
-    animation-timeline: scroll(self inline);
-    animation-range:
-      0 var(--scroll-fade-x-size),
-      calc(100% - var(--scroll-fade-x-size)) 100%;
-  }
-  @supports not (animation-timeline: scroll()) {
-    transition:
-      --scroll-fade-start 0.2s ease-out,
-      --scroll-fade-end 0.2s ease-out;
-    &.has-more-start {
-      --scroll-fade-start: var(--scroll-fade-x-size);
-    }
-    &.has-more-end {
-      --scroll-fade-end: var(--scroll-fade-x-size);
-    }
-  }
-}
-
 @layer components {
   /* 内部面板滚动条：桌面指针静息时隐身、悬停或聚焦时浮现。 */
   .scrollbar-safe {
@@ -470,17 +415,17 @@
       block-size: 0.75rem;
       pointer-events: none;
       opacity: 0;
-      transition: opacity 0.2s ease-out;
+      transition: opacity 0.18s ease-out;
     }
     .scroll-shadow-y::before {
       inset-block-start: 0;
       margin-block-end: -0.75rem;
-      background: radial-gradient(farthest-side at 50% 0, rgb(15 23 42 / 0.14), transparent);
+      background: radial-gradient(farthest-side at 50% 0, rgb(20 22 26 / 0.12), transparent);
     }
     .scroll-shadow-y::after {
       inset-block-end: 0;
       margin-block-start: -0.75rem;
-      background: radial-gradient(farthest-side at 50% 100%, rgb(15 23 42 / 0.14), transparent);
+      background: radial-gradient(farthest-side at 50% 100%, rgb(20 22 26 / 0.12), transparent);
     }
     .dark .scroll-shadow-y::before {
       background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.36), transparent);
@@ -516,14 +461,14 @@
       inset-block-start: 0;
       margin-block-end: -0.75rem;
       animation-range: 0 1.5rem;
-      background: radial-gradient(farthest-side at 50% 0, rgb(15 23 42 / 0.14), transparent);
+      background: radial-gradient(farthest-side at 50% 0, rgb(20 22 26 / 0.12), transparent);
     }
     .scroll-shadow-y::after {
       inset-block-end: 0;
       margin-block-start: -0.75rem;
       animation-direction: reverse;
       animation-range: calc(100% - 1.5rem) 100%;
-      background: radial-gradient(farthest-side at 50% 100%, rgb(15 23 42 / 0.14), transparent);
+      background: radial-gradient(farthest-side at 50% 100%, rgb(20 22 26 / 0.12), transparent);
     }
     .dark .scroll-shadow-y::before {
       background: radial-gradient(farthest-side at 50% 0, rgb(0 0 0 / 0.36), transparent);
@@ -532,63 +477,60 @@
       background: radial-gradient(farthest-side at 50% 100%, rgb(0 0 0 / 0.36), transparent);
     }
   }
-  /* 液态玻璃基础材质：半透明高饱和毛玻璃、高光细描边与柔和层次阴影 */
+  /* 液态玻璃基础材质：克制半透明磨砂、微高光内描边与清晰层次阴影 */
   .glass-surface {
     background-color: var(--glass-surface-bg);
-    backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
-    -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 132%));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 132%));
     border-color: var(--glass-border);
     box-shadow: var(--glass-shadow);
   }
   .glass-panel {
     background-color: var(--glass-panel-bg);
-    backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
-    -webkit-backdrop-filter: blur(var(--glass-blur, 18px)) saturate(var(--glass-saturate, 165%));
+    backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 132%));
+    -webkit-backdrop-filter: blur(var(--glass-blur, 14px)) saturate(var(--glass-saturate, 132%));
     border-color: var(--glass-border);
     box-shadow: var(--glass-shadow);
   }
-  /* 液态玻璃实时预览卡片的独立氛围底板 */
+  /* 液态玻璃实时预览卡片的克制氛围底板（跟随当前主题色，无杂色霓虹） */
   .liquid-glass-stage {
     background:
       radial-gradient(
-        26rem 16rem at 12% 10%,
+        24rem 14rem at 14% 12% var(--in-oklab),
         light-dark(
-          color-mix(in oklab, var(--primary) 28%, transparent),
-          color-mix(in oklab, var(--primary) 34%, transparent)
+          color-mix(in oklab, var(--primary) 14%, transparent),
+          color-mix(in oklab, var(--primary) 20%, transparent)
         ),
         transparent 68%
       ),
       radial-gradient(
-        22rem 14rem at 90% 85%,
-        light-dark(
-          color-mix(in oklab, #38bdf8 26%, transparent),
-          color-mix(in oklab, #38bdf8 22%, transparent)
-        ),
-        transparent 70%
+        20rem 12rem at 88% 86% var(--in-oklab),
+        light-dark(rgb(20 22 26 / 0.06), rgb(255 255 255 / 0.06)),
+        transparent 72%
       ),
       var(--background);
   }
-  /* 现代双向浮层入场/退场过渡：opacity 使用 ease-out，scale/translate 使用物理 linear() 弹性曲线（ease-out 回退）。 */
+  /* 现代双向浮层入场/退场过渡：opacity 使用 ease-out，scale/translate 使用内联回退 + 物理 linear() 轻弹曲线。 */
   .overlay-popup {
     opacity: 1;
     scale: 1;
     transition:
-      opacity 0.16s ease-out,
-      scale 0.22s ease-out,
-      translate 0.22s ease-out;
+      opacity 0.14s ease-out,
+      scale 0.19s ease-out,
+      translate 0.19s ease-out;
     transition-timing-function:
-      ease-out, linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-      linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1);
+      ease-out, linear(0, 0.45 14%, 0.84 30%, 1.01 50%, 1.015 66%, 1.003 84%, 1),
+      linear(0, 0.45 14%, 0.84 30%, 1.01 50%, 1.015 66%, 1.003 84%, 1);
     &[data-side] {
       translate: 0 0;
     }
     &[data-starting-style],
     &[data-ending-style] {
       opacity: 0;
-      scale: 0.96;
+      scale: 0.965;
     }
     &[data-ending-style] {
-      transition-duration: 0.13s;
+      transition-duration: 0.11s;
       transition-timing-function: ease-in;
     }
     &[data-side='top']:where([data-starting-style], [data-ending-style]) {
@@ -604,19 +546,39 @@
       translate: -4px 0;
     }
   }
-  /* 后台设置 Tabs 滑动胶囊指示器，跟随 Base UI --active-tab-* 变量弹性滑动。 */
-  .tabs-indicator {
-    translate: var(--active-tab-left, 0px) var(--active-tab-top, 0px);
-    width: var(--active-tab-width, 0px);
-    height: var(--active-tab-height, 0px);
+  /* 移动端侧栏抽屉纯合成层滑动过渡 */
+  .drawer-slide {
+    translate: 0 0;
+    transition: translate 0.22s ease-out;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    &[data-starting-style],
+    &[data-ending-style] {
+      translate: -100% 0;
+    }
+    &[data-ending-style] {
+      transition-duration: 0.16s;
+      transition-timing-function: ease-in;
+    }
+  }
+  /* Base UI Collapsible 面板原生平滑高度展开/收起（配合 interpolate-size 与 --collapsible-panel-height） */
+  .collapsible-panel {
+    overflow: clip;
+    block-size: var(--collapsible-panel-height, auto);
+    opacity: 1;
     transition:
-      translate 0.26s ease-out,
-      width 0.26s ease-out,
-      height 0.26s ease-out;
-    transition-timing-function:
-      linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-      linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-      linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1);
+      block-size 0.2s ease-out,
+      opacity 0.16s ease-out;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1), ease-out;
+    &[data-starting-style],
+    &[data-ending-style] {
+      block-size: 0;
+      opacity: 0;
+    }
+  }
+  /* Switch 滑块物理弹簧位移（inline ease-out 回退 + linear()） */
+  .switch-thumb-spring {
+    transition: translate 0.18s ease-out;
+    transition-timing-function: linear(0, 0.45 14%, 0.85 32%, 1.03 54%, 1.01 76%, 1);
   }
   /* 顶部滚动进度丝带：纯 CSS Scroll-Driven Animations 渐进增强，不降级不监听 JS scroll。 */
   .scroll-progress-bar {
@@ -634,91 +596,96 @@
         pointer-events: none;
         transform-origin: 0 50%;
         background: linear-gradient(
-          90deg,
+          to right var(--in-oklab),
           var(--primary),
-          color-mix(in oklab, var(--primary) 65%, var(--foreground))
+          color-mix(in oklab, var(--primary) 60%, var(--foreground))
         );
         animation: scroll-progress-grow auto linear;
         animation-timeline: scroll(root block);
       }
     }
-    /* 卡片列表交错弹性入场：优先使用原生 sibling-index()，不支持时回退至行内 --sibling-index。 */
+    /* 首屏卡片轻盈交错入场：限制前 10 项避免大列表长延迟，优先使用原生 sibling-index()。 */
     .card-stagger-enter {
-      --stagger-step: 28ms;
-      --stagger-index: min(var(--sibling-index, 1), 12);
-      animation: card-enter 0.34s ease-out both;
-      animation-timing-function: linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1);
+      --stagger-step: 16ms;
+      --stagger-index: min(var(--sibling-index, 1), 10);
+      animation: card-enter 0.24s ease-out both;
+      animation-timing-function: linear(0, 0.45 14%, 0.85 32%, 1.01 56%, 1.005 78%, 1);
       animation-delay: calc((var(--stagger-index) - 1) * var(--stagger-step));
     }
     @supports (animation-delay: calc(sibling-index() * 0.1s)) {
       .card-stagger-enter {
-        animation-delay: calc((min(sibling-index(), 12) - 1) * var(--stagger-step));
+        animation-delay: calc((min(sibling-index(), 10) - 1) * var(--stagger-step));
       }
     }
   }
-  /* 书签卡片独立变换基态（防悬停突建层叠上下文）与指针跟随微光。 */
+  /* 书签卡片独立合成态与布局样式隔离：移除 JS 指针追光零回流，保留克制悬浮抬升与按压反馈。 */
   .bookmark-card {
+    contain: layout style;
     translate: 0 0;
-    transition:
-      translate 0.22s ease-out,
-      border-color 0.2s ease,
-      box-shadow 0.2s ease,
-      background-color 0.2s ease;
-  }
-  .bookmark-card-icon {
-    rotate: 0deg;
     scale: 1;
     transition:
-      rotate 0.26s ease-out,
-      scale 0.26s ease-out,
-      border-color 0.2s ease;
+      translate 0.18s ease-out,
+      scale 0.14s ease-out,
+      border-color 0.16s ease,
+      box-shadow 0.16s ease,
+      background-color 0.16s ease;
+  }
+  .bookmark-card-icon {
+    scale: 1;
+    transition:
+      scale 0.2s ease-out,
+      border-color 0.16s ease;
   }
   @media (hover: hover) and (prefers-reduced-motion: no-preference) {
     .bookmark-card {
       transition:
-        translate 0.28s linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-        border-color 0.2s ease,
-        box-shadow 0.2s ease,
-        background-color 0.2s ease;
-    }
-    .bookmark-card::before {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: inherit;
-      pointer-events: none;
-      opacity: 0;
-      transition: opacity 0.22s ease-out;
-      background: radial-gradient(
-        240px circle at var(--pointer-x, 50%) var(--pointer-y, 50%),
-        color-mix(in oklab, var(--primary) 13%, transparent),
-        transparent 70%
-      );
+        translate 0.2s ease-out,
+        scale 0.14s ease-out,
+        border-color 0.16s ease,
+        box-shadow 0.16s ease,
+        background-color 0.16s ease;
+      transition-timing-function:
+        linear(0, 0.45 14%, 0.85 32%, 1.015 56%, 1.004 78%, 1), ease-out, ease, ease, ease;
     }
     .bookmark-card:hover {
       translate: 0 -2px;
     }
-    .bookmark-card:hover::before {
-      opacity: 1;
+    .bookmark-card:active:not([data-dragging='true']):not([data-grabbed='true']) {
+      scale: 0.99;
     }
     .bookmark-card-icon {
       transition:
-        rotate 0.3s linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-        scale 0.3s linear(0, 0.42 14%, 0.81 30%, 0.99 48%, 1.03 64%, 1.005 82%, 1),
-        border-color 0.2s ease;
+        scale 0.22s ease-out,
+        border-color 0.16s ease;
+      transition-timing-function: linear(0, 0.45 14%, 0.85 32%, 1.02 56%, 1.005 78%, 1), ease;
     }
     .bookmark-card:hover .bookmark-card-icon {
-      rotate: -4deg;
-      scale: 1.07;
+      scale: 1.045;
     }
   }
   .skip-link {
     @apply sr-only rounded-xl border border-border bg-popover px-4 py-2.5 text-sm font-semibold text-popover-foreground shadow-lg focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-60;
   }
-  /* 离屏二级分类分组延迟渲染，配对预估高度避免滚动条跳动。 */
+  /* 离屏二级分类分组延迟渲染，按条目数动态估算占位高度防止滚动条跳动，旧浏览器回退至容器隔离。 */
   .deferred-group {
     content-visibility: auto;
-    contain-intrinsic-block-size: auto 22rem;
+    contain-intrinsic-block-size: auto var(--group-intrinsic-height, 18rem);
+  }
+  @supports not (content-visibility: auto) {
+    .deferred-group {
+      contain: layout style;
+    }
+  }
+  /* 大列表首屏外书签卡片延迟布局与绘制（仅作用于首屏之外的第 25 项起，拖拽/键盘抓取态即时退出）。 */
+  .deferred-card {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 6.75rem;
+  }
+  .deferred-card[data-density='compact'] {
+    contain-intrinsic-block-size: auto 4.5rem;
+  }
+  .deferred-card:is([data-dragging='true'], [data-grabbed='true'], [data-settling='true']) {
+    content-visibility: visible;
   }
   /* 原生 <progress> 跨浏览器统一样式（支持确定态与不定态平滑过渡）。 */
   .native-progress {
@@ -773,13 +740,10 @@
     pointer-events: none;
     transition: none;
     animation: none;
-    box-shadow: 0 18px 36px -14px rgb(15 23 42 / 0.28);
+    box-shadow: 0 18px 36px -14px rgb(20 22 26 / 0.24);
   }
   .dark .sortable-item[data-dragging='true'] {
-    box-shadow: 0 20px 40px -14px rgb(0 0 0 / 0.6);
-  }
-  .bookmark-card[data-dragging='true']::before {
-    opacity: 0;
+    box-shadow: 0 20px 40px -14px rgb(0 0 0 / 0.56);
   }
   .sortable-item[data-grabbed='true'] {
     position: relative;
@@ -787,7 +751,7 @@
     opacity: 1;
     scale: 1.015;
     border-color: var(--primary);
-    box-shadow: 0 12px 28px -12px rgb(15 23 42 / 0.22);
+    box-shadow: 0 12px 28px -12px rgb(20 22 26 / 0.18);
   }
   .sortable-item[data-settling='true'] {
     position: relative;
@@ -855,7 +819,7 @@
   }
   @media (prefers-reduced-motion: no-preference) {
     ::view-transition-group(.bookmark-sort-item) {
-      animation-duration: 0.24s;
+      animation-duration: 0.2s;
       animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
     }
   }
@@ -926,11 +890,11 @@
     border: 2px solid var(--background);
     border-radius: var(--slider-thumb-radius);
     background: var(--slider-thumb-color);
-    box-shadow: 0 1px 4px rgb(15 23 42 / 0.25);
-    transition: transform 0.15s ease-out;
+    box-shadow: 0 1px 4px rgb(20 22 26 / 0.22);
+    transition: scale 0.14s ease-out;
   }
   .appearance-slider:hover::-webkit-slider-thumb {
-    transform: scale(1.1);
+    scale: 1.08;
   }
   .appearance-slider::-moz-range-track {
     block-size: var(--slider-track-size);
@@ -949,7 +913,7 @@
     border: 2px solid var(--background);
     border-radius: var(--slider-thumb-radius);
     background: var(--slider-thumb-color);
-    box-shadow: 0 1px 4px rgb(15 23 42 / 0.25);
+    box-shadow: 0 1px 4px rgb(20 22 26 / 0.22);
   }
 }
 
@@ -1003,31 +967,51 @@
   }
 }
 
-/* 独立挂载提示条与动态辅助控件：顶层作用域声明，避免级联层与类嵌套导致 @starting-style 失效。 */
+/* 独立挂载提示条、树形子列表、单选圆点与动态辅助控件：顶层作用域声明，避免级联层与类嵌套导致 @starting-style 失效。 */
 .overlay-enter {
   opacity: 1;
   translate: 0 0;
   transition:
-    opacity 0.16s ease-out,
-    translate 0.22s ease-out;
-  transition-timing-function: ease-out, linear(0, 0.45 15%, 0.85 35%, 1.02 65%, 1);
+    opacity 0.14s ease-out,
+    translate 0.19s ease-out;
+  transition-timing-function: ease-out, linear(0, 0.45 15%, 0.85 35%, 1.015 65%, 1);
 }
 .control-enter {
   opacity: 1;
   scale: 1;
   transition:
-    opacity 0.16s ease-out,
-    scale 0.22s ease-out;
-  transition-timing-function: ease-out, linear(0, 0.45 15%, 0.85 35%, 1.02 65%, 1);
+    opacity 0.14s ease-out,
+    scale 0.18s ease-out;
+  transition-timing-function: ease-out, linear(0, 0.45 15%, 0.85 35%, 1.015 65%, 1);
+}
+.tree-branch-enter {
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity 0.14s ease-out,
+    translate 0.18s ease-out;
+  transition-timing-function: ease-out, cubic-bezier(0.22, 1, 0.36, 1);
+}
+.radio-dot-enter {
+  scale: 1;
+  transition: scale 0.18s ease-out;
+  transition-timing-function: linear(0, 0.45 15%, 0.88 35%, 1.04 62%, 1);
 }
 @starting-style {
   .overlay-enter {
     opacity: 0;
-    translate: 0 8px;
+    translate: 0 6px;
   }
   .control-enter {
     opacity: 0;
-    scale: 0.86;
+    scale: 0.88;
+  }
+  .tree-branch-enter {
+    opacity: 0;
+    translate: 0 -4px;
+  }
+  .radio-dot-enter {
+    scale: 0;
   }
 }
 
@@ -1035,12 +1019,12 @@
 @media (prefers-reduced-motion: no-preference) {
   ::view-transition-old(root),
   ::view-transition-new(root) {
-    animation-duration: 0.22s;
+    animation-duration: 0.16s;
     animation-timing-function: ease-out;
   }
   html:active-view-transition-type(fade)::view-transition-old(root),
   html:active-view-transition-type(fade)::view-transition-new(root) {
-    animation-duration: 0.22s;
+    animation-duration: 0.16s;
     animation-timing-function: ease-out;
   }
   html:active-view-transition-type(ripple)::view-transition-old(root),
@@ -1050,7 +1034,7 @@
   }
   html:active-view-transition-type(ripple)::view-transition-new(root) {
     z-index: 1;
-    animation: vt-theme-ripple 0.48s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: vt-theme-ripple 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
   }
 }
 
@@ -1075,7 +1059,7 @@
 @keyframes card-enter {
   from {
     opacity: 0;
-    translate: 0 10px;
+    translate: 0 6px;
   }
 }
 
@@ -1087,16 +1071,6 @@
 @keyframes scroll-fade-bottom {
   from {
     --scroll-fade-bottom: var(--scroll-fade-size);
-  }
-}
-@keyframes scroll-fade-start {
-  to {
-    --scroll-fade-start: var(--scroll-fade-x-size);
-  }
-}
-@keyframes scroll-fade-end {
-  from {
-    --scroll-fade-end: var(--scroll-fade-x-size);
   }
 }
 @keyframes scroll-shadow-reveal {
@@ -1119,29 +1093,40 @@
   }
 }
 
-/* 自定义背景图：固定铺满视口，并通过固定遮罩层与背景模糊确保 WCAG AA 可读性。 */
+/* 自定义背景图：将壁纸模糊固化在独立 GPU 合成层（::before），遮罩落在独立色层（::after），彻底消除每帧全屏 backdrop-filter 重算。 */
 html.has-background {
-  --card: light-dark(rgb(255 255 255 / 0.86), rgb(17 24 39 / 0.84));
-  background: var(--bg-image) center / cover no-repeat fixed;
+  --card: light-dark(rgb(255 255 255 / 0.88), rgb(22 24 29 / 0.86));
 }
 @media (prefers-contrast: more) {
   html.has-background {
-    --card: light-dark(rgb(255 255 255 / 0.97), rgb(17 24 39 / 0.96));
+    --card: light-dark(rgb(255 255 255 / 0.97), rgb(22 24 29 / 0.96));
   }
 }
 html.has-background::before {
   position: fixed;
   z-index: 0;
+  inset: calc(var(--bg-blur, 12px) * -2);
+  content: '';
+  background: var(--bg-image) center / cover no-repeat;
+  filter: blur(var(--bg-blur, 12px));
+  contain: strict;
+  pointer-events: none;
+}
+html.has-background::after {
+  position: fixed;
+  z-index: 0;
   inset: 0;
   content: '';
   background: rgb(var(--bg-overlay-rgb) / var(--bg-overlay-opacity, 0.72));
-  backdrop-filter: blur(var(--bg-blur, 12px));
+  contain: strict;
   pointer-events: none;
+}
+html.has-background body::before {
+  display: none;
 }
 html.has-background body,
 html.has-background #root,
-html.has-background .app-root,
-html.has-background .app-inset {
+html.has-background .app-root {
   background-color: transparent;
   background-image: none;
 }
@@ -1154,7 +1139,9 @@ html.has-background .app-inset {
     background-image: none !important;
     background-color: Canvas !important;
   }
-  html.has-background::before {
+  body::before,
+  html.has-background::before,
+  html.has-background::after {
     display: none;
   }
   .glass-surface,
@@ -1193,22 +1180,27 @@ html.has-background .app-inset {
       translate: 0 0;
     }
   }
+  .drawer-slide,
+  .collapsible-panel,
+  .switch-thumb-spring,
+  .radio-dot-enter {
+    transition: none;
+  }
   .overlay-enter,
-  .control-enter {
+  .control-enter,
+  .tree-branch-enter {
     transition-property: opacity;
     transition-duration: 0.1s;
     transition-timing-function: ease-out;
   }
   @starting-style {
-    .overlay-enter {
+    .overlay-enter,
+    .tree-branch-enter {
       translate: 0 0;
     }
     .control-enter {
       scale: 1;
     }
-  }
-  .tabs-indicator {
-    transition: none;
   }
   .native-progress {
     --progress-bar-indeterminate-duration: 10s;

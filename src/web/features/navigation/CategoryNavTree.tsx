@@ -12,7 +12,7 @@ import {
   Inbox,
   LockKeyhole,
 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 
 import { TooltipHint } from '@/components/ui/tooltip';
 import { categoryIcon } from '@/features/categories/icons';
@@ -27,7 +27,7 @@ import { FrontButton } from './controls';
  * 计数使用真实 DOM 节点紧邻按钮呈现（非 CSS content 伪元素，符合 WCAG F87），
  * 同时保持按钮自身文本稳定为分类名称，点击整行热区无死角。
  */
-export function CategoryNavTree({
+export const CategoryNavTree = memo(function CategoryNavTree({
   roots,
   totals,
   activeRoot,
@@ -399,7 +399,7 @@ export function CategoryNavTree({
       </div>
     </nav>
   );
-}
+});
 
 function ChildCategoryList({
   parent,
@@ -442,7 +442,7 @@ function ChildCategoryList({
     <div
       ref={enabled ? sortable.setListRef : undefined}
       onFocus={enabled ? sortable.onListFocus : undefined}
-      className="relative ml-5 flex flex-col gap-0.5 border-l border-border pl-2.5"
+      className="tree-branch-enter relative ml-5 flex flex-col gap-0.5 border-l border-border pl-2.5"
     >
       {enabled ? (
         <p role="status" className="sr-only">

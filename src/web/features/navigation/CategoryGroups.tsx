@@ -1,10 +1,12 @@
+import type { CSSProperties } from 'react';
+
 import type { CategoryNode } from '@/features/categories/tree';
 import type { Bookmark, Category } from '@shared/api/types';
 
 import type { BookmarkActions } from './BookmarkSection';
 
 import { LockKeyhole } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { categoryIcon } from '@/features/categories/icons';
 
@@ -22,7 +24,7 @@ export type CategoryManageActions = {
 };
 
 /** 展示当前一级分类及全部二级子分类，直接从整站快照内存数组分组渲染。 */
-export function CategoryGroups({
+export const CategoryGroups = memo(function CategoryGroups({
   root,
   bookmarks,
   selectedSlug,
@@ -107,9 +109,9 @@ export function CategoryGroups({
       </div>
     </section>
   );
-}
+});
 
-function CategoryGroup({
+const CategoryGroup = memo(function CategoryGroup({
   category,
   items,
   direct,
@@ -135,11 +137,21 @@ function CategoryGroup({
   const canReorder = actions.authed && items.length > 1;
   if (hideEmpty && items.length === 0) return null;
 
+  const intrinsicHeightRem =
+    actions.density === 'compact'
+      ? Math.min(80, Math.max(8, 3.5 + Math.ceil(Math.max(items.length, 1) / 8) * 5))
+      : Math.min(120, Math.max(10, 3.5 + Math.ceil(Math.max(items.length, 1) / 3) * 7.5));
+
   return (
     <section
       id={direct ? `${categorySectionId(category.slug)}-direct` : categorySectionId(category.slug)}
       aria-label={title}
       aria-current={selected ? 'location' : undefined}
+      style={
+        deferred
+          ? ({ '--group-intrinsic-height': `${intrinsicHeightRem}rem` } as CSSProperties)
+          : undefined
+      }
       className={deferred ? 'deferred-group scroll-mt-20' : 'scroll-mt-20'}
     >
       <div className="mb-3 flex min-w-0 items-center justify-between gap-3">
@@ -202,4 +214,4 @@ function CategoryGroup({
       />
     </section>
   );
-}
+});
