@@ -21,6 +21,7 @@ const bookmarkInputSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   iconUrl: httpUrlSchema(2048).nullable().optional(),
   categoryId: z.number().int().positive().nullable().optional(),
+  pinned: z.boolean().optional(),
 });
 
 const bookmarkUpdateSchema = bookmarkInputSchema

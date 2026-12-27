@@ -246,4 +246,108 @@ describe('bookmarks CRUD, dedupe and reorder', () => {
     const after = await getSnapshot(adminHeaders);
     expect(after.bookmarks.map((b) => b.id)).toEqual([original.id]);
   });
+
+  it('supports entity-level pinned creation, toggle, stable pinnedOrder on edits, and independent pinning for duplicate URLs across categories', async () => {
+    const catA = await createCategory({ name: 'Frontend', visibility: 'public' });
+    const catB = await createCategory({ name: 'Backend', visibility: 'public' });
+
+    // 1. Default creation is unpinned
+    const bmA = await createBookmark({
+      title: 'Docs in A',
+      url: 'https://shared.example.com',
+      categoryId: catA.id,
+      visibility: 'public',
+    });
+    expect(bmA).toMatchObject({ pinned: false, pinnedOrder: null });
+
+    // 2. Creating with pinned=true appends to pinned tail starting at 0
+    const bmPinned0 = await createBookmark({
+      title: 'Loose Pinned',
+      url: 'https://first-pinned.example.com',
+      visibility: 'public',
+      pinned: true,
+    });
+    expect(bmPinned0).toMatchObject({ categoryId: null, pinned: true, pinnedOrder: 0 });
+
+    const bmPinned1 = await createBookmark({
+      title: 'Docs in B',
+      url: 'https://shared.example.com',
+      categoryId: catB.id,
+      visibility: 'public',
+      pinned: true,
+    });
+    expect(bmPinned1).toMatchObject({ categoryId: catB.id, pinned: true, pinnedOrder: 1 });
+
+    // Same normalized URL in catA remains unpinned (entity-level, no URL cross-coupling)
+    const snapBeforePinA = await getSnapshot(adminHeaders);
+    expect(snapBeforePinA.bookmarks.find((b) => b.id === bmA.id)).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+
+    // 3. Updating unpinned bmA to pinned=true appends to tail (order 2), allowing both same-URL entities to be pinned
+    const pinnedA = await apiJson<Bookmark>(`/bookmarks/${bmA.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ pinned: true }),
+    });
+    expect(pinnedA).toMatchObject({ id: bmA.id, pinned: true, pinnedOrder: 2 });
+
+    // 4. Editing a pinned bookmark or re-sending pinned=true preserves its existing pinnedOrder
+    const editedPinned1 = await apiJson<Bookmark>(`/bookmarks/${bmPinned1.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ title: 'Docs in B Updated', pinned: true }),
+    });
+    expect(editedPinned1).toMatchObject({
+      id: bmPinned1.id,
+      title: 'Docs in B Updated',
+      pinned: true,
+      pinnedOrder: 1,
+    });
+
+    const editedTitleOnly = await apiJson<Bookmark>(`/bookmarks/${bmPinned0.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ title: 'Loose Pinned V2' }),
+    });
+    expect(editedTitleOnly).toMatchObject({
+      id: bmPinned0.id,
+      title: 'Loose Pinned V2',
+      pinned: true,
+      pinnedOrder: 0,
+    });
+
+    // 5. Unpinning clears pinnedOrder to null without affecting other same-URL entity
+    const unpinnedB = await apiJson<Bookmark>(`/bookmarks/${bmPinned1.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ pinned: false }),
+    });
+    expect(unpinnedB).toMatchObject({ id: bmPinned1.id, pinned: false, pinnedOrder: null });
+
+    const snapAfterUnpin = await getSnapshot(adminHeaders);
+    expect(snapAfterUnpin.bookmarks.find((b) => b.id === bmA.id)).toMatchObject({
+      pinned: true,
+      pinnedOrder: 2,
+    });
+
+    // 6. Re-pinning appends after current max pinnedOrder (2 -> 3)
+    const repinnedB = await apiJson<Bookmark>(`/bookmarks/${bmPinned1.id}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ pinned: true }),
+    });
+    expect(repinnedB).toMatchObject({ id: bmPinned1.id, pinned: true, pinnedOrder: 3 });
+
+    // 7. Deleting a pinned bookmark removes it from snapshot pinned collection immediately
+    expect(
+      (await apiFetch(`/bookmarks/${bmA.id}`, { method: 'DELETE', headers: adminHeaders })).status,
+    ).toBe(204);
+    const snapAfterDelete = await getSnapshot(adminHeaders);
+    expect(snapAfterDelete.bookmarks.filter((b) => b.pinned).map((b) => b.id)).toEqual([
+      bmPinned1.id,
+      bmPinned0.id,
+    ]);
+  });
 });

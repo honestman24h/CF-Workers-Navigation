@@ -25,7 +25,7 @@ export type CategoryFormPayload = {
 };
 
 const ROOT_VIRTUAL_ITEM: readonly CategoryVirtualItem[] = [
-  { id: 'root', label: '根目录（一级分类）', position: 'top' },
+  { id: 'root', label: '作为一级分类（无上级）', position: 'top' },
 ];
 
 export function CategoryFormDialog({
@@ -141,7 +141,7 @@ export function CategoryFormDialog({
       scrollable={false}
       dismissible={!saving}
       title={category ? '编辑分类' : defaultParentId !== null ? '新建子分类' : '新建一级分类'}
-      description="最多支持两层分类结构，支持跨目录同名，非空分类需先清空后再删除。"
+      description="最多支持两层分类结构，支持跨上级同名，非空分类需先清空后再删除。"
     >
       <form
         noValidate
@@ -194,7 +194,7 @@ export function CategoryFormDialog({
                   </p>
                 ) : hasChildren ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    该分类下包含子分类，为遵守最多两层约束，仅可保留在根目录。
+                    该分类下包含子分类，为遵守最多两层约束，仅可保留为一级分类。
                   </p>
                 ) : null}
               </div>

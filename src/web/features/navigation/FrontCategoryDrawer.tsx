@@ -20,8 +20,12 @@ export function FrontCategoryDrawer({
   siteTitle,
   roots,
   totals,
+  showCommon,
+  commonCount,
+  commonActive,
+  uncategorizedActive,
   activeRoot,
-  defaultRootSlug,
+  defaultLandingSlug,
   selectedCategory,
   onSelectCategory,
   theme,
@@ -39,8 +43,12 @@ export function FrontCategoryDrawer({
   siteTitle: string;
   roots: CategoryNode[];
   totals: Map<number, number>;
+  showCommon?: boolean;
+  commonCount?: number;
+  commonActive?: boolean;
+  uncategorizedActive?: boolean;
   activeRoot?: string;
-  defaultRootSlug?: string;
+  defaultLandingSlug?: string;
   selectedCategory?: string;
   onSelectCategory: (slug?: string) => void;
   theme: Theme;
@@ -85,8 +93,12 @@ export function FrontCategoryDrawer({
               label="抽屉分类导航"
               roots={roots}
               totals={totals}
+              showCommon={showCommon}
+              commonCount={commonCount}
+              commonActive={commonActive}
+              uncategorizedActive={uncategorizedActive}
               activeRoot={activeRoot}
-              defaultRootSlug={defaultRootSlug}
+              defaultLandingSlug={defaultLandingSlug}
               selectedCategory={selectedCategory}
               authed={authed}
               categoryActions={categoryActions}

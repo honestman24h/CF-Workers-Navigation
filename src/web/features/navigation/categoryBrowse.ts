@@ -1,11 +1,12 @@
 import type { CategoryNode } from '@/features/categories/tree';
 
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 import { findDefaultRootCategory, resolveCategoryPath } from '@shared/navigation';
 
 /** 当前范围使用稳定 DOM 标识。 */
 export function categorySectionId(rootSlug?: string): string {
-  if (!rootSlug) return 'section-common';
-  return rootSlug === 'uncategorized' ? 'section-uncategorized' : `section-category-${rootSlug}`;
+  if (!rootSlug || rootSlug === COMMON_SLUG) return 'section-common';
+  return rootSlug === UNCATEGORIZED_SLUG ? 'section-uncategorized' : `section-category-${rootSlug}`;
 }
 
 /** 将嵌套分类树按先序拍平为共享落点解析器可消费的节点列表。 */

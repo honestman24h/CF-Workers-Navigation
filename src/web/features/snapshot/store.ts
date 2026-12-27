@@ -285,22 +285,46 @@ export function applySnapshotCategoriesOrder(parentId: number | null, orderedIds
   setState({ data: { ...current, categories: nextCategories } });
 }
 
-/** 原地乐观更新整站快照内单个分类的视图模式（卡片 / 图标）。 */
+function cancelStaleRefresh() {
+  if (inFlight) {
+    inFlight.controller.abort();
+    inFlight = null;
+    version += 1;
+  }
+}
+
+/** 原地乐观更新整站快照内单个分类的视图模式（卡片视图 / 图标视图）。 */
 export function applySnapshotCategoryViewMode(categoryId: number, viewMode: ViewDensity) {
   const current = state.data;
   if (!current) return;
+  cancelStaleRefresh();
   const nextCategories = current.categories.map((item) =>
     item.id === categoryId ? { ...item, viewMode } : item,
   );
-  setState({ data: { ...current, categories: nextCategories } });
+  setState({ refreshing: false, data: { ...current, categories: nextCategories } });
 }
 
-/** 原地乐观更新整站快照内「未分类」的视图模式（卡片 / 图标）。 */
+/** 原地乐观更新整站快照内「常用」的视图模式（卡片视图 / 图标视图）。 */
+export function applySnapshotCommonViewMode(viewMode: ViewDensity) {
+  const current = state.data;
+  if (!current) return;
+  cancelStaleRefresh();
+  const nextSettings: PublicSettings = { ...current.settings, commonViewMode: viewMode };
+  setState({
+    refreshing: false,
+    standaloneSettings: nextSettings,
+    data: { ...current, settings: nextSettings },
+  });
+}
+
+/** 原地乐观更新整站快照内「未分类」的视图模式（卡片视图 / 图标视图）。 */
 export function applySnapshotUncategorizedViewMode(viewMode: ViewDensity) {
   const current = state.data;
   if (!current) return;
+  cancelStaleRefresh();
   const nextSettings: PublicSettings = { ...current.settings, uncategorizedViewMode: viewMode };
   setState({
+    refreshing: false,
     standaloneSettings: nextSettings,
     data: { ...current, settings: nextSettings },
   });

@@ -50,6 +50,7 @@ describe('5-table database schema and constraints', () => {
       name: string;
     }>();
     const bmNames = bookmarkCols.results.map((c) => c.name);
+    expect(bmNames).toEqual(expect.arrayContaining(['pinned', 'pinned_order']));
     expect(bmNames).not.toContain('archived_at');
     expect(bmNames).not.toContain('deleted_at');
     expect(bmNames).not.toContain('is_pinned');
@@ -134,13 +135,20 @@ describe('5-table database schema and constraints', () => {
     ).rejects.toThrow('common_category_no_children');
   });
 
-  it('uses bookmarks_url_normalized_idx for import URL lookups', async () => {
+  it('uses bookmarks_url_normalized_idx for import URL lookups and bookmarks_pinned_order_idx for pinned ordering', async () => {
     const plan = await env.DB.prepare(
       `EXPLAIN QUERY PLAN SELECT id FROM bookmarks WHERE url_normalized IN ('https://a.example.com')`,
     ).all<{ detail: string }>();
     expect(plan.results.some((row) => row.detail.includes('bookmarks_url_normalized_idx'))).toBe(
       true,
     );
+
+    const pinnedPlan = await env.DB.prepare(
+      `EXPLAIN QUERY PLAN SELECT id FROM bookmarks WHERE pinned = 1 ORDER BY pinned_order ASC, id ASC`,
+    ).all<{ detail: string }>();
+    expect(
+      pinnedPlan.results.some((row) => row.detail.includes('bookmarks_pinned_order_idx')),
+    ).toBe(true);
   });
 
   it('enforces max two-level category depth via database triggers independently of API validation', async () => {

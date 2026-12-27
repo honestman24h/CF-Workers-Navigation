@@ -17,6 +17,8 @@ describe('toPublicSettings', () => {
       bgBlur: 18,
       bgOverlayOpacity: 0.65,
       glassStrength: 'frosted',
+      commonViewMode: 'compact',
+      uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'private',
       defaultBookmarkVisibility: 'private',
       faviconProxyEnabled: false,
@@ -33,8 +35,12 @@ describe('toPublicSettings', () => {
       bgBlur: 18,
       bgOverlayOpacity: 0.65,
       glassStrength: 'frosted',
-      uncategorizedViewMode: 'comfortable',
+      commonViewMode: 'compact',
+      uncategorizedViewMode: 'compact',
     });
+    expect(Object.keys(DEFAULT_SETTINGS)).toHaveLength(14);
+    expect(Object.keys(DEFAULT_PUBLIC_SETTINGS)).toHaveLength(11);
+    expect(DEFAULT_PUBLIC_SETTINGS.commonViewMode).toBe('comfortable');
     expect(Object.keys(publicSettings).sort()).toEqual(Object.keys(DEFAULT_PUBLIC_SETTINGS).sort());
     expect(publicSettings).not.toHaveProperty('defaultCategoryVisibility');
     expect(publicSettings).not.toHaveProperty('defaultBookmarkVisibility');

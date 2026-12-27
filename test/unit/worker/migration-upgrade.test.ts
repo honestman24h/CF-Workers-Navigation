@@ -14,6 +14,7 @@ const upgrade0002Sql = readFileSync(
   'utf8',
 );
 const upgrade0003Path = resolve(process.cwd(), 'migrations/0003_api_tokens.sql');
+const upgrade0004Path = resolve(process.cwd(), 'migrations/0004_bookmark_pinned.sql');
 
 function execStatements(db: DatabaseSync, sqlText: string) {
   for (const statement of sqlText.split('--> statement-breakpoint')) {
@@ -195,6 +196,58 @@ describe('0001 migration upgrade safety on pre-existing databases', () => {
         "INSERT INTO api_tokens (id, name, token_prefix, token_hash, created_at) VALUES ('t2', 'Chrome', 'nav_5678', 'sha256-a', 1700000001)",
       ),
     ).toThrow(/UNIQUE constraint failed/);
+
+    db.close();
+  });
+
+  it('0004 adds pinned, pinned_order and partial order index on a non-empty database without disturbing legacy common category or triggers', () => {
+    const db = new DatabaseSync(':memory:');
+    execStatements(db, initSql);
+    execStatements(db, upgradeSql);
+    execStatements(db, upgrade0002Sql);
+    execStatements(db, readFileSync(upgrade0003Path, 'utf8'));
+
+    db.exec(
+      "INSERT INTO categories (name, slug, name_key, parent_id, sort_order, visibility) VALUES ('Dev', 'dev', 'dev', NULL, 1, 'public')",
+    );
+    db.exec(
+      "INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order) VALUES (2, 'Docs', 'https://docs.example.com', 'https://docs.example.com', 'public', 0)",
+    );
+    db.exec(
+      "INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order) VALUES (NULL, 'Loose', 'https://loose.example.com', 'https://loose.example.com', 'private', 0)",
+    );
+
+    execStatements(db, readFileSync(upgrade0004Path, 'utf8'));
+
+    const existing = db
+      .prepare('SELECT title, pinned, pinned_order FROM bookmarks ORDER BY id')
+      .all() as Array<{ title: string; pinned: number; pinned_order: number | null }>;
+    expect(existing).toEqual([
+      { title: 'Docs', pinned: 0, pinned_order: null },
+      { title: 'Loose', pinned: 0, pinned_order: null },
+    ]);
+
+    db.exec("UPDATE bookmarks SET pinned = 1, pinned_order = 0 WHERE title = 'Docs'");
+    const pinnedRow = db
+      .prepare("SELECT pinned, pinned_order FROM bookmarks WHERE title = 'Docs'")
+      .get() as { pinned: number; pinned_order: number | null };
+    expect(pinnedRow).toEqual({ pinned: 1, pinned_order: 0 });
+
+    const plan = db
+      .prepare(
+        'EXPLAIN QUERY PLAN SELECT id FROM bookmarks WHERE pinned = 1 ORDER BY pinned_order ASC, id ASC',
+      )
+      .all() as Array<{ detail: string }>;
+    expect(plan.some((row) => row.detail.includes('bookmarks_pinned_order_idx'))).toBe(true);
+
+    // Legacy system common category and its protection triggers remain intact in expand phase
+    const common = db
+      .prepare("SELECT id, system_key FROM categories WHERE system_key = 'common'")
+      .get() as { id: number; system_key: string } | undefined;
+    expect(common?.system_key).toBe('common');
+    expect(() => db.exec(`DELETE FROM categories WHERE id = ${common!.id}`)).toThrow(
+      'system_category_delete_protected',
+    );
 
     db.close();
   });

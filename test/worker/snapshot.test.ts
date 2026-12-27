@@ -81,6 +81,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 12,
       bgOverlayOpacity: 0.72,
       glassStrength: 'balanced',
+      commonViewMode: 'comfortable',
       uncategorizedViewMode: 'comfortable',
     });
     expect(guest.settings).not.toHaveProperty('defaultCategoryVisibility');
@@ -159,6 +160,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
         glassStrength: 'clear',
         bgBlur: 16,
         bgOverlayOpacity: 0.6,
+        commonViewMode: 'compact',
         defaultCategoryVisibility: 'private',
       }),
     });
@@ -174,9 +176,68 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.6,
       glassStrength: 'clear',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'comfortable',
     });
     expect(guest.visibilityDefaults).toBeUndefined();
+  });
+
+  it('derives guest-visible pinned bookmarks strictly from effective visibility without leaking private pinned items', async () => {
+    const pubCat = await createCategory({ name: 'Public Cat', visibility: 'public' });
+    const privCat = await createCategory({ name: 'Private Cat', visibility: 'private' });
+
+    const pubPinned = await createBookmark({
+      title: 'Public Pinned',
+      url: 'https://pub-pinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'public',
+      pinned: true,
+    });
+    const explicitPrivatePinned = await createBookmark({
+      title: 'Explicit Private Pinned',
+      url: 'https://priv-pinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'private',
+      pinned: true,
+    });
+    const inheritedPrivatePinned = await createBookmark({
+      title: 'Inherited Private Pinned',
+      url: 'https://inherited-pinned.example.com',
+      categoryId: privCat.id,
+      visibility: 'public',
+      pinned: true,
+    });
+    const unpinned = await createBookmark({
+      title: 'Public Unpinned',
+      url: 'https://unpinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'public',
+    });
+
+    const adminSnap = await getSnapshot(adminHeaders);
+    const adminPinned = adminSnap.bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0));
+    expect(adminPinned.map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder }))).toEqual([
+      { id: pubPinned.id, pinnedOrder: 0 },
+      { id: explicitPrivatePinned.id, pinnedOrder: 1 },
+      { id: inheritedPrivatePinned.id, pinnedOrder: 2 },
+    ]);
+    expect(adminSnap.bookmarks.find((b) => b.id === unpinned.id)).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+
+    const guestSnap = await getSnapshot();
+    const guestPinned = guestSnap.bookmarks.filter((b) => b.pinned);
+    expect(guestPinned.map((b) => b.id)).toEqual([pubPinned.id]);
+    expect(guestPinned[0]).toMatchObject({
+      pinned: true,
+      pinnedOrder: 0,
+      effectiveVisibility: 'public',
+    });
+    expect(guestSnap.bookmarks.some((b) => b.id === explicitPrivatePinned.id)).toBe(false);
+    expect(guestSnap.bookmarks.some((b) => b.id === inheritedPrivatePinned.id)).toBe(false);
   });
 
   it('returns 404 for removed legacy endpoints', async () => {

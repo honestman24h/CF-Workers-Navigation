@@ -7,6 +7,7 @@ import {
   domainOf,
   filterIndexedBookmarks,
   filterSnapshotBookmarks,
+  listPinnedBookmarks,
 } from '@shared/bookmarks';
 import { normalizeUrl } from '@shared/url';
 
@@ -19,6 +20,8 @@ function makeBookmark(
     description: null,
     iconUrl: null,
     sortOrder: 0,
+    pinned: false,
+    pinnedOrder: null,
     categoryId: null,
     categorySlug: null,
     categoryName: null,
@@ -119,5 +122,49 @@ describe('filterSnapshotBookmarks', () => {
         filterSnapshotBookmarks(sample, options).map((b) => b.id),
       );
     }
+  });
+});
+
+describe('listPinnedBookmarks', () => {
+  it('returns only pinned bookmarks sorted by pinnedOrder ASC then id ASC', () => {
+    const items: Bookmark[] = [
+      makeBookmark({
+        id: 1,
+        title: 'Not Pinned',
+        url: 'https://a.example.com',
+        pinned: false,
+        pinnedOrder: null,
+      }),
+      makeBookmark({
+        id: 5,
+        title: 'Second',
+        url: 'https://b.example.com',
+        pinned: true,
+        pinnedOrder: 2,
+      }),
+      makeBookmark({
+        id: 3,
+        title: 'Tie Late ID',
+        url: 'https://c.example.com',
+        pinned: true,
+        pinnedOrder: 0,
+      }),
+      makeBookmark({
+        id: 2,
+        title: 'Tie Early ID',
+        url: 'https://d.example.com',
+        pinned: true,
+        pinnedOrder: 0,
+      }),
+      makeBookmark({
+        id: 4,
+        title: 'Null Order Fallback',
+        url: 'https://e.example.com',
+        pinned: true,
+        pinnedOrder: null,
+      }),
+    ];
+
+    expect(listPinnedBookmarks(items).map((b) => b.id)).toEqual([2, 3, 5, 4]);
   });
 });

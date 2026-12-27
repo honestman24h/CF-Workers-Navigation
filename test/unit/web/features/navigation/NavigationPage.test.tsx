@@ -42,9 +42,10 @@ const categories: Category[] = [
     name: '常用',
     slug: 'common',
     parentId: null,
-    icon: 'Star',
+    icon: 'star',
     sortOrder: 0,
-    bookmarkCount: 1,
+    systemKey: 'common',
+    bookmarkCount: 0,
     visibility: 'public',
     effectiveVisibility: 'public',
   },
@@ -55,7 +56,7 @@ const categories: Category[] = [
     parentId: null,
     icon: 'Code',
     sortOrder: 1,
-    bookmarkCount: 0,
+    bookmarkCount: 1,
     visibility: 'public',
     effectiveVisibility: 'public',
   },
@@ -79,12 +80,14 @@ const bookmarks: Bookmark[] = [
     url: 'https://www.cloudflare.com',
     description: 'Edge cloud platform',
     iconUrl: null,
-    categoryId: 1,
-    categorySlug: 'common',
-    categoryName: '常用',
+    categoryId: 2,
+    categorySlug: 'dev',
+    categoryName: '开发',
     visibility: 'public',
     effectiveVisibility: 'public',
     sortOrder: 0,
+    pinned: true,
+    pinnedOrder: 0,
     createdAt: '2026-01-01 00:00:00',
     updatedAt: '2026-01-01 00:00:00',
   },
@@ -100,6 +103,8 @@ const bookmarks: Bookmark[] = [
     visibility: 'public',
     effectiveVisibility: 'public',
     sortOrder: 0,
+    pinned: false,
+    pinnedOrder: null,
     createdAt: '2026-01-01 00:00:00',
     updatedAt: '2026-01-01 00:00:00',
   },
@@ -115,6 +120,8 @@ const bookmarks: Bookmark[] = [
     visibility: 'public',
     effectiveVisibility: 'public',
     sortOrder: 0,
+    pinned: false,
+    pinnedOrder: null,
     createdAt: '2026-01-01 00:00:00',
     updatedAt: '2026-01-01 00:00:00',
   },
@@ -213,6 +220,8 @@ it('allows authenticated admin to hard-delete a bookmark from the home page afte
   expect(container.querySelector('[aria-label="设置"]')).not.toBeNull();
   expect(container.querySelector('[aria-label="管理后台"]')).toBeNull();
 
+  // Navigate to real category (common view hides delete to prevent accidental deletion of source entity)
+  await click(buttonWithText(container, '开发'));
   await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
   const deleteItem = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
     (item) => item.textContent?.trim() === '删除书签',

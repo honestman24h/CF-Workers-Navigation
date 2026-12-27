@@ -41,14 +41,17 @@ function createFakeServer() {
     authed: true,
     snapshotRequests: 0,
     settings: { ...DEFAULT_PUBLIC_SETTINGS },
+    settingsPutHandler: null as null | ((body: Record<string, unknown>) => Promise<Response>),
     lastSettingsUpdateBody: null as Record<string, unknown> | null,
     lastBookmarkCreateBody: null as Record<string, unknown> | null,
     lastBookmarkUpdateBody: null as Record<string, unknown> | null,
+    lastBookmarkUpdateId: null as number | null,
     lastDeletedBookmarkId: null as number | null,
     lastCategoryCreateBody: null as Record<string, unknown> | null,
     lastCategoryUpdateBody: null as Record<string, unknown> | null,
     lastBookmarksReorderIds: null as number[] | null,
     lastCategoriesReorderIds: null as number[] | null,
+    // 过渡期后端快照仍包含旧 systemKey='common' 分类，验证前端自动过滤避免重复入口
     categories: [
       {
         id: 1,
@@ -59,7 +62,7 @@ function createFakeServer() {
         viewMode: 'comfortable' as const,
         sortOrder: 0,
         systemKey: 'common' as const,
-        bookmarkCount: 1,
+        bookmarkCount: 0,
         visibility: 'public' as Visibility,
         effectiveVisibility: 'public' as Visibility,
       },
@@ -75,6 +78,18 @@ function createFakeServer() {
         visibility: 'private' as Visibility,
         effectiveVisibility: 'private' as Visibility,
       },
+      {
+        id: 3,
+        name: '工作',
+        slug: 'work',
+        parentId: null,
+        icon: 'briefcase',
+        viewMode: 'comfortable' as const,
+        sortOrder: 2,
+        bookmarkCount: 1,
+        visibility: 'public' as Visibility,
+        effectiveVisibility: 'public' as Visibility,
+      },
     ] as Category[],
     bookmarks: [
       {
@@ -83,12 +98,14 @@ function createFakeServer() {
         url: 'https://cloudflare.com',
         description: 'Edge cloud',
         iconUrl: null,
-        categoryId: 1,
-        categorySlug: 'common',
-        categoryName: '常用',
+        categoryId: 3,
+        categorySlug: 'work',
+        categoryName: '工作',
         visibility: 'public' as Visibility,
         effectiveVisibility: 'public' as Visibility,
         sortOrder: 0,
+        pinned: true,
+        pinnedOrder: 0,
         createdAt: '2026-01-01 00:00:00',
         updatedAt: '2026-01-01 00:00:00',
       },
@@ -104,16 +121,28 @@ function createFakeServer() {
         visibility: 'public' as Visibility,
         effectiveVisibility: 'private' as Visibility,
         sortOrder: 0,
+        pinned: false,
+        pinnedOrder: null,
         createdAt: '2026-01-01 00:00:00',
         updatedAt: '2026-01-01 00:00:00',
       },
     ] as Bookmark[],
   };
 
+  function nextPinnedOrder(): number {
+    let max = -1;
+    for (const bm of state.bookmarks) {
+      if (bm.pinned && bm.pinnedOrder !== null && bm.pinnedOrder > max) {
+        max = bm.pinnedOrder;
+      }
+    }
+    return max + 1;
+  }
+
   function buildSnapshot(): SnapshotPayload {
-    const cats = computeEffectiveCategories(state.categories);
-    const catById = new Map(cats.map((c) => [c.id, c]));
-    const bms = [...state.bookmarks]
+    const allCats = computeEffectiveCategories(state.categories);
+    const catById = new Map(allCats.map((c) => [c.id, c]));
+    const allBms = [...state.bookmarks]
       .sort((a, b) => {
         const aNull = a.categoryId === null ? 1 : 0;
         const bNull = b.categoryId === null ? 1 : 0;
@@ -135,20 +164,30 @@ function createFakeServer() {
           effectiveVisibility,
         };
       });
+    const visibleCats = state.authed
+      ? allCats
+      : allCats.filter((c) => c.effectiveVisibility === 'public');
+    const visibleBms = state.authed
+      ? allBms
+      : allBms.filter((b) => b.effectiveVisibility === 'public');
     const counts = new Map<number, number>();
-    for (const bm of bms) {
+    for (const bm of visibleBms) {
       if (bm.categoryId !== null) counts.set(bm.categoryId, (counts.get(bm.categoryId) ?? 0) + 1);
     }
     return {
       authed: state.authed,
-      persistent: true,
+      persistent: state.authed,
       settings: { ...state.settings },
-      categories: cats.map((c) => ({ ...c, bookmarkCount: counts.get(c.id) ?? 0 })),
-      bookmarks: bms,
-      visibilityDefaults: {
-        defaultCategoryVisibility: 'public',
-        defaultBookmarkVisibility: 'public',
-      },
+      categories: visibleCats.map((c) => ({ ...c, bookmarkCount: counts.get(c.id) ?? 0 })),
+      bookmarks: visibleBms,
+      ...(state.authed
+        ? {
+            visibilityDefaults: {
+              defaultCategoryVisibility: 'public',
+              defaultBookmarkVisibility: 'public',
+            },
+          }
+        : {}),
     };
   }
 
@@ -158,7 +197,9 @@ function createFakeServer() {
     const parseBody = () => JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>;
 
     if (url.pathname === '/api/v1/auth/me' && method === 'GET') {
-      return jsonResponse({ ok: true }, 200, state.authed);
+      return state.authed
+        ? jsonResponse({ ok: true }, 200, true)
+        : jsonResponse({ error: { code: 'unauthorized', message: 'unauthorized' } }, 401, false);
     }
 
     if (url.pathname === '/api/v1/snapshot' && method === 'GET') {
@@ -190,6 +231,7 @@ function createFakeServer() {
     if (url.pathname === '/api/v1/bookmarks' && method === 'POST') {
       const body = parseBody();
       state.lastBookmarkCreateBody = body;
+      const pinned = body.pinned === true;
       const created: Bookmark = {
         id: nextBookmarkId++,
         title: String(body.title),
@@ -202,6 +244,8 @@ function createFakeServer() {
         visibility: (body.visibility as Visibility | undefined) ?? 'public',
         effectiveVisibility: (body.visibility as Visibility | undefined) ?? 'public',
         sortOrder: state.bookmarks.length,
+        pinned,
+        pinnedOrder: pinned ? nextPinnedOrder() : null,
         createdAt: '2026-01-01 00:00:00',
         updatedAt: '2026-01-01 00:00:00',
       };
@@ -221,6 +265,7 @@ function createFakeServer() {
     if (bmMatch && method === 'PUT') {
       const id = Number(bmMatch[1]);
       const body = parseBody();
+      state.lastBookmarkUpdateId = id;
       state.lastBookmarkUpdateBody = body;
       const target = state.bookmarks.find((b) => b.id === id);
       if (!target) return jsonResponse({ error: { code: 'not_found', message: '404' } }, 404);
@@ -241,6 +286,17 @@ function createFakeServer() {
       }
       if (body.visibility !== undefined) {
         target.visibility = body.visibility as Visibility;
+      }
+      if (body.pinned !== undefined) {
+        if (body.pinned === true) {
+          if (!target.pinned || target.pinnedOrder === null) {
+            target.pinnedOrder = nextPinnedOrder();
+          }
+          target.pinned = true;
+        } else {
+          target.pinned = false;
+          target.pinnedOrder = null;
+        }
       }
       return jsonResponse(target, 200);
     }
@@ -302,6 +358,12 @@ function createFakeServer() {
       }
       const body = parseBody();
       state.lastSettingsUpdateBody = body;
+      if (state.settingsPutHandler) {
+        return state.settingsPutHandler(body);
+      }
+      if (body.commonViewMode !== undefined) {
+        state.settings.commonViewMode = body.commonViewMode as 'comfortable' | 'compact';
+      }
       if (body.uncategorizedViewMode !== undefined) {
         state.settings.uncategorizedViewMode = body.uncategorizedViewMode as
           | 'comfortable'
@@ -387,7 +449,7 @@ async function openMenuAndClick(
   await click(target!);
 }
 
-async function mountHome() {
+async function mountHome(initialPath = '/', readyCheck?: (container: HTMLElement) => boolean) {
   router.update({
     context: {
       auth: {
@@ -397,13 +459,14 @@ async function mountHome() {
         logout: async () => {},
       },
     },
-    history: createMemoryHistory({ initialEntries: ['/'] }),
+    history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   const app = await mount(<App />);
-  await waitFor(
-    () =>
-      (app.container.textContent?.includes('Cloudflare') ?? false) ||
-      Boolean(app.container.querySelector('a[aria-label*="Cloudflare"]')),
+  await waitFor(() =>
+    readyCheck
+      ? readyCheck(app.container)
+      : (app.container.textContent?.includes('Cloudflare') ?? false) ||
+        Boolean(app.container.querySelector('a[aria-label*="Cloudflare"]')),
   );
   await act(async () => {
     await router.load();
@@ -424,13 +487,15 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-it('管理员可在首页原地添加书签（自动抓取降级、自定义图标、选分类、设私有）并一键切换公开/私有', async () => {
+it('管理员可在常用视图原地添加书签（默认未分类并一步自动置顶、自动抓取降级、自定义图标、设私有）并一键切换公开/私有', async () => {
   const { state, fetchMock } = createFakeServer();
   vi.stubGlobal('fetch', fetchMock);
   const { container } = await mountHome();
 
+  // 默认落点在非空「常用」视图，点击「添加书签」默认归属未分类且提交自动置顶
   await click(buttonWithText(container, '添加书签'));
   await waitFor(() => Boolean(document.body.querySelector('#bookmark-url')));
+  expect(document.body.querySelector('#bookmark-category')?.textContent).toContain('未分类');
 
   await fill(
     document.body.querySelector<HTMLInputElement>('#bookmark-url')!,
@@ -456,8 +521,15 @@ it('管理员可在首页原地添加书签（自动抓取降级、自定义图�
   await click(buttonWithText(document.body, '保存书签'));
   await waitFor(() => container.textContent?.includes('抓取标题') ?? false);
   expect(state.snapshotRequests).toBeGreaterThan(beforeAddReqs);
+  expect(state.lastBookmarkCreateBody).toMatchObject({
+    title: '抓取标题',
+    url: 'https://docs.example.com',
+    categoryId: null,
+    visibility: 'private',
+    pinned: true,
+  });
 
-  // Toggle visibility directly from bookmark card menu
+  // Toggle visibility directly from bookmark card menu in common view
   await openMenuAndClick(
     container,
     '[aria-label="更多操作：Cloudflare"]',
@@ -467,14 +539,31 @@ it('管理员可在首页原地添加书签（自动抓取降级、自定义图�
   expect(state.bookmarks.find((b) => b.id === 10)?.visibility).toBe('private');
 });
 
-it('管理员可在首页原地新建一级/二级分类、编辑重命名换图标、切换父分类权限并二次确认删除分类', async () => {
+it('管理员可在首页原地新建一级/二级分类、编辑重命名换图标、切换父分类权限并二次确认删除分类，且过滤旧系统常用分类', async () => {
   const { state, fetchMock } = createFakeServer();
   vi.stubGlobal('fetch', fetchMock);
   const { container } = await mountHome();
 
-  // Create top-level category
+  // 过渡期前端自动过滤旧 systemKey='common' 分类：侧栏仅有一个「常用」固定入口，不渲染分类操作菜单
+  const sidebar = container.querySelector('#front-sidebar')!;
+  const commonNavButtons = [...sidebar.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (btn) => btn.textContent?.trim() === '常用',
+  );
+  expect(commonNavButtons).toHaveLength(1);
+  expect(sidebar.querySelector('[aria-label="分类操作：常用"]')).toBeNull();
+
+  // Create top-level category & verify old system common category is not offered as parent option
   await click(container.querySelector<HTMLButtonElement>('[aria-label="新建一级分类"]')!);
   await waitFor(() => Boolean(document.body.querySelector('#category-name')));
+  await click(document.body.querySelector<HTMLButtonElement>('#category-parent')!);
+  await waitFor(() => Boolean(document.body.querySelector('[role="tree"]')));
+  expect(document.body.querySelector('[role="tree"]')?.textContent).not.toContain('常用');
+  // Close select popover by picking top-level option
+  await click(
+    [...document.body.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((el) =>
+      el.textContent?.includes('一级分类'),
+    )!,
+  );
   await fill(document.body.querySelector<HTMLInputElement>('#category-name')!, '研发');
   await click(document.body.querySelector<HTMLButtonElement>('[aria-label="图标：code"]')!);
   await click(buttonWithText(document.body, '创建分类'));
@@ -556,26 +645,15 @@ it('管理员可在首页原地新建一级/二级分类、编辑重命名换图
   );
 });
 
-it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗移出常用，并保护系统常用分类且在搜索结果区分跨目录同名分类', async () => {
+it('常用视图防误删并展示可跳转分类路径与未分类徽章，非常用视图按实体精确星标且跨分类同网址互不联动、编辑删除实时同步且搜索不重复', async () => {
   const { state, fetchMock } = createFakeServer();
   state.categories.push(
     {
-      id: 3,
+      id: 4,
       name: '前端',
       slug: 'frontend',
       parentId: null,
       icon: 'code',
-      sortOrder: 2,
-      bookmarkCount: 0,
-      visibility: 'public',
-      effectiveVisibility: 'public',
-    },
-    {
-      id: 4,
-      name: '后端',
-      slug: 'backend',
-      parentId: null,
-      icon: 'server',
       sortOrder: 3,
       bookmarkCount: 0,
       visibility: 'public',
@@ -583,9 +661,20 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
     },
     {
       id: 5,
+      name: '后端',
+      slug: 'backend',
+      parentId: null,
+      icon: 'server',
+      sortOrder: 4,
+      bookmarkCount: 0,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    },
+    {
+      id: 6,
       name: '工具',
       slug: 'frontend-tools',
-      parentId: 3,
+      parentId: 4,
       icon: 'wrench',
       sortOrder: 0,
       bookmarkCount: 1,
@@ -593,10 +682,10 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
       effectiveVisibility: 'public',
     },
     {
-      id: 6,
+      id: 7,
       name: '工具',
       slug: 'backend-tools',
-      parentId: 4,
+      parentId: 5,
       icon: 'wrench',
       sortOrder: 0,
       bookmarkCount: 1,
@@ -607,31 +696,52 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   state.bookmarks.push(
     {
       id: 30,
-      title: 'Vite',
-      url: 'https://vite.dev',
-      description: 'Frontend build tool',
+      title: 'Shared Tool FE',
+      url: 'https://shared-tool.dev',
+      description: 'Frontend tool entry',
       iconUrl: null,
-      categoryId: 5,
+      categoryId: 6,
       categorySlug: 'frontend-tools',
       categoryName: '工具',
       visibility: 'public',
       effectiveVisibility: 'public',
       sortOrder: 0,
+      pinned: true,
+      pinnedOrder: 1,
       createdAt: '2026-01-01 00:00:00',
       updatedAt: '2026-01-01 00:00:00',
     },
     {
       id: 31,
-      title: 'Docker',
-      url: 'https://docker.com',
-      description: 'Container tool platform',
+      title: 'Shared Tool BE',
+      url: 'https://shared-tool.dev',
+      description: 'Backend tool entry',
       iconUrl: null,
-      categoryId: 6,
+      categoryId: 7,
       categorySlug: 'backend-tools',
       categoryName: '工具',
       visibility: 'public',
       effectiveVisibility: 'public',
       sortOrder: 0,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+    },
+    {
+      id: 32,
+      title: 'Loose Pinned',
+      url: 'https://loose-pinned.example.com',
+      description: 'Uncategorized pinned item',
+      iconUrl: null,
+      categoryId: null,
+      categorySlug: null,
+      categoryName: null,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      pinned: true,
+      pinnedOrder: 2,
       createdAt: '2026-01-01 00:00:00',
       updatedAt: '2026-01-01 00:00:00',
     },
@@ -639,218 +749,204 @@ it('支持通过卡片菜单将非常用书签一键添加到常用与免弹窗�
   vi.stubGlobal('fetch', fetchMock);
   const { container } = await mountHome();
 
-  // 1. Inside 常用, bookmark card menu does not show 添加到常用 / 移出常用
+  // 1. 常用视图平铺展示（无「直属书签」），且仅保留「编辑书签」「移出常用」「设为私有」并隐藏「删除书签」
+  expect(container.textContent).not.toContain('直属书签');
   await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
   await waitFor(() => document.querySelectorAll('[role="menuitem"]').length > 0);
-  const commonBookmarkMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
+  const commonCardMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
     el.textContent?.trim(),
   );
-  expect(commonBookmarkMenuTexts).not.toContain('添加到常用');
-  expect(commonBookmarkMenuTexts).not.toContain('移出常用');
+  expect(commonCardMenuTexts).toEqual(['编辑书签', '移出常用', '设为私有']);
+  // Close menu by pressing Escape
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
 
-  // 2. 常用 renders flat like 未分类 (no 直属书签 heading), hides 新建子分类 and 删除分类, and locks parent selector
-  expect(container.textContent).not.toContain('直属书签');
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="分类操作：常用"]')!);
-  await waitFor(() =>
-    [...document.querySelectorAll('[role="menuitem"]')].some((el) =>
-      el.textContent?.includes('编辑分类'),
-    ),
-  );
-  const commonCatMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
-    el.textContent?.trim(),
-  );
-  expect(commonCatMenuTexts).not.toContain('新建子分类');
-  expect(commonCatMenuTexts).not.toContain('删除分类');
-  await click(
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((el) =>
-      el.textContent?.includes('编辑分类'),
-    )!,
-  );
-  await waitFor(() => Boolean(document.body.querySelector('#category-parent')));
-  expect(document.body.querySelector<HTMLButtonElement>('#category-parent')!.disabled).toBe(true);
-  await click(buttonWithText(document.body, '取消'));
+  // 2. 常用卡片视图展示每条书签的真实分类路径徽章与「未分类」徽章，点击可直达对应区域
+  const main = container.querySelector('main')!;
+  expect(main.textContent).toContain('前端 / 工具');
+  expect(main.textContent).toContain('未分类');
 
-  // 3. Switch to 私密 category and add 内网面板 (effectiveVisibility=private) to 常用
-  await click(buttonWithText(container, '私密'));
-  await waitFor(() => container.textContent?.includes('内网面板') ?? false);
-  expect(container.querySelector('a[aria-label*="已加入常用"]')).toBeNull();
+  // 点击未分类徽章跳转到未分类视图
+  await click(buttonWithText(main, '未分类'));
+  await waitFor(() => router.state.location.search.category === 'uncategorized');
+  expect(main.querySelector('h2')?.textContent).toBe('未分类');
 
+  // 返回常用，点击「前端 / 工具」徽章直达二级分类
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '常用'));
+  await waitFor(() => main.textContent?.includes('前端 / 工具') ?? false);
+  await click(buttonWithText(main, '前端 / 工具'));
+  await waitFor(() => router.state.location.search.category === 'frontend-tools');
+
+  // 3. 实体级星标：前端 / 工具 中的 Shared Tool FE 已置顶亮星，后端 / 工具 中同网址的 Shared Tool BE 未置顶不亮星
+  expect(
+    container.querySelector('a[aria-label*="Shared Tool FE"][aria-label*="已加入常用"]'),
+  ).not.toBeNull();
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '后端'));
+  await waitFor(() => container.textContent?.includes('Shared Tool BE') ?? false);
+  expect(
+    container.querySelector('a[aria-label*="Shared Tool BE"][aria-label*="已加入常用"]'),
+  ).toBeNull();
+
+  // 允许将同网址的另一条实体也加入常用（调用 PUT /bookmarks/31 { pinned: true }，绝不复制副本）
+  const bookmarkCountBeforePin = state.bookmarks.length;
   await openMenuAndClick(
     container,
-    '[aria-label="更多操作：内网面板"]',
+    '[aria-label="更多操作：Shared Tool BE"]',
     (el) => el.textContent?.trim() === '添加到常用',
   );
-  await waitFor(() => Boolean(container.querySelector('a[aria-label*="已加入常用"]')));
-  expect(state.lastBookmarkCreateBody).toMatchObject({
-    title: '内网面板',
-    url: 'https://panel.internal',
-    categoryId: 1,
-    visibility: 'private',
-  });
-  const createdCommonCopy = state.bookmarks.find(
-    (b) => b.categoryId === 1 && b.url === 'https://panel.internal',
-  )!;
-  expect(createdCommonCopy).toBeDefined();
+  await waitFor(() =>
+    Boolean(container.querySelector('a[aria-label*="Shared Tool BE"][aria-label*="已加入常用"]')),
+  );
+  expect(state.lastBookmarkUpdateId).toBe(31);
+  expect(state.lastBookmarkUpdateBody).toEqual({ pinned: true });
+  expect(state.bookmarks).toHaveLength(bookmarkCountBeforePin);
 
-  // 4. Icon view (compact density) also exposes 已加入常用 and supports 移出常用 without confirm dialog
+  // 4. 在图标视图也支持实体级星标与免弹窗移出常用
   await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
-  await waitFor(() => Boolean(container.querySelector('a[aria-label*="已加入常用"]')));
-
-  const iconLink = container.querySelector<HTMLAnchorElement>('a[aria-label*="内网面板"]')!;
+  await waitFor(() =>
+    Boolean(container.querySelector('a[aria-label*="Shared Tool BE"][aria-label*="已加入常用"]')),
+  );
+  const iconLink = container.querySelector<HTMLAnchorElement>('a[aria-label*="Shared Tool BE"]')!;
   await act(async () => {
     iconLink.focus();
   });
   await waitFor(() => Boolean(document.querySelector('[role="tooltip"]')));
-  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('内网面板');
+  expect(document.querySelector('[role="tooltip"]')?.textContent).toBe('Shared Tool BE');
   await act(async () => {
     iconLink.blur();
   });
 
+  // 5. 切回卡片视图并编辑原书签 Shared Tool BE，验证常用视图实时同步且搜索不重复出现副本
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
   await openMenuAndClick(
     container,
-    '[aria-label="更多操作：内网面板"]',
+    '[aria-label="更多操作：Shared Tool BE"]',
+    (el) => el.textContent?.trim() === '编辑书签',
+  );
+  await waitFor(() => Boolean(document.body.querySelector('#bookmark-title')));
+  await fill(
+    document.body.querySelector<HTMLInputElement>('#bookmark-title')!,
+    'Shared Tool BE V2',
+  );
+  await click(buttonWithText(document.body, '保存书签'));
+  await waitFor(() => container.textContent?.includes('Shared Tool BE V2') ?? false);
+
+  // 进入常用视图，两条同网址实体同时存在且编辑已实时同步
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '常用'));
+  await waitFor(() => main.textContent?.includes('Shared Tool BE V2') ?? false);
+  expect(main.textContent).toContain('Shared Tool FE');
+  expect(main.textContent).toContain('Shared Tool BE V2');
+
+  // 站内搜索只出现 2 条真实实体（前端与后端各 1 条），绝不因加入常用而重复
+  await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, 'shared-tool.dev');
+  await waitFor(
+    () =>
+      (main.textContent?.includes('前端 / 工具') ?? false) &&
+      (main.textContent?.includes('后端 / 工具') ?? false),
+  );
+  expect(main.querySelectorAll('a[href="https://shared-tool.dev"]')).toHaveLength(2);
+
+  // 在搜索结果中删除原书签 Shared Tool BE V2，确认常用视图实时同步消失
+  await openMenuAndClick(
+    container,
+    '[aria-label="更多操作：Shared Tool BE V2"]',
+    (el) => el.textContent?.trim() === '删除书签',
+  );
+  await click(buttonWithText(document.body, '确认删除'));
+  await waitFor(() => !state.bookmarks.some((b) => b.id === 31));
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="清除搜索"]')!);
+  await waitFor(() => main.querySelector('h2')?.textContent === '常用');
+  expect(main.textContent).not.toContain('Shared Tool BE V2');
+
+  // 在常用视图中点击「移出常用」仅取消置顶引用，绝不删除原书签实体
+  state.lastDeletedBookmarkId = null;
+  await openMenuAndClick(
+    container,
+    '[aria-label="更多操作：Loose Pinned"]',
     (el) => el.textContent?.trim() === '移出常用',
   );
-  await waitFor(() => state.lastDeletedBookmarkId === createdCommonCopy.id);
-  await waitFor(() => !container.querySelector('a[aria-label*="已加入常用"]'));
-  expect(state.bookmarks.some((b) => b.id === 11)).toBe(true);
+  await waitFor(() => !(main.textContent?.includes('Loose Pinned') ?? true));
+  expect(state.lastBookmarkUpdateId).toBe(32);
+  expect(state.lastBookmarkUpdateBody).toEqual({ pinned: false });
+  expect(state.lastDeletedBookmarkId).toBeNull();
+  expect(state.bookmarks.some((b) => b.id === 32 && !b.pinned)).toBe(true);
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '未分类'));
+  await waitFor(() => main.textContent?.includes('Loose Pinned') ?? false);
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '常用'));
+  await waitFor(() => main.querySelector('h2')?.textContent === '常用');
 
-  // Switch back to card view and confirm both cross-parent same-name categories appear distinctly in search
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
-  await fill(container.querySelector<HTMLInputElement>('input[type="search"]')!, 'tool');
-  await waitFor(
-    () =>
-      (container.textContent?.includes('前端 / 工具') ?? false) &&
-      (container.textContent?.includes('后端 / 工具') ?? false),
+  // 在移动端抽屉中同样固定顶部展示「常用」入口且无旧重复项
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="打开分类导航"]')!);
+  await waitFor(() => Boolean(document.body.querySelector('[aria-label="抽屉分类导航"]')));
+  const drawerNav = document.body.querySelector('[aria-label="抽屉分类导航"]')!;
+  const drawerCommonBtns = [...drawerNav.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (btn) => btn.textContent?.trim() === '常用',
   );
-  expect(container.textContent).toContain('前端 / 工具');
-  expect(container.textContent).toContain('后端 / 工具');
+  expect(drawerCommonBtns).toHaveLength(1);
 });
 
-it('管理员按分类与未分类独立记忆并同步「卡片 / 图标」视图模式，访客继承已同步视图且本地临时切换不改库', async () => {
+it('首页默认落点按「非空可见常用 → 首个可见一级分类 → 未分类」回退，管理员空常用仍见入口而访客无公开置顶隐藏入口并拦截 ?category=common', async () => {
   const { state, fetchMock } = createFakeServer();
+  // 清空所有置顶状态，仅留未置顶书签
+  state.bookmarks.forEach((b) => {
+    b.pinned = false;
+    b.pinnedOrder = null;
+  });
   vi.stubGlobal('fetch', fetchMock);
-  const { container } = await mountHome();
 
-  // Switch 常用 (id=1) to icon view -> persists to PUT /api/v1/categories/1
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
-  await waitFor(() => state.lastCategoryUpdateBody?.viewMode === 'compact');
-  expect(state.categories.find((c) => c.id === 1)?.viewMode).toBe('compact');
-  expect(
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
-      ?.getAttribute('aria-pressed'),
-  ).toBe('true');
+  // 1. 管理员：常用为空时 `/` 落点首个一级分类（私密），但左侧顶部仍显示「常用」入口，点击可进空态常用页
+  const adminApp = await mountHome('/', (c) => c.textContent?.includes('内网面板') ?? false);
+  expect(adminApp.container.querySelector('main h2')?.textContent).toBe('私密');
+  const adminSidebar = adminApp.container.querySelector<HTMLElement>('#front-sidebar')!;
+  expect(buttonWithText(adminSidebar, '常用')).toBeDefined();
 
-  // Switch to 私密 (id=2) -> stays on its own comfortable view
-  await click(buttonWithText(container, '私密'));
-  await waitFor(() => container.textContent?.includes('内网面板') ?? false);
-  expect(
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
-      ?.getAttribute('aria-pressed'),
-  ).toBe('true');
+  await click(buttonWithText(adminSidebar, '常用'));
+  await waitFor(() => router.state.location.search.category === 'common');
+  expect(adminApp.container.querySelector('main h2')?.textContent).toBe('常用');
+  expect(adminApp.container.querySelector('main')?.textContent).toContain('还没有常用书签');
 
-  // Switch back to 常用 -> remembers compact icon view (icon-only mode renders link aria-label without visible title text)
-  await click(buttonWithText(container, '常用'));
-  await waitFor(() => Boolean(container.querySelector('a[aria-label*="Cloudflare"]')));
-  expect(
-    container
-      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
-      ?.getAttribute('aria-pressed'),
-  ).toBe('true');
-
-  // Switch to 未分类 and toggle to icon view -> persists via PUT /api/v1/settings
-  await click(buttonWithText(container, '未分类'));
-  await waitFor(
-    () =>
-      container
-        .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
-        ?.getAttribute('aria-pressed') === 'true',
-  );
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
-  await waitFor(() => state.lastSettingsUpdateBody?.uncategorizedViewMode === 'compact');
-  expect(state.settings.uncategorizedViewMode).toBe('compact');
-
-  // Guest opens in a "new browser": sees synced compact view on 常用, local toggle does NOT call PUT
+  // 2. 访客：仅存在私有置顶书签（内网面板）时，访客快照不含任何公开置顶项 -> 隐藏「常用」入口、`/` 落点首个公开一级分类（工作）
   await resetAppRouter(router);
   await cleanupAll();
   invalidateApiRequests();
   state.authed = false;
-  state.lastCategoryUpdateBody = null;
+  state.bookmarks.find((b) => b.id === 11)!.pinned = true;
+  state.bookmarks.find((b) => b.id === 11)!.pinnedOrder = 0;
 
-  const guestApp = await mountHome();
-  expect(
-    guestApp.container
-      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
-      ?.getAttribute('aria-pressed'),
-  ).toBe('true');
-  await click(guestApp.container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
-  expect(
-    guestApp.container
-      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
-      ?.getAttribute('aria-pressed'),
-  ).toBe('true');
-  expect(state.lastCategoryUpdateBody).toBeNull();
+  const guestHiddenApp = await mountHome(
+    '/?category=common',
+    (c) => c.textContent?.includes('Cloudflare') ?? false,
+  );
+  const guestSidebar = guestHiddenApp.container.querySelector('#front-sidebar')!;
+  const guestCommonBtns = [...guestSidebar.querySelectorAll<HTMLButtonElement>('button')].filter(
+    (btn) => btn.textContent?.trim() === '常用',
+  );
+  expect(guestCommonBtns).toHaveLength(0);
+  expect(guestHiddenApp.container.querySelector('main h2')?.textContent).toBe('工作');
+  expect(guestHiddenApp.container.textContent).toContain('分类不存在或无权访问');
+  expect(guestHiddenApp.container.textContent).not.toContain('内网面板');
+
+  // 3. 访客：存在公开置顶书签时，`/` 自动落点「常用」且仅见公开置顶项（绝不泄露私有置顶项）
+  await resetAppRouter(router);
+  await cleanupAll();
+  invalidateApiRequests();
+  state.bookmarks.find((b) => b.id === 10)!.pinned = true;
+  state.bookmarks.find((b) => b.id === 10)!.pinnedOrder = 1;
+
+  const guestVisibleApp = await mountHome(
+    '/',
+    (c) => c.querySelector('main h2')?.textContent === '常用',
+  );
+  expect(guestVisibleApp.container.querySelector('main h2')?.textContent).toBe('常用');
+  expect(guestVisibleApp.container.textContent).toContain('Cloudflare');
+  expect(guestVisibleApp.container.textContent).not.toContain('内网面板');
 });
 
-it('访客浏览公开书签时不显示「已加入常用」星标标识与操作菜单', async () => {
+it('管理员按常用、分类与未分类独立同步「卡片视图 / 图标视图」（含失败回滚与视图局部状态隔离），访客继承同步设置且本地切换不改库', async () => {
   const { state, fetchMock } = createFakeServer();
-  state.authed = false;
-  state.categories.push({
-    id: 3,
-    name: '研发',
-    slug: 'dev',
-    parentId: null,
-    icon: 'code',
-    sortOrder: 1,
-    bookmarkCount: 1,
-    visibility: 'public',
-    effectiveVisibility: 'public',
-  });
-  state.bookmarks.push({
-    id: 40,
-    title: 'Cloudflare',
-    url: 'https://cloudflare.com',
-    description: 'Duplicate in dev',
-    iconUrl: null,
-    categoryId: 3,
-    categorySlug: 'dev',
-    categoryName: '研发',
-    visibility: 'public',
-    effectiveVisibility: 'public',
-    sortOrder: 0,
-    createdAt: '2026-01-01 00:00:00',
-    updatedAt: '2026-01-01 00:00:00',
-  });
-  vi.stubGlobal('fetch', fetchMock);
-  const { container } = await mountHome();
-
-  await click(buttonWithText(container, '研发'));
-  await waitFor(() => container.textContent?.includes('Duplicate in dev') ?? false);
-  expect(container.querySelector('a[aria-label*="已加入常用"]')).toBeNull();
-  expect(container.querySelector('[aria-label="更多操作：Cloudflare"]')).toBeNull();
-});
-
-it('支持同分类与未分类内书签重排，以及同层一级/二级分类键盘与按钮排序，并在提交后立即刷新整站快照', async () => {
-  const { state, fetchMock } = createFakeServer();
-  // Seed extra bookmarks in 常用 (id=1) and uncategorized (null), plus two child categories under 私密 (id=2)
   state.bookmarks.push(
-    {
-      id: 12,
-      title: 'GitHub',
-      url: 'https://github.com',
-      description: 'Code host',
-      iconUrl: null,
-      categoryId: 1,
-      categorySlug: 'common',
-      categoryName: '常用',
-      visibility: 'public',
-      effectiveVisibility: 'public',
-      sortOrder: 1,
-      createdAt: '2026-01-02 00:00:00',
-      updatedAt: '2026-01-02 00:00:00',
-    },
     {
       id: 20,
       title: '散落一',
@@ -863,6 +959,8 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
       visibility: 'public',
       effectiveVisibility: 'public',
       sortOrder: 0,
+      pinned: false,
+      pinnedOrder: null,
       createdAt: '2026-01-01 00:00:00',
       updatedAt: '2026-01-01 00:00:00',
     },
@@ -878,13 +976,220 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
       visibility: 'public',
       effectiveVisibility: 'public',
       sortOrder: 1,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-02 00:00:00',
+      updatedAt: '2026-01-02 00:00:00',
+    },
+  );
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome();
+
+  // 1. Switch 常用 to icon view -> persists to PUT /api/v1/settings { commonViewMode: 'compact' }
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => state.lastSettingsUpdateBody?.commonViewMode === 'compact');
+  expect(state.settings.commonViewMode).toBe('compact');
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // 图标模式下常用卡片菜单同样隐藏「删除书签」
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="更多操作：Cloudflare"]')!);
+  await waitFor(() => document.querySelectorAll('[role="menuitem"]').length > 0);
+  const commonIconMenuTexts = [...document.querySelectorAll('[role="menuitem"]')].map((el) =>
+    el.textContent?.trim(),
+  );
+  expect(commonIconMenuTexts).toEqual(['编辑书签', '移出常用', '设为私有']);
+  await act(async () => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+
+  // 2. Simulate PUT failure when switching 常用 back to card view -> rolls back to compact
+  const snapBeforeRollback = state.snapshotRequests;
+  state.settingsPutHandler = async () =>
+    jsonResponse({ error: { code: 'internal_error', message: '写入失败' } }, 500);
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
+  await waitFor(
+    () =>
+      state.snapshotRequests > snapBeforeRollback &&
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+        ?.getAttribute('aria-pressed') === 'true',
+  );
+  state.settingsPutHandler = null;
+
+  // 2b. Out-of-order protection: stale failed request 1 must NOT roll back newer succeeded request 2
+  let finishStaleRequest!: (res: Response) => void;
+  let putCount = 0;
+  state.settingsPutHandler = (body) => {
+    putCount += 1;
+    if (putCount === 1) {
+      return new Promise<Response>((resolve) => {
+        finishStaleRequest = resolve;
+      });
+    }
+    state.settings.commonViewMode = body.commonViewMode as 'comfortable' | 'compact';
+    return Promise.resolve(
+      jsonResponse(
+        {
+          ...state.settings,
+          defaultCategoryVisibility: 'public',
+          defaultBookmarkVisibility: 'public',
+          faviconProxyEnabled: true,
+        },
+        200,
+      ),
+    );
+  };
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
+  await waitFor(
+    () =>
+      putCount === 1 &&
+      container
+        .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+        ?.getAttribute('aria-pressed') === 'true',
+  );
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => putCount === 2);
+  await act(async () => {
+    finishStaleRequest(
+      jsonResponse({ error: { code: 'internal_error', message: '旧请求失败' } }, 500),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  });
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+  state.settingsPutHandler = null;
+
+  // 3. Switch to 私密 (id=2) -> stays on its own comfortable view
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '私密'));
+  await waitFor(() => container.textContent?.includes('内网面板') ?? false);
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  // 4. Switch to 未分类, enable sortMode, then switch to 常用 and back -> transient sortMode is isolated
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '未分类'));
+  await waitFor(() => container.textContent?.includes('散落一') ?? false);
+  await click(buttonWithText(container, '排序'));
+  expect(buttonWithText(container, '完成排序')).toBeDefined();
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '常用'));
+  await waitFor(() => container.querySelector('main h2')?.textContent === '常用');
+  expect(
+    container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '未分类'));
+  await waitFor(() => container.textContent?.includes('散落一') ?? false);
+  expect(buttonWithText(container, '排序').getAttribute('aria-pressed')).toBe('false');
+
+  // 5. Switch 未分类 to icon view -> persists via PUT /api/v1/settings { uncategorizedViewMode: 'compact' }
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => state.lastSettingsUpdateBody?.uncategorizedViewMode === 'compact');
+  expect(state.settings.uncategorizedViewMode).toBe('compact');
+
+  // 6. Guest opens in a "new browser": sees synced compact view on 常用, local toggle does NOT call PUT
+  await resetAppRouter(router);
+  await cleanupAll();
+  invalidateApiRequests();
+  state.authed = false;
+  state.lastSettingsUpdateBody = null;
+
+  const guestApp = await mountHome();
+  expect(
+    guestApp.container
+      .querySelector<HTMLButtonElement>('[aria-label="图标视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+  await click(guestApp.container.querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')!);
+  expect(
+    guestApp.container
+      .querySelector<HTMLButtonElement>('[aria-label="卡片视图"]')
+      ?.getAttribute('aria-pressed'),
+  ).toBe('true');
+  expect(state.lastSettingsUpdateBody).toBeNull();
+});
+
+it('访客浏览公开书签时不显示「已加入常用」星标标识与操作菜单', async () => {
+  const { state, fetchMock } = createFakeServer();
+  state.authed = false;
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome();
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '工作'));
+  await waitFor(() => container.textContent?.includes('Edge cloud') ?? false);
+  expect(container.querySelector('a[aria-label*="已加入常用"]')).toBeNull();
+  expect(container.querySelector('[aria-label="更多操作：Cloudflare"]')).toBeNull();
+});
+
+it('支持同分类与未分类内书签重排，以及同层一级/二级分类排序且固定顶部「常用」不参与一级分类排序', async () => {
+  const { state, fetchMock } = createFakeServer();
+  state.bookmarks.push(
+    {
+      id: 12,
+      title: 'GitHub',
+      url: 'https://github.com',
+      description: 'Code host',
+      iconUrl: null,
+      categoryId: 3,
+      categorySlug: 'work',
+      categoryName: '工作',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 1,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-02 00:00:00',
+      updatedAt: '2026-01-02 00:00:00',
+    },
+    {
+      id: 20,
+      title: '散落一',
+      url: 'https://loose1.example.com',
+      description: null,
+      iconUrl: null,
+      categoryId: null,
+      categorySlug: null,
+      categoryName: null,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+    },
+    {
+      id: 21,
+      title: '散落二',
+      url: 'https://loose2.example.com',
+      description: null,
+      iconUrl: null,
+      categoryId: null,
+      categorySlug: null,
+      categoryName: null,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 1,
+      pinned: false,
+      pinnedOrder: null,
       createdAt: '2026-01-02 00:00:00',
       updatedAt: '2026-01-02 00:00:00',
     },
   );
   state.categories.push(
     {
-      id: 3,
+      id: 4,
       name: '文档',
       slug: 'docs',
       parentId: 2,
@@ -895,7 +1200,7 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
       effectiveVisibility: 'public',
     },
     {
-      id: 4,
+      id: 5,
       name: '博客',
       slug: 'blogs',
       parentId: 2,
@@ -909,7 +1214,9 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   vi.stubGlobal('fetch', fetchMock);
   const { container } = await mountHome();
 
-  // 1. Reorder bookmarks within 常用 and confirm immediate snapshot refresh
+  // 1. Reorder bookmarks within ordinary category 工作 (id=3)
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '工作'));
+  await waitFor(() => container.textContent?.includes('GitHub') ?? false);
   const beforeBmReorder = state.snapshotRequests;
   await click(buttonWithText(container, '排序'));
   await click(container.querySelector<HTMLButtonElement>('[aria-label="后移：Cloudflare"]')!);
@@ -917,7 +1224,7 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   await waitFor(() => state.snapshotRequests > beforeBmReorder);
 
   // 2. Reorder uncategorized bookmarks
-  await click(buttonWithText(container, '未分类'));
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '未分类'));
   await waitFor(() => container.textContent?.includes('散落一') ?? false);
   const beforeUncatReorder = state.snapshotRequests;
   await click(buttonWithText(container, '排序'));
@@ -925,11 +1232,14 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   await waitFor(() => state.lastBookmarksReorderIds?.join(',') === '21,20');
   await waitFor(() => state.snapshotRequests > beforeUncatReorder);
 
-  // 3. Reorder root categories and child categories via sidebar sort mode
+  // 3. Reorder root categories and child categories: 常用 is pinned outside root sort list
   await click(container.querySelector<HTMLButtonElement>('[aria-label="排序分类"]')!);
+  expect(container.querySelector('[aria-label="下移分类：常用"]')).toBeNull();
+  expect(container.querySelector('[aria-label="上移分类：常用"]')).toBeNull();
+
   const beforeRootSort = state.snapshotRequests;
-  await click(container.querySelector<HTMLButtonElement>('[aria-label="下移分类：常用"]')!);
-  await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '2,1');
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="下移分类：私密"]')!);
+  await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '3,2');
   await waitFor(() => state.snapshotRequests > beforeRootSort);
 
   await waitFor(() => {
@@ -938,6 +1248,6 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   });
   const beforeChildSort = state.snapshotRequests;
   await click(container.querySelector<HTMLButtonElement>('[aria-label="下移分类：文档"]')!);
-  await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '4,3');
+  await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '5,4');
   await waitFor(() => state.snapshotRequests > beforeChildSort);
 });

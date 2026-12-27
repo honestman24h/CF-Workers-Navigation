@@ -211,7 +211,7 @@ export function useTheme() {
   };
 }
 
-/** 本机显示覆盖偏好（卡片密度与侧栏展开态），收敛于单一 localStorage JSON 键。 */
+/** 本机视图覆盖与侧栏展开偏好，收敛于单一 localStorage JSON 键（保留 density 字段名以兼容历史存储）。 */
 export function useAppearance() {
   const localPrefs = useLocalPreferences();
   return {
