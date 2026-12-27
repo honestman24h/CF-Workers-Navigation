@@ -11,6 +11,7 @@ import {
   GripVertical,
   Inbox,
   LockKeyhole,
+  Star,
 } from 'lucide-react';
 import { memo, useEffect, useState } from 'react';
 
@@ -18,9 +19,22 @@ import { TooltipHint } from '@/components/ui/tooltip';
 import { categoryIcon } from '@/features/categories/icons';
 import { useSortableList } from '@/lib/sortable';
 import { cn } from '@/lib/utils';
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 
 import { CategoryCardMenu } from './CategoryCardMenu';
 import { FrontButton } from './controls';
+
+export type CommonNavState = {
+  visible: boolean;
+  count: number;
+  active: boolean;
+};
+
+const DEFAULT_COMMON_NAV: CommonNavState = {
+  visible: false,
+  count: 0,
+  active: false,
+};
 
 /**
  * 桌面侧栏（支持展开态两级树与折叠态紧凑图标栏）与移动端左侧抽屉共用的分类导航。
@@ -30,8 +44,10 @@ import { FrontButton } from './controls';
 export const CategoryNavTree = memo(function CategoryNavTree({
   roots,
   totals,
+  commonNav = DEFAULT_COMMON_NAV,
+  uncategorizedActive = false,
   activeRoot,
-  defaultRootSlug,
+  defaultLandingSlug,
   selectedCategory,
   onSelectCategory,
   collapsed = false,
@@ -41,8 +57,10 @@ export const CategoryNavTree = memo(function CategoryNavTree({
 }: {
   roots: CategoryNode[];
   totals: Map<number, number>;
+  commonNav?: CommonNavState;
+  uncategorizedActive?: boolean;
   activeRoot?: string;
-  defaultRootSlug?: string;
+  defaultLandingSlug?: string;
   selectedCategory?: string;
   onSelectCategory: (slug?: string) => void;
   collapsed?: boolean;
@@ -50,6 +68,7 @@ export const CategoryNavTree = memo(function CategoryNavTree({
   authed?: boolean;
   categoryActions?: CategoryManageActions;
 }) {
+  const { visible: showCommon, count: commonCount, active: commonActive } = commonNav;
   const activeRootNode = roots.find((item) => item.slug === activeRoot);
   const [sortMode, setSortMode] = useState(false);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() =>
@@ -102,8 +121,12 @@ export const CategoryNavTree = memo(function CategoryNavTree({
     });
   }, [activeRootNode]);
 
+  function selectCommon() {
+    onSelectCategory(defaultLandingSlug === COMMON_SLUG ? undefined : COMMON_SLUG);
+  }
+
   function selectRoot(slug: string) {
-    onSelectCategory(slug === defaultRootSlug ? undefined : slug);
+    onSelectCategory(slug === defaultLandingSlug ? undefined : slug);
   }
 
   function toggleRoot(id: number) {
@@ -122,6 +145,33 @@ export const CategoryNavTree = memo(function CategoryNavTree({
         data-collapsed="true"
         className="scrollbar-rail flex flex-1 scroll-edge-fade flex-col items-center gap-1.5 overflow-x-hidden overflow-y-auto overscroll-contain py-1"
       >
+        {showCommon ? (
+          <TooltipHint
+            content={
+              <span className="flex items-center gap-1.5">
+                <span>常用</span>
+                {commonCount > 0 ? (
+                  <span className="tabular-nums opacity-75">{commonCount}</span>
+                ) : null}
+              </span>
+            }
+          >
+            <FrontButton
+              aria-label="常用"
+              aria-current={commonActive ? 'location' : undefined}
+              onClick={selectCommon}
+              className={cn(
+                'relative size-11 rounded-xl p-0',
+                commonActive
+                  ? 'bg-accent font-semibold text-primary hover:bg-accent'
+                  : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
+              )}
+            >
+              <Star aria-hidden="true" className="size-4 shrink-0" />
+            </FrontButton>
+          </TooltipHint>
+        ) : null}
+
         {roots.map((root) => {
           const Icon = categoryIcon(root.icon);
           const isActive = activeRoot === root.slug;
@@ -163,11 +213,15 @@ export const CategoryNavTree = memo(function CategoryNavTree({
         <TooltipHint content="未分类">
           <FrontButton
             aria-label="未分类"
-            aria-current={selectedCategory === 'uncategorized' ? 'location' : undefined}
-            onClick={() => onSelectCategory('uncategorized')}
+            aria-current={
+              uncategorizedActive || selectedCategory === UNCATEGORIZED_SLUG
+                ? 'location'
+                : undefined
+            }
+            onClick={() => onSelectCategory(UNCATEGORIZED_SLUG)}
             className={cn(
               'size-11 rounded-xl p-0',
-              selectedCategory === 'uncategorized'
+              uncategorizedActive || selectedCategory === UNCATEGORIZED_SLUG
                 ? 'bg-accent font-semibold text-primary hover:bg-accent'
                 : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
             )}
@@ -238,6 +292,35 @@ export const CategoryNavTree = memo(function CategoryNavTree({
         <p className="mb-2 rounded-lg bg-secondary/70 px-2.5 py-1.5 text-[11px] text-muted-foreground">
           拖拽手柄或用上下按钮调整同层顺序，完成后点击排序按钮退出。
         </p>
+      ) : null}
+      {showCommon ? (
+        <div className="relative mb-1 flex min-w-0 items-center">
+          <FrontButton
+            aria-current={commonActive ? 'location' : undefined}
+            onClick={selectCommon}
+            className={cn(
+              'min-h-10 w-full justify-start gap-2.5 px-3 text-sm whitespace-nowrap',
+              commonCount > 0 && 'pr-9',
+              commonActive
+                ? 'bg-accent font-semibold text-primary hover:bg-accent'
+                : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
+            )}
+          >
+            <Star aria-hidden="true" className="size-4 shrink-0" />
+            <span className="truncate">常用</span>
+          </FrontButton>
+          {commonCount > 0 ? (
+            <span
+              aria-label={`${commonCount} 项`}
+              className={cn(
+                'pointer-events-none absolute right-2.5 rounded-md px-1 py-0.5 text-[0.6875rem] font-normal tabular-nums',
+                commonActive ? 'text-primary/80' : 'text-muted-foreground',
+              )}
+            >
+              {commonCount}
+            </span>
+          ) : null}
+        </div>
       ) : null}
       <div
         ref={rootSortingEnabled ? rootSortable.setListRef : undefined}
@@ -384,11 +467,13 @@ export const CategoryNavTree = memo(function CategoryNavTree({
         })}
 
         <FrontButton
-          onClick={() => onSelectCategory('uncategorized')}
-          aria-current={selectedCategory === 'uncategorized' ? 'location' : undefined}
+          onClick={() => onSelectCategory(UNCATEGORIZED_SLUG)}
+          aria-current={
+            uncategorizedActive || selectedCategory === UNCATEGORIZED_SLUG ? 'location' : undefined
+          }
           className={cn(
             'min-h-10 w-full justify-start gap-2.5 px-3 text-sm whitespace-nowrap',
-            selectedCategory === 'uncategorized'
+            uncategorizedActive || selectedCategory === UNCATEGORIZED_SLUG
               ? 'bg-accent font-semibold text-primary hover:bg-accent'
               : 'text-muted-foreground hover:bg-secondary/80 hover:text-foreground',
           )}

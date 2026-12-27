@@ -10,7 +10,7 @@ import { LogIn, LogOut, Settings, X } from 'lucide-react';
 import { BrandIcon } from '@/features/layout/BrandIcon';
 import { ThemeModePopover } from '@/features/settings/ThemePaletteControls';
 
-import { CategoryNavTree } from './CategoryNavTree';
+import { CategoryNavTree, type CommonNavState } from './CategoryNavTree';
 import { FrontButton } from './controls';
 
 /** 移动端 / 平板端（< lg）左侧滑出分类抽屉，底部工具栏与桌面展开态统一。 */
@@ -20,8 +20,10 @@ export function FrontCategoryDrawer({
   siteTitle,
   roots,
   totals,
+  commonNav,
+  uncategorizedActive,
   activeRoot,
-  defaultRootSlug,
+  defaultLandingSlug,
   selectedCategory,
   onSelectCategory,
   theme,
@@ -39,8 +41,10 @@ export function FrontCategoryDrawer({
   siteTitle: string;
   roots: CategoryNode[];
   totals: Map<number, number>;
+  commonNav?: CommonNavState;
+  uncategorizedActive?: boolean;
   activeRoot?: string;
-  defaultRootSlug?: string;
+  defaultLandingSlug?: string;
   selectedCategory?: string;
   onSelectCategory: (slug?: string) => void;
   theme: Theme;
@@ -85,8 +89,10 @@ export function FrontCategoryDrawer({
               label="抽屉分类导航"
               roots={roots}
               totals={totals}
+              commonNav={commonNav}
+              uncategorizedActive={uncategorizedActive}
               activeRoot={activeRoot}
-              defaultRootSlug={defaultRootSlug}
+              defaultLandingSlug={defaultLandingSlug}
               selectedCategory={selectedCategory}
               authed={authed}
               categoryActions={categoryActions}

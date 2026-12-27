@@ -2,12 +2,13 @@ import type { Bookmark, BookmarkInput, Visibility } from '@shared/api/types';
 
 import { useEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isUnauthorizedError } from '@/api/errors';
 
 export type BookmarkChange =
   | { kind: 'created' | 'updated'; bookmark: Bookmark }
   | { kind: 'deleted'; id: number }
-  | { kind: 'addedToCommon'; bookmark: Bookmark; alreadyExisted?: boolean }
+  | { kind: 'addedToCommon'; bookmark: Bookmark }
   | { kind: 'removedFromCommon'; id: number };
 
 type BookmarkMutationEffects = {
@@ -16,14 +17,6 @@ type BookmarkMutationEffects = {
   onError: (message: string) => void;
   onUnauthorized?: () => void;
 };
-
-function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
-}
-
-function isUnauthorized(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401;
-}
 
 /** 前后台共用书签写入与硬删除 Hook，提交成功后统一通知刷新整站快照。 */
 export function useBookmarkMutations(options: BookmarkMutationEffects) {
@@ -51,7 +44,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
 
   function handleMutationError(error: unknown, fallbackMessage: string) {
     if (isAbortError(error)) return;
-    if (isUnauthorized(error)) {
+    if (isUnauthorizedError(error)) {
       effects.current.onUnauthorized?.();
       return;
     }
@@ -76,7 +69,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
       }
       return change;
     } catch (error) {
-      if (isUnauthorized(error)) {
+      if (isUnauthorizedError(error)) {
         effects.current.onUnauthorized?.();
       }
       throw error;
@@ -119,50 +112,19 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
     }
   }
 
-  /** 将书签按当前有效可见性复制一份独立副本到「常用」直属分类。 */
-  async function addToCommon(bookmark: Bookmark, commonCategoryId: number): Promise<void> {
+  /** 切换单个书签实体的「常用」置顶引用状态（不复制副本、不删除原书签）。 */
+  async function setPinned(bookmark: Bookmark, pinned: boolean): Promise<void> {
     try {
       await commit(bookmark.id, async () => {
-        try {
-          const created = await api.createBookmark({
-            title: bookmark.title,
-            url: bookmark.url,
-            description: bookmark.description,
-            iconUrl: bookmark.iconUrl,
-            categoryId: commonCategoryId,
-            visibility: bookmark.effectiveVisibility,
-          });
-          return { kind: 'addedToCommon', bookmark: created } as const;
-        } catch (error) {
-          if (error instanceof ApiError && error.status === 409) {
-            return { kind: 'addedToCommon', bookmark, alreadyExisted: true } as const;
-          }
-          throw error;
-        }
+        const updated = await api.updateBookmark(bookmark.id, { pinned });
+        return pinned
+          ? ({ kind: 'addedToCommon', bookmark: updated } as const)
+          : ({ kind: 'removedFromCommon', id: bookmark.id } as const);
       });
     } catch (error) {
-      handleMutationError(error, '添加到常用失败，请重试');
+      handleMutationError(error, pinned ? '添加到常用失败，请重试' : '移出常用失败，请重试');
     }
   }
 
-  /** 直接移除「常用」中的对应副本，不影响原分类书签。 */
-  async function removeFromCommon(
-    sourceBookmarkId: number,
-    commonBookmarkId: number,
-  ): Promise<void> {
-    try {
-      await commit(sourceBookmarkId, async () => {
-        try {
-          await api.deleteBookmark(commonBookmarkId);
-        } catch (error) {
-          if (!(error instanceof ApiError && error.status === 404)) throw error;
-        }
-        return { kind: 'removedFromCommon', id: commonBookmarkId } as const;
-      });
-    } catch (error) {
-      handleMutationError(error, '移出常用失败，请重试');
-    }
-  }
-
-  return { save, remove, toggleVisibility, addToCommon, removeFromCommon, pendingIds };
+  return { save, remove, toggleVisibility, setPinned, pendingIds };
 }

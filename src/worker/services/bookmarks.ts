@@ -22,7 +22,7 @@ import {
 } from '../visibility';
 import { assertCategoryExists, getCategoryEffectiveVisibility } from './categories';
 import { ServiceError } from './errors';
-import { batchUpdateSortOrders } from './reorder';
+import { batchUpdatePinnedOrders, batchUpdateSortOrders, planReorderUpdates } from './reorder';
 
 type BookmarkRow = {
   id: number;
@@ -33,6 +33,8 @@ type BookmarkRow = {
   description: string | null;
   icon_url: string | null;
   sort_order: number;
+  pinned: number;
+  pinned_order: number | null;
   category_id: number | null;
   category_name: string | null;
   category_slug: string | null;
@@ -47,11 +49,13 @@ export type BookmarkWrite = {
   description?: string | null;
   iconUrl?: string | null;
   categoryId?: number | null;
+  pinned?: boolean;
 };
 
 export { normalizeUrl };
 
 function toDto(row: BookmarkRow): BookmarkDto {
+  const pinned = Boolean(row.pinned);
   return {
     id: row.id,
     visibility: row.visibility,
@@ -61,6 +65,8 @@ function toDto(row: BookmarkRow): BookmarkDto {
     description: row.description,
     iconUrl: row.icon_url,
     sortOrder: row.sort_order,
+    pinned,
+    pinnedOrder: pinned ? row.pinned_order : null,
     categoryId: row.category_id,
     categorySlug: row.category_slug,
     categoryName: row.category_name,
@@ -78,6 +84,8 @@ const bookmarkColumns = sql`
   b.description,
   b.icon_url,
   b.sort_order,
+  b.pinned,
+  b.pinned_order,
   b.category_id,
   c.name AS category_name,
   c.slug AS category_slug,
@@ -203,6 +211,15 @@ async function nextBookmarkSortOrder(db: Db, categoryId: number | null): Promise
   return Number(orderRow?.next_order ?? 0);
 }
 
+async function nextBookmarkPinnedOrder(db: Db): Promise<number> {
+  const [orderRow] = await db.all<{ next_order: number }>(sql`
+    SELECT COALESCE(MAX(pinned_order), -1) + 1 AS next_order
+    FROM bookmarks
+    WHERE pinned = 1
+  `);
+  return Number(orderRow?.next_order ?? 0);
+}
+
 export async function createBookmark(
   db: Db,
   input: BookmarkWrite,
@@ -210,10 +227,12 @@ export async function createBookmark(
 ): Promise<BookmarkDto> {
   const categoryId = input.categoryId ?? null;
   const normalized = normalizeUrl(input.url);
-  const [, , sortOrder, createSettings] = await Promise.all([
+  const pinned = input.pinned === true;
+  const [, , sortOrder, pinnedOrder, createSettings] = await Promise.all([
     categoryId !== null ? assertCategoryExists(db, categoryId) : Promise.resolve(),
     assertNotDuplicate(db, input.url, categoryId),
     nextBookmarkSortOrder(db, categoryId),
+    pinned ? nextBookmarkPinnedOrder(db) : Promise.resolve(null),
     getBookmarkCreateSettings(db),
   ]);
   const visibility = input.visibility ?? createSettings.defaultBookmarkVisibility;
@@ -228,6 +247,8 @@ export async function createBookmark(
       iconUrl,
       categoryId,
       sortOrder,
+      pinned,
+      pinnedOrder,
       visibility,
       urlNormalized: normalized,
     })
@@ -247,8 +268,10 @@ export async function updateBookmark(
     category_id: number | null;
     visibility: Visibility;
     effective_visibility: Visibility;
+    pinned: number;
+    pinned_order: number | null;
   }>(sql`
-    SELECT b.id, b.url, b.category_id, b.visibility,
+    SELECT b.id, b.url, b.category_id, b.visibility, b.pinned, b.pinned_order,
       ${joinedBookmarkEffectiveVisibility({ bookmark: 'b', category: 'c', parent: 'cp' })} AS effective_visibility
     FROM bookmarks b
     LEFT JOIN categories c ON c.id = b.category_id
@@ -258,10 +281,13 @@ export async function updateBookmark(
   `);
   if (!current) throw new ServiceError(404, 'not_found', 'Bookmark not found');
 
+  const currentlyPinned = Boolean(current.pinned);
+  const needsNewPinnedOrder =
+    input.pinned === true && (!currentlyPinned || current.pinned_order === null);
   const targetCategoryId = input.categoryId !== undefined ? input.categoryId : current.category_id;
   const targetUrl = input.url ?? current.url;
   const categoryChanged = targetCategoryId !== current.category_id;
-  const [targetCategoryVisibility, , nextSortOrder] = await Promise.all([
+  const [targetCategoryVisibility, , nextSortOrder, nextPinnedOrder] = await Promise.all([
     categoryChanged && targetCategoryId !== null
       ? getCategoryEffectiveVisibility(db, targetCategoryId)
       : input.categoryId !== undefined && input.categoryId !== null
@@ -273,6 +299,7 @@ export async function updateBookmark(
     categoryChanged
       ? nextBookmarkSortOrder(db, targetCategoryId ?? null)
       : Promise.resolve(undefined),
+    needsNewPinnedOrder ? nextBookmarkPinnedOrder(db) : Promise.resolve(undefined),
   ]);
 
   const nextVisibility =
@@ -286,6 +313,15 @@ export async function updateBookmark(
           })
         : undefined;
 
+  const pinnedPatch =
+    input.pinned === undefined
+      ? {}
+      : input.pinned
+        ? needsNewPinnedOrder
+          ? { pinned: true, pinnedOrder: nextPinnedOrder ?? 0 }
+          : {}
+        : { pinned: false, pinnedOrder: null };
+
   const [bookmark] = await db
     .update(bookmarks)
     .set({
@@ -298,6 +334,7 @@ export async function updateBookmark(
       ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
       ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
       ...(nextSortOrder !== undefined ? { sortOrder: nextSortOrder } : {}),
+      ...pinnedPatch,
       updatedAt: sql`CURRENT_TIMESTAMP`,
     })
     .where(eq(bookmarks.id, id))
@@ -349,39 +386,82 @@ export async function reorderBookmarks(db: Db, ids: number[]): Promise<void> {
   const categoryId = rows[0].categoryId ?? null;
   const scopeGuard =
     categoryId === null ? isNull(bookmarks.categoryId) : eq(bookmarks.categoryId, categoryId);
-  const existingSorted = [...rows].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-  const slots = existingSorted.map((row) => row.sortOrder);
-  const strictlyIncreasing = slots.every((value, index) => index === 0 || value > slots[index - 1]);
+  const planned = await planReorderUpdates({
+    orderedIds: unique,
+    selectedRows: rows.map((row) => ({ id: row.id, order: row.sortOrder })),
+    loadAllInScope: async () => {
+      const allInScope = await db
+        .select({ id: bookmarks.id, sortOrder: bookmarks.sortOrder })
+        .from(bookmarks)
+        .where(scopeGuard)
+        .orderBy(bookmarks.sortOrder, bookmarks.id);
+      return allInScope.map((row) => ({ id: row.id, order: row.sortOrder }));
+    },
+  });
 
-  const updates: Array<{ id: number; sortOrder: number }> = [];
-  if (strictlyIncreasing) {
-    const currentById = new Map(rows.map((row) => [row.id, row.sortOrder]));
-    for (let index = 0; index < unique.length; index += 1) {
-      const id = unique[index];
-      const nextOrder = slots[index];
-      if (currentById.get(id) !== nextOrder) {
-        updates.push({ id, sortOrder: nextOrder });
-      }
-    }
-  } else {
-    const allInScope = await db
-      .select({ id: bookmarks.id, sortOrder: bookmarks.sortOrder })
-      .from(bookmarks)
-      .where(scopeGuard)
-      .orderBy(bookmarks.sortOrder, bookmarks.id);
+  if (planned.length > 0) {
+    await batchUpdateSortOrders(
+      db,
+      bookmarks,
+      bookmarks.id,
+      planned.map((item) => ({ id: item.id, sortOrder: item.order })),
+      scopeGuard,
+    );
+  }
+}
 
-    const targetSet = new Set(unique);
-    const currentById = new Map(allInScope.map((row) => [row.id, row.sortOrder]));
-    let cursor = 0;
-    for (let index = 0; index < allInScope.length; index += 1) {
-      const nextId = targetSet.has(allInScope[index].id) ? unique[cursor++] : allInScope[index].id;
-      if (currentById.get(nextId) !== index) {
-        updates.push({ id: nextId, sortOrder: index });
-      }
-    }
+export async function reorderPinnedBookmarks(db: Db, ids: number[]): Promise<void> {
+  if (ids.length === 0) throw new ServiceError(400, 'validation_error', '至少需要一个常用书签');
+  if (ids.length > 500) {
+    throw new ServiceError(400, 'validation_error', '一次最多排序 500 个常用书签');
+  }
+  const unique = [...new Set(ids)];
+  if (unique.length !== ids.length) {
+    throw new ServiceError(400, 'validation_error', '书签 ID 不能重复');
   }
 
-  if (updates.length > 0) {
-    await batchUpdateSortOrders(db, bookmarks, bookmarks.id, updates, scopeGuard);
+  const rows: Array<{
+    id: number;
+    pinned: boolean;
+    pinnedOrder: number | null;
+  }> = [];
+  for (let index = 0; index < unique.length; index += 90) {
+    rows.push(
+      ...(await db
+        .select({
+          id: bookmarks.id,
+          pinned: bookmarks.pinned,
+          pinnedOrder: bookmarks.pinnedOrder,
+        })
+        .from(bookmarks)
+        .where(inArray(bookmarks.id, unique.slice(index, index + 90)))),
+    );
+  }
+  if (rows.length !== unique.length) {
+    throw new ServiceError(404, 'not_found', '某些书签不存在');
+  }
+  if (rows.some((row) => !row.pinned)) {
+    throw new ServiceError(400, 'validation_error', '只能对已加入常用的书签排序');
+  }
+
+  const planned = await planReorderUpdates({
+    orderedIds: unique,
+    selectedRows: rows.map((row) => ({ id: row.id, order: row.pinnedOrder })),
+    requireNonNegative: true,
+    loadAllInScope: async () => {
+      const allPinned = await db
+        .select({ id: bookmarks.id, pinnedOrder: bookmarks.pinnedOrder })
+        .from(bookmarks)
+        .where(eq(bookmarks.pinned, true))
+        .orderBy(sql`${bookmarks.pinnedOrder} IS NULL ASC`, bookmarks.pinnedOrder, bookmarks.id);
+      return allPinned.map((row) => ({ id: row.id, order: row.pinnedOrder }));
+    },
+  });
+
+  if (planned.length > 0) {
+    await batchUpdatePinnedOrders(
+      db,
+      planned.map((item) => ({ id: item.id, pinnedOrder: item.order })),
+    );
   }
 }

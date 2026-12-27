@@ -4,6 +4,8 @@ import type {
   ApiToken,
   AuthSession,
   Bookmark,
+  BookmarkBatchRequest,
+  BookmarkBatchResponse,
   BookmarkInput,
   Category,
   CategoryInput,
@@ -79,6 +81,8 @@ export interface ApiClient {
   createBookmark(input: BookmarkInput): Promise<Bookmark>;
   updateBookmark(id: number, input: Partial<BookmarkInput>): Promise<Bookmark>;
   reorderBookmarks(ids: number[]): Promise<void>;
+  reorderPinnedBookmarks(ids: number[]): Promise<void>;
+  batchBookmarks<T extends BookmarkBatchRequest>(payload: T): Promise<BookmarkBatchResponse<T>>;
   deleteBookmark(id: number): Promise<void>;
 }
 
@@ -184,6 +188,18 @@ export function createApiClient(options: ClientOptions): ApiClient {
       return request<void>(options, ENDPOINTS.bookmarksReorder, {
         method: 'POST',
         body: JSON.stringify({ ids }),
+      });
+    },
+    reorderPinnedBookmarks(ids) {
+      return request<void>(options, ENDPOINTS.bookmarksPinnedReorder, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+    },
+    batchBookmarks<T extends BookmarkBatchRequest>(payload: T) {
+      return request<BookmarkBatchResponse<T>>(options, ENDPOINTS.bookmarksBatch, {
+        method: 'POST',
+        body: JSON.stringify(payload),
       });
     },
     deleteBookmark(id) {

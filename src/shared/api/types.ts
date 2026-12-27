@@ -5,9 +5,8 @@ import type { GlassStrength, Palette, ViewDensity } from '../theme';
 /** 保留的「未分类」筛选值：任何分类 slug 不得与之相同。 */
 export const UNCATEGORIZED_SLUG = 'uncategorized';
 
-/** 系统锚定分类标识（当前仅保留「常用」作为收藏目标，其余属性与普通分类一致）。 */
-export const COMMON_SYSTEM_KEY = 'common' as const;
-export type CategorySystemKey = typeof COMMON_SYSTEM_KEY;
+/** 保留的「常用」系统视图筛选值：任何分类 slug 不得与之相同。 */
+export const COMMON_SLUG = 'common';
 
 export type Visibility = 'public' | 'private';
 
@@ -22,6 +21,10 @@ export type Bookmark = {
   /** 服务端签名的同源缓存图标代理地址（公网书签享边缘缓存，私有书签仅私有缓存，内网书签为 null）。 */
   iconProxyUrl?: string | null;
   sortOrder: number;
+  /** 是否置顶引用到首页顶部「常用」视图。 */
+  pinned: boolean;
+  /** 在「常用」视图中的排序序号（未置顶时为 null，置顶时为非负整数）。 */
+  pinnedOrder: number | null;
   categoryId: number | null;
   categorySlug: string | null;
   categoryName: string | null;
@@ -36,7 +39,85 @@ export type BookmarkInput = {
   description?: string | null;
   iconUrl?: string | null;
   categoryId?: number | null;
+  pinned?: boolean;
 };
+
+/** 单次书签批量操作最多支持的书签 ID 数量。 */
+export const BOOKMARK_BATCH_MAX_IDS = 500;
+
+export type BookmarkBatchMoveRequest = {
+  action: 'move';
+  ids: number[];
+  categoryId: number | null;
+};
+
+export type BookmarkBatchVisibilityRequest = {
+  action: 'visibility';
+  ids: number[];
+  visibility: Visibility;
+};
+
+export type BookmarkBatchPinRequest = {
+  action: 'pin';
+  ids: number[];
+};
+
+export type BookmarkBatchUnpinRequest = {
+  action: 'unpin';
+  ids: number[];
+};
+
+export type BookmarkBatchDeleteRequest = {
+  action: 'delete';
+  ids: number[];
+};
+
+export type BookmarkBatchRequest =
+  | BookmarkBatchMoveRequest
+  | BookmarkBatchVisibilityRequest
+  | BookmarkBatchPinRequest
+  | BookmarkBatchUnpinRequest
+  | BookmarkBatchDeleteRequest;
+
+export type BookmarkBatchMoveResponse = {
+  affected: number;
+  skippedConflicts: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchVisibilityResponse = {
+  affected: number;
+  inheritedPrivateCount: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchPinResponse = {
+  affected: number;
+  skippedAlreadyPinned: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchUnpinResponse = {
+  affected: number;
+  skippedNotPinned: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchDeleteResponse = {
+  affected: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchResponseMap = {
+  move: BookmarkBatchMoveResponse;
+  visibility: BookmarkBatchVisibilityResponse;
+  pin: BookmarkBatchPinResponse;
+  unpin: BookmarkBatchUnpinResponse;
+  delete: BookmarkBatchDeleteResponse;
+};
+
+export type BookmarkBatchResponse<T extends BookmarkBatchRequest = BookmarkBatchRequest> =
+  BookmarkBatchResponseMap[T['action']];
 
 export type Category = {
   id: number;
@@ -49,8 +130,6 @@ export type Category = {
   /** 分类书签展示视图模式（卡片 / 图标），跨设备同步并对访客生效。 */
   viewMode?: ViewDensity;
   sortOrder: number;
-  /** 系统锚点标记（如 'common' 表示系统保留的「常用」分类，不可删除或降级）。 */
-  systemKey?: CategorySystemKey | null;
   /** 该分类下直属书签数。 */
   bookmarkCount: number;
 };
@@ -107,7 +186,9 @@ export type Settings = {
   bgOverlayOpacity: number;
   /** 液态玻璃通透度档位。 */
   glassStrength: GlassStrength;
-  /** 「未分类」区域的默认书签展示视图模式（卡片 / 图标），跨设备同步。 */
+  /** 「常用」视图的区域视图模式（卡片视图 / 图标视图），跨设备同步。 */
+  commonViewMode: ViewDensity;
+  /** 「未分类」区域的默认书签展示视图模式（卡片视图 / 图标视图），跨设备同步。 */
   uncategorizedViewMode: ViewDensity;
   /** 新建分类默认可见性。 */
   defaultCategoryVisibility: Visibility;
@@ -140,6 +221,7 @@ export type PublicSettings = Pick<
   | 'bgBlur'
   | 'bgOverlayOpacity'
   | 'glassStrength'
+  | 'commonViewMode'
   | 'uncategorizedViewMode'
 >;
 

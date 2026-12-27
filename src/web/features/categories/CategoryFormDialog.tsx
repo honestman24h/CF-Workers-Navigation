@@ -8,7 +8,6 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useVisibilityDefaults, VisibilityField } from '@/features/visibility/VisibilityField';
 import { cn } from '@/lib/utils';
-import { COMMON_SYSTEM_KEY } from '@shared/api/types';
 
 import {
   CategoryTreeSelect,
@@ -25,7 +24,7 @@ export type CategoryFormPayload = {
 };
 
 const ROOT_VIRTUAL_ITEM: readonly CategoryVirtualItem[] = [
-  { id: 'root', label: '根目录（一级分类）', position: 'top' },
+  { id: 'root', label: '作为一级分类（无上级）', position: 'top' },
 ];
 
 export function CategoryFormDialog({
@@ -53,21 +52,15 @@ export function CategoryFormDialog({
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
 
-  const isSystemCommon = category?.systemKey === COMMON_SYSTEM_KEY;
   const hasChildren = useMemo(
     () => (category ? categories.some((item) => item.parentId === category.id) : false),
     [categories, category],
   );
 
-  // 父级候选仅限普通一级分类（排除自身与不可建子分类的系统「常用」分类），满足最多两层约束。
+  // 父级候选仅限其他一级分类，满足最多两层约束。
   const rootCandidates = useMemo(
     () =>
-      categories.filter(
-        (item) =>
-          item.parentId === null &&
-          item.systemKey !== COMMON_SYSTEM_KEY &&
-          (!category || item.id !== category.id),
-      ),
+      categories.filter((item) => item.parentId === null && (!category || item.id !== category.id)),
     [categories, category],
   );
 
@@ -118,7 +111,7 @@ export function CategoryFormDialog({
       await onSubmit(
         {
           name: trimmed,
-          parentId: hasChildren || isSystemCommon ? null : parentId,
+          parentId: hasChildren ? null : parentId,
           icon,
           ...(shouldSendVisibility ? { visibility } : {}),
         },
@@ -141,7 +134,7 @@ export function CategoryFormDialog({
       scrollable={false}
       dismissible={!saving}
       title={category ? '编辑分类' : defaultParentId !== null ? '新建子分类' : '新建一级分类'}
-      description="最多支持两层分类结构，支持跨目录同名，非空分类需先清空后再删除。"
+      description="最多支持两层分类结构，支持跨上级同名，非空分类需先清空后再删除。"
     >
       <form
         noValidate
@@ -176,7 +169,7 @@ export function CategoryFormDialog({
                 <div>
                   <CategoryTreeSelect
                     id="category-parent"
-                    disabled={saving || hasChildren || isSystemCommon}
+                    disabled={saving || hasChildren}
                     categories={rootCandidates}
                     selected={selectedParentTarget}
                     virtualItems={ROOT_VIRTUAL_ITEM}
@@ -188,13 +181,9 @@ export function CategoryFormDialog({
                     className="mt-1.5 w-full"
                   />
                 </div>
-                {isSystemCommon ? (
+                {hasChildren ? (
                   <p className="mt-1.5 text-xs text-muted-foreground">
-                    「常用」为系统保留的平铺一级分类，不支持添加子分类或移动到其他分类下，其余属性可自由修改。
-                  </p>
-                ) : hasChildren ? (
-                  <p className="mt-1.5 text-xs text-muted-foreground">
-                    该分类下包含子分类，为遵守最多两层约束，仅可保留在根目录。
+                    该分类下包含子分类，为遵守最多两层约束，仅可保留为一级分类。
                   </p>
                 ) : null}
               </div>

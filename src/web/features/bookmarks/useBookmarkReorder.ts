@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isUnauthorizedError } from '@/api/errors';
 
 export type BookmarkReorderOptions = {
   /** 当前列表条目序列，用于捕获每次提交前的精确回滚基线。 */
@@ -9,6 +10,8 @@ export type BookmarkReorderOptions = {
   scopeKey: string;
   /** 同步应用乐观顺序或失败回滚到外部列表状态。 */
   applyOrder: (ids: number[]) => void;
+  /** 持久化新顺序的异步写入器（默认提交至分类/未分类书签重排接口）。 */
+  commitOrder?: (ids: number[]) => Promise<void>;
   /** 排序持久化成功回调（仅在仍挂载且作用域未切换时触发）。 */
   onSuccess?: () => void;
   /** 排序持久化失败回调（非 401 且作用域未切换时触发）。 */
@@ -18,16 +21,6 @@ export type BookmarkReorderOptions = {
   /** 非 Error 异常时的默认错误提示文案。 */
   fallbackErrorMessage?: string;
 };
-
-function isUnauthorizedError(error: unknown): boolean {
-  return (
-    (error instanceof ApiError && error.status === 401) ||
-    (typeof error === 'object' &&
-      error !== null &&
-      'status' in error &&
-      (error as { status?: unknown }).status === 401)
-  );
-}
 
 /**
  * 前后台共享的书签乐观重排协调 Hook（零 UI 外观依赖）：
@@ -79,7 +72,8 @@ export function useBookmarkReorder(options: BookmarkReorderOptions) {
     current.applyOrder(nextIds);
 
     try {
-      await api.reorderBookmarks(nextIds);
+      const commit = current.commitOrder ?? api.reorderBookmarks;
+      await commit(nextIds);
       if (
         !aliveRef.current ||
         activeTokenRef.current !== token ||
@@ -90,6 +84,9 @@ export function useBookmarkReorder(options: BookmarkReorderOptions) {
       optionsRef.current.onSuccess?.();
       return true;
     } catch (error: unknown) {
+      if (isAbortError(error)) {
+        return false;
+      }
       if (isUnauthorizedError(error)) {
         optionsRef.current.onUnauthorized?.();
         return false;

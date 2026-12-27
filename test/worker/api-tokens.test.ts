@@ -292,6 +292,42 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
         '/bookmarks/reorder',
         { method: 'POST', headers: tokenWithCookie, body: JSON.stringify({ ids: [bm.id] }) },
       ],
+      [
+        '/bookmarks/pinned/reorder',
+        { method: 'POST', headers: tokenWithCookie, body: JSON.stringify({ ids: [bm.id] }) },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'delete', ids: [bm.id] }),
+        },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'visibility', ids: [bm.id], visibility: 'public' }),
+        },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'pin', ids: [bm.id] }),
+        },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'unpin', ids: [bm.id] }),
+        },
+      ],
       ['/bookmarks/metadata?url=https://example.com', { method: 'GET', headers: tokenWithCookie }],
       ['/bookmarks/favicon?url=https://example.com', { method: 'GET', headers: tokenWithCookie }],
       ['/transfer/export', { method: 'GET', headers: tokenWithCookie }],
@@ -493,6 +529,8 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
       categoryId: null,
       visibility: 'public',
       effectiveVisibility: 'public',
+      pinned: false,
+      pinnedOrder: null,
     });
     expect(created.iconProxyUrl).toBeTruthy();
 

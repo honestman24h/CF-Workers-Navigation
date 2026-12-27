@@ -7,7 +7,7 @@ import { adminHeaders, apiFetch, createBookmark, createCategory, resetDatabase }
 describe('transfer export api', () => {
   beforeEach(() => resetDatabase());
 
-  it('exports v2 JSON with full site settings and category sortOrder, without legacy fields', async () => {
+  it('exports v3 JSON with full 14 site settings, real categories without systemKey, and bookmark pinned/pinnedOrder', async () => {
     const customSettings = {
       siteTitle: '静默玻璃屋',
       siteSubtitle: '个人与公开分享导航',
@@ -18,6 +18,7 @@ describe('transfer export api', () => {
       bgBlur: 20,
       bgOverlayOpacity: 0.6,
       glassStrength: 'frosted',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'private',
@@ -38,6 +39,7 @@ describe('transfer export api', () => {
       description: 'Issue tracker',
       categoryId: child.id,
       visibility: 'public',
+      pinned: true,
     });
     await createBookmark({
       title: 'Loose',
@@ -59,10 +61,12 @@ describe('transfer export api', () => {
     );
 
     const payload = (await res.json()) as TransferData;
-    expect(payload.version).toBe(2);
+    expect(payload.version).toBe(3);
     expect(typeof payload.exportedAt).toBe('string');
     expect(payload.settings).toEqual(customSettings);
+    expect(Object.keys(payload.settings ?? {})).toHaveLength(14);
     expect('faviconProxyUrl' in (payload.settings ?? {})).toBe(false);
+    expect(payload.categories).toHaveLength(2);
     expect(payload.categories?.find((c) => c.slug === '工具')).toMatchObject({
       parentSlug: '工作',
       visibility: 'public',
@@ -73,11 +77,14 @@ describe('transfer export api', () => {
       visibility: 'private',
       sortOrder: parent.sortOrder,
     });
-    expect(payload.categories?.find((c) => c.slug === 'common')?.systemKey).toBe('common');
-    expect(
-      payload.categories?.filter((c) => c.slug !== 'common').every((c) => !('systemKey' in c)),
-    ).toBe(true);
+    expect(payload.categories?.some((c) => c.slug === 'common')).toBe(false);
+    expect(payload.categories?.every((c) => !('systemKey' in c))).toBe(true);
     expect(payload.bookmarks).toHaveLength(2);
+    const linear = payload.bookmarks.find((b) => b.title === 'Linear')!;
+    const loose = payload.bookmarks.find((b) => b.title === 'Loose')!;
+    expect(linear).toMatchObject({ pinned: true, pinnedOrder: 0 });
+    expect('pinned' in loose).toBe(false);
+    expect('pinnedOrder' in loose).toBe(false);
     for (const bm of payload.bookmarks) {
       expect('tags' in bm).toBe(false);
       expect('archivedAt' in bm).toBe(false);
@@ -85,15 +92,16 @@ describe('transfer export api', () => {
     }
   });
 
-  it('exports Netscape HTML preserving folder hierarchy and order', async () => {
+  it('exports Netscape HTML preserving real folder hierarchy and uncategorized without duplicating a 常用 folder for pinned bookmarks', async () => {
     const root = await createCategory({ name: 'Dev' });
     await createBookmark({
       title: 'MDN',
       url: 'https://developer.mozilla.org',
       description: 'Web docs',
       categoryId: root.id,
+      pinned: true,
     });
-    await createBookmark({ title: 'Loose', url: 'https://loose.example.com' });
+    await createBookmark({ title: 'Loose', url: 'https://loose.example.com', pinned: true });
 
     const res = await apiFetch('/transfer/export?format=html', { headers: adminHeaders });
     expect(res.status).toBe(200);
@@ -105,6 +113,9 @@ describe('transfer export api', () => {
     expect(html).toContain('HREF="https://developer.mozilla.org"');
     expect(html).toContain('<DD>Web docs');
     expect(html).toContain('<DT><H3>未分类</H3>');
+    expect(html).not.toContain('<DT><H3>常用</H3>');
+    expect(html.match(/https:\/\/developer\.mozilla\.org/g)).toHaveLength(1);
+    expect(html.match(/https:\/\/loose\.example\.com/g)).toHaveLength(1);
   });
 
   it('rejects auto format for export', async () => {

@@ -14,7 +14,7 @@ import {
 describe('transfer import api', () => {
   beforeEach(() => resetDatabase());
 
-  it('round-trips v2 JSON backup via default auto format including site settings and category sortOrder', async () => {
+  it('round-trips v3 JSON backup via default auto format including 14 site settings, category sortOrder and bookmark pinned state', async () => {
     const customSettings: Settings = {
       siteTitle: '极简玻璃空间',
       siteSubtitle: '跨设备同步的导航站',
@@ -25,6 +25,7 @@ describe('transfer import api', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.55,
       glassStrength: 'clear',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'private',
@@ -51,11 +52,7 @@ describe('transfer import api', () => {
       method: 'POST',
       headers: adminHeaders,
       body: JSON.stringify({
-        ids: [
-          design.id,
-          work.id,
-          (await getSnapshot(adminHeaders)).categories.find((c) => c.slug === 'common')!.id,
-        ],
+        ids: [design.id, work.id],
       }),
     });
     await createBookmark({
@@ -63,11 +60,19 @@ describe('transfer import api', () => {
       url: 'https://linear.app',
       categoryId: tools.id,
       visibility: 'public',
+      pinned: true,
     });
     await createBookmark({
       title: 'Loose',
       url: 'https://loose.example.com',
       visibility: 'private',
+      pinned: true,
+    });
+    await createBookmark({
+      title: 'Figma',
+      url: 'https://figma.com',
+      categoryId: design.id,
+      visibility: 'public',
     });
 
     const exportedRes = await apiFetch('/transfer/export?format=json', { headers: adminHeaders });
@@ -83,7 +88,7 @@ describe('transfer import api', () => {
     });
     expect(imported.status).toBe(200);
     expect(await imported.json<ImportSummary>()).toMatchObject({
-      bookmarksCreated: 2,
+      bookmarksCreated: 3,
       bookmarksSkipped: 0,
       settingsUpdated: true,
     });
@@ -97,16 +102,72 @@ describe('transfer import api', () => {
       siteTitle: '极简玻璃空间',
       defaultPalette: 'amber',
       glassStrength: 'clear',
+      commonViewMode: 'compact',
     });
     const rootSlugs = snap.categories
       .filter((c) => c.parentId === null)
       .sort((a, b) => a.sortOrder - b.sortOrder)
       .map((c) => c.slug);
-    expect(rootSlugs).toEqual(['common', '设计', '工作']);
+    expect(rootSlugs).toEqual(['设计', '工作']);
     expect(snap.categories.find((c) => c.slug === '工具')?.parentId).toBe(
       snap.categories.find((c) => c.slug === '工作')?.id,
     );
-    expect(snap.bookmarks.find((b) => b.title === 'Linear')?.effectiveVisibility).toBe('private');
+    expect(snap.bookmarks.find((b) => b.title === 'Linear')).toMatchObject({
+      effectiveVisibility: 'private',
+      pinned: true,
+      pinnedOrder: 0,
+    });
+    expect(snap.bookmarks.find((b) => b.title === 'Loose')).toMatchObject({
+      categoryId: null,
+      pinned: true,
+      pinnedOrder: 1,
+    });
+    expect(snap.bookmarks.find((b) => b.title === 'Figma')).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+
+    // strategy=update syncs explicit pinned=false while preserving pinned state when omitted
+    const parsedExport = JSON.parse(exportedText) as {
+      version: number;
+      categories: unknown[];
+      bookmarks: Array<Record<string, unknown>>;
+    };
+    const updateRes = await apiFetch('/transfer/import?format=json&strategy=update', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        version: 3,
+        categories: parsedExport.categories,
+        bookmarks: [
+          // Unpin Linear explicitly
+          {
+            title: 'Linear Unpinned',
+            url: 'https://linear.app',
+            categorySlug: '工具',
+            visibility: 'public',
+            pinned: false,
+          },
+          // Omit pinned on Loose -> keeps pinned=true & pinnedOrder=1
+          {
+            title: 'Loose Kept Pinned',
+            url: 'https://loose.example.com',
+            categorySlug: null,
+            visibility: 'private',
+          },
+        ],
+      }),
+    });
+    expect(updateRes.status).toBe(200);
+    const afterUpdate = await getSnapshot(adminHeaders);
+    expect(afterUpdate.bookmarks.find((b) => b.title === 'Linear Unpinned')).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+    expect(afterUpdate.bookmarks.find((b) => b.title === 'Loose Kept Pinned')).toMatchObject({
+      pinned: true,
+      pinnedOrder: 1,
+    });
   });
 
   it('rejects invalid settings with 400 and zero writes to categories, bookmarks, or settings', async () => {
@@ -136,7 +197,7 @@ describe('transfer import api', () => {
     }
 
     const snap = await getSnapshot(adminHeaders);
-    expect(snap.categories).toHaveLength(1);
+    expect(snap.categories).toHaveLength(0);
     expect(snap.bookmarks).toHaveLength(0);
     const afterSettings = await (
       await apiFetch('/settings', { headers: adminHeaders })
@@ -236,7 +297,7 @@ describe('transfer import api', () => {
 
     const snap = await getSnapshot(adminHeaders);
     expect(snap.bookmarks).toHaveLength(0);
-    expect(snap.categories).toHaveLength(1);
+    expect(snap.categories).toHaveLength(0);
   });
 
   it('flattens deep Netscape HTML folders to two levels and keeps imported records private', async () => {
@@ -274,28 +335,165 @@ describe('transfer import api', () => {
     expect((await getSnapshot()).bookmarks).toHaveLength(0);
   });
 
-  it('round-trips cross-parent same-name subcategories, duplicate URLs in 常用, and maps common onto a renamed local 常用 category', async () => {
-    const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.systemKey === 'common')!;
+  it('losslessly migrates legacy v1 and v2 JSON backups with old common category into pinned references, solidifies privacy and backfills commonViewMode', async () => {
+    // Pre-existing bookmark in DB to verify dedupe & pinning onto earliest existing entity
+    const existingCat = await createCategory({ name: '研发', visibility: 'public' });
+    const existingBm = await createBookmark({
+      title: 'Existing Repo',
+      url: 'https://existing-repo.example.com',
+      categoryId: existingCat.id,
+      visibility: 'public',
+    });
+
+    const legacyV2 = {
+      version: 2,
+      categories: [
+        {
+          name: '我的常用',
+          slug: 'pinned-old',
+          parentSlug: null,
+          visibility: 'private',
+          viewMode: 'compact',
+          systemKey: 'common',
+        },
+        {
+          name: '残留子分类',
+          slug: 'legacy-sub',
+          parentSlug: 'pinned-old',
+          visibility: 'public',
+        },
+        { name: '前端', slug: 'frontend', parentSlug: null, visibility: 'public' },
+      ],
+      bookmarks: [
+        {
+          title: 'Only Common',
+          url: 'https://only-common.example.com',
+          categorySlug: 'pinned-old',
+          visibility: 'public',
+          sortOrder: 0,
+        },
+        {
+          title: 'Existing Copy',
+          url: 'https://existing-repo.example.com/',
+          categorySlug: 'pinned-old',
+          visibility: 'public',
+          sortOrder: 1,
+        },
+        {
+          title: 'GitHub Copy',
+          url: 'https://github.com',
+          categorySlug: 'pinned-old',
+          visibility: 'public',
+          sortOrder: 2,
+        },
+        {
+          title: 'GitHub',
+          url: 'https://github.com/',
+          categorySlug: 'frontend',
+          visibility: 'public',
+        },
+        {
+          title: 'Sub Bookmark',
+          url: 'https://sub.example.com',
+          categorySlug: 'legacy-sub',
+          visibility: 'public',
+        },
+      ],
+    };
+
+    const v2Res = await apiFetch('/transfer/import?format=json', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify(legacyV2),
+    });
+    expect(v2Res.status).toBe(200);
+    expect(await v2Res.json<ImportSummary>()).toMatchObject({
+      categoriesFlattened: 1,
+      bookmarksCreated: 3,
+      bookmarksUpdated: 1,
+      bookmarksSkipped: 1,
+      settingsUpdated: true,
+    });
+
+    const snap = await getSnapshot(adminHeaders);
+    // Legacy common category is NOT created; promoted child is private root; commonViewMode backfilled
+    expect(snap.categories.some((c) => c.slug === 'pinned-old' || c.slug === 'common')).toBe(false);
+    expect(snap.categories.find((c) => c.name === '残留子分类')).toMatchObject({
+      parentId: null,
+      visibility: 'private',
+    });
+    expect(snap.settings.commonViewMode).toBe('compact');
+
+    // Pinned order matches legacy common order: Only Common (0), Existing Repo (1), GitHub (2)
+    const pinned = snap.bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0));
     expect(
-      (
-        await apiFetch(`/categories/${common.id}`, {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ viewMode: 'compact' }),
-        })
-      ).status,
-    ).toBe(200);
+      pinned.map((b) => ({
+        title: b.title,
+        categoryId: b.categoryId,
+        visibility: b.visibility,
+        pinnedOrder: b.pinnedOrder,
+      })),
+    ).toEqual([
+      { title: 'Only Common', categoryId: null, visibility: 'private', pinnedOrder: 0 },
+      { title: 'Existing Repo', categoryId: existingCat.id, visibility: 'public', pinnedOrder: 1 },
+      {
+        title: 'GitHub',
+        categoryId: snap.categories.find((c) => c.slug === 'frontend')!.id,
+        visibility: 'public',
+        pinnedOrder: 2,
+      },
+    ]);
+    expect(snap.bookmarks.find((b) => b.id === existingBm.id)?.pinned).toBe(true);
+    expect(snap.bookmarks.filter((b) => b.url.startsWith('https://github.com'))).toHaveLength(1);
+    expect(snap.bookmarks.find((b) => b.title === 'Sub Bookmark')?.effectiveVisibility).toBe(
+      'private',
+    );
+
+    // Also test legacy v1 backup identified solely by top-level slug='common'
+    await resetDatabase();
+    const legacyV1 = {
+      version: 1,
+      categories: [
+        {
+          name: '常用',
+          slug: 'common',
+          parentSlug: null,
+          visibility: 'public',
+          viewMode: 'compact',
+        },
+      ],
+      bookmarks: [
+        {
+          title: 'V1 Fav',
+          url: 'https://v1-fav.example.com',
+          categorySlug: 'common',
+          visibility: 'public',
+        },
+      ],
+    };
+    const v1Res = await apiFetch('/transfer/import?format=json', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify(legacyV1),
+    });
+    expect(v1Res.status).toBe(200);
+    const v1Snap = await getSnapshot(adminHeaders);
+    expect(v1Snap.categories).toEqual([]);
+    expect(v1Snap.settings.commonViewMode).toBe('compact');
+    expect(v1Snap.bookmarks).toHaveLength(1);
+    expect(v1Snap.bookmarks[0]).toMatchObject({
+      title: 'V1 Fav',
+      categoryId: null,
+      visibility: 'public',
+      pinned: true,
+      pinnedOrder: 0,
+    });
+  });
+
+  it('round-trips cross-parent same-name subcategories via HTML without duplicating pinned bookmarks and treats a browser folder named 常用 as a normal root category', async () => {
     const frontend = await createCategory({ name: '前端', visibility: 'public' });
-    expect(
-      (
-        await apiFetch(`/categories/${frontend.id}`, {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ viewMode: 'compact' }),
-        })
-      ).status,
-    ).toBe(200);
     const backend = await createCategory({ name: '后端', visibility: 'public' });
     const feTools = await createCategory({
       name: '工具',
@@ -313,12 +511,7 @@ describe('transfer import api', () => {
       url: 'https://github.com',
       categoryId: feTools.id,
       visibility: 'public',
-    });
-    await createBookmark({
-      title: 'GitHub',
-      url: 'https://github.com',
-      categoryId: common.id,
-      visibility: 'public',
+      pinned: true,
     });
     await createBookmark({
       title: 'Docker',
@@ -327,55 +520,13 @@ describe('transfer import api', () => {
       visibility: 'public',
     });
 
-    const exportedJson = await (
-      await apiFetch('/transfer/export?format=json', { headers: adminHeaders })
-    ).text();
     const exportedHtml = await (
       await apiFetch('/transfer/export?format=html', { headers: adminHeaders })
     ).text();
+    expect(exportedHtml).not.toContain('<DT><H3>常用</H3>');
+    expect(exportedHtml.match(/https:\/\/github\.com/g)).toHaveLength(1);
 
-    // Reset and rename local 常用 before importing JSON backup
-    await resetDatabase();
-    const freshCommon = (await getSnapshot(adminHeaders)).categories.find(
-      (c) => c.systemKey === 'common',
-    )!;
-    expect(
-      (
-        await apiFetch(`/categories/${freshCommon.id}`, {
-          method: 'PUT',
-          headers: adminHeaders,
-          body: JSON.stringify({ name: '我的常用' }),
-        })
-      ).status,
-    ).toBe(200);
-
-    const jsonImport = await apiFetch('/transfer/import?format=json', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: exportedJson,
-    });
-    expect(jsonImport.status).toBe(200);
-    expect(await jsonImport.json<ImportSummary>()).toMatchObject({
-      bookmarksCreated: 3,
-      bookmarksSkipped: 0,
-    });
-
-    const afterJson = await getSnapshot(adminHeaders);
-    // Common bookmarks landed in the renamed local 常用 without creating a duplicate common root
-    const restoredCommon = afterJson.categories.find((c) => c.systemKey === 'common')!;
-    expect(restoredCommon.name).toBe('我的常用');
-    expect(restoredCommon.viewMode).toBe('compact');
-    expect(afterJson.categories.find((c) => c.name === '前端')?.viewMode).toBe('compact');
-    expect(afterJson.categories.find((c) => c.name === '后端')?.viewMode).toBe('comfortable');
-    expect(afterJson.categories.filter((c) => c.name === '工具')).toHaveLength(2);
-    expect(afterJson.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
-    expect(
-      afterJson.bookmarks.some(
-        (b) => b.categoryId === restoredCommon.id && b.url === 'https://github.com',
-      ),
-    ).toBe(true);
-
-    // HTML roundtrip also preserves cross-parent same-name folders
+    // HTML roundtrip preserves cross-parent same-name folders cleanly
     await resetDatabase();
     const htmlImport = await apiFetch('/transfer/import?format=html', {
       method: 'POST',
@@ -396,7 +547,7 @@ describe('transfer import api', () => {
     )!;
     expect(htmlFeTools).toBeDefined();
     expect(htmlBeTools).toBeDefined();
-    expect(afterHtml.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(2);
+    expect(afterHtml.bookmarks.filter((b) => b.url === 'https://github.com')).toHaveLength(1);
     expect(
       afterHtml.bookmarks.some(
         (b) => b.categoryId === htmlFeTools.id && b.url === 'https://github.com',
@@ -408,7 +559,7 @@ describe('transfer import api', () => {
       ),
     ).toBe(true);
 
-    // Re-importing the exact same HTML is idempotent (no duplicate categories or bookmarks)
+    // Re-importing the exact same HTML is idempotent
     const htmlReimport = await apiFetch('/transfer/import?format=html', {
       method: 'POST',
       headers: { ...adminHeaders, 'Content-Type': 'text/html' },
@@ -417,11 +568,36 @@ describe('transfer import api', () => {
     expect(htmlReimport.status).toBe(200);
     expect(await htmlReimport.json<ImportSummary>()).toMatchObject({
       bookmarksCreated: 0,
-      bookmarksSkipped: 3,
+      bookmarksSkipped: 2,
+    });
+
+    // Importing a browser HTML file that happens to contain a folder named 「常用」 treats it as a regular root category
+    await resetDatabase();
+    const browserHtml = `<!DOCTYPE NETSCAPE-Bookmark-file-1>
+<DL><p>
+  <DT><H3>常用</H3>
+  <DL><p>
+    <DT><A HREF="https://browser-fav.example.com">Browser Fav</A>
+  </DL><p>
+</DL><p>`;
+    const browserImport = await apiFetch('/transfer/import?format=html', {
+      method: 'POST',
+      headers: { ...adminHeaders, 'Content-Type': 'text/html' },
+      body: browserHtml,
+    });
+    expect(browserImport.status).toBe(200);
+    const browserSnap = await getSnapshot(adminHeaders);
+    const normalCommon = browserSnap.categories.find((c) => c.name === '常用')!;
+    expect(normalCommon).toMatchObject({ name: '常用', slug: '常用', parentId: null });
+    expect(browserSnap.bookmarks[0]).toMatchObject({
+      title: 'Browser Fav',
+      categoryId: normalCommon.id,
+      pinned: false,
+      pinnedOrder: null,
     });
   });
 
-  it('imports >15 categories and >15 bookmarks in one request without exceeding D1 bound parameter limits', async () => {
+  it('imports >15 categories and >15 bookmarks (including pinned fields) in one request without exceeding D1 bound parameter limits', async () => {
     const categories = [
       ...Array.from({ length: 20 }, (_, i) => ({
         name: `批量一级-${i + 1}`,
@@ -444,12 +620,13 @@ describe('transfer import api', () => {
       url: `https://bulk-${i + 1}.example.com`,
       categorySlug: `bulk-child-${(i % 20) + 1}`,
       visibility: 'public' as const,
+      ...(i < 12 ? { pinned: true, pinnedOrder: i } : {}),
     }));
 
     const res = await apiFetch('/transfer/import?format=json', {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ version: 2, categories, bookmarks }),
+      body: JSON.stringify({ version: 3, categories, bookmarks }),
     });
     expect(res.status).toBe(200);
     expect(await res.json<ImportSummary>()).toMatchObject({
@@ -458,8 +635,9 @@ describe('transfer import api', () => {
     });
 
     const snap = await getSnapshot(adminHeaders);
-    // 1 seeded 常用 + 20 roots + 20 children
-    expect(snap.categories).toHaveLength(41);
+    // 20 roots + 20 children
+    expect(snap.categories).toHaveLength(40);
     expect(snap.bookmarks).toHaveLength(25);
+    expect(snap.bookmarks.filter((b) => b.pinned)).toHaveLength(12);
   });
 });

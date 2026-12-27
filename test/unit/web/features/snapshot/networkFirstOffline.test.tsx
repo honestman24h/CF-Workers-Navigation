@@ -9,30 +9,26 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { invalidateApiRequests } from '@/api/client';
 import App from '@/App';
 import { snapshotOfflineStorage } from '@/features/snapshot/offlineStorage';
+import {
+  applySnapshotBookmarksOrder,
+  applySnapshotCategoriesOrder,
+  getSnapshotStoreState,
+  loadSnapshot,
+  resetSnapshot,
+} from '@/features/snapshot/store';
 import { router } from '@/router';
 
 import { buttonWithText, cleanupAll, click, fill, mount } from '../../render';
 
 const baseCategories: Category[] = [
   {
-    id: 1,
-    name: '常用',
-    slug: 'common',
-    parentId: null,
-    icon: 'Star',
-    sortOrder: 0,
-    bookmarkCount: 1,
-    visibility: 'public',
-    effectiveVisibility: 'public',
-  },
-  {
     id: 2,
     name: '开发',
     slug: 'dev',
     parentId: null,
     icon: 'Code',
-    sortOrder: 1,
-    bookmarkCount: 0,
+    sortOrder: 0,
+    bookmarkCount: 1,
     visibility: 'public',
     effectiveVisibility: 'public',
   },
@@ -66,6 +62,8 @@ function makeBookmark(
   url: string,
   category: Category,
   visibility: 'public' | 'private' = 'public',
+  pinned = false,
+  pinnedOrder: number | null = null,
 ): Bookmark {
   return {
     id,
@@ -79,6 +77,8 @@ function makeBookmark(
     visibility,
     effectiveVisibility: category.effectiveVisibility === 'private' ? 'private' : visibility,
     sortOrder: id,
+    pinned,
+    pinnedOrder,
     createdAt: '2026-01-01 00:00:00',
     updatedAt: '2026-01-01 00:00:00',
   };
@@ -91,9 +91,17 @@ function createFakeServer() {
     sessionPersistent: false,
     sessionRevoked: false,
     bookmarks: [
-      makeBookmark(10, 'Cloudflare', 'https://www.cloudflare.com', baseCategories[0], 'public'),
-      makeBookmark(20, 'MDN Docs', 'https://developer.mozilla.org', baseCategories[2], 'public'),
-      makeBookmark(30, '内部控制台', 'https://admin.internal', baseCategories[3], 'private'),
+      makeBookmark(
+        10,
+        'Cloudflare',
+        'https://www.cloudflare.com',
+        baseCategories[0],
+        'public',
+        true,
+        0,
+      ),
+      makeBookmark(20, 'MDN Docs', 'https://developer.mozilla.org', baseCategories[1], 'public'),
+      makeBookmark(30, '内部控制台', 'https://admin.internal', baseCategories[2], 'private'),
     ],
   };
 
@@ -255,7 +263,15 @@ it('有网时每次聚焦均直连拉取最新整站快照，无 60 秒内存陈
   ).length;
 
   state.bookmarks = [
-    makeBookmark(10, 'Cloudflare V2', 'https://www.cloudflare.com', baseCategories[0], 'public'),
+    makeBookmark(
+      10,
+      'Cloudflare V2',
+      'https://www.cloudflare.com',
+      baseCategories[1],
+      'public',
+      true,
+      0,
+    ),
   ];
 
   await act(async () => {
@@ -301,7 +317,15 @@ it('访客断网重开后可浏览未访问分类、本地搜索并显示离线�
   state.online = true;
   state.bookmarks = [
     ...state.bookmarks,
-    makeBookmark(40, 'Workers New', 'https://workers.cloudflare.com', baseCategories[0], 'public'),
+    makeBookmark(
+      40,
+      'Workers New',
+      'https://workers.cloudflare.com',
+      baseCategories[1],
+      'public',
+      true,
+      1,
+    ),
   ];
   await fill(searchInput, '');
   await act(async () => {
@@ -468,4 +492,86 @@ it('管理员删除书签后立即同步最新快照并刷新本地离线缓存'
   await click(buttonWithText(offlineApp.container, '私密'));
   await flushMicrotasks();
   expect(offlineApp.container.textContent).not.toContain('内部控制台');
+});
+
+it('乐观更新书签与分类顺序时中止在途旧刷新请求，避免过期快照覆盖新顺序', async () => {
+  const staleCategoryOrder: Category[] = [
+    { ...baseCategories[0]!, id: 2, name: '开发', sortOrder: 0 },
+    { ...baseCategories[2]!, id: 4, name: '私密', sortOrder: 1 },
+  ];
+  const staleBookmarkOrder: Bookmark[] = [
+    {
+      ...makeBookmark(10, 'First', 'https://first.example.com', staleCategoryOrder[0]!),
+      sortOrder: 0,
+    },
+    {
+      ...makeBookmark(11, 'Second', 'https://second.example.com', staleCategoryOrder[0]!),
+      sortOrder: 1,
+    },
+  ];
+  const makePayload = (): SnapshotPayload => ({
+    authed: true,
+    persistent: false,
+    settings: { ...DEFAULT_PUBLIC_SETTINGS },
+    categories: staleCategoryOrder.map((c) => ({ ...c })),
+    bookmarks: staleBookmarkOrder.map((b) => ({ ...b })),
+  });
+
+  let pendingResolvers: Array<(response: Response) => void> = [];
+  let callIndex = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn<typeof globalThis.fetch>((_input, init) => {
+      callIndex += 1;
+      if (callIndex === 1) {
+        return Promise.resolve(
+          new Response(JSON.stringify(makePayload()), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json', 'X-Nav-Authenticated': 'true' },
+          }),
+        );
+      }
+      return new Promise<Response>((resolve, reject) => {
+        init?.signal?.addEventListener(
+          'abort',
+          () => reject(new DOMException('Aborted', 'AbortError')),
+          { once: true },
+        );
+        pendingResolvers.push(resolve);
+      });
+    }),
+  );
+
+  resetSnapshot();
+  await loadSnapshot({ authed: true });
+
+  // 触发一次在途慢刷新，期间执行乐观书签排序 -> 应中止慢刷新并保持新书签顺序
+  const staleBookmarkRefresh = loadSnapshot({ force: true, authed: true });
+  applySnapshotBookmarksOrder(2, [11, 10]);
+  for (const resolve of pendingResolvers) {
+    resolve(
+      new Response(JSON.stringify(makePayload()), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Nav-Authenticated': 'true' },
+      }),
+    );
+  }
+  pendingResolvers = [];
+  await staleBookmarkRefresh;
+  expect(getSnapshotStoreState().data?.bookmarks.map((b) => b.id)).toEqual([11, 10]);
+
+  // 再触发一次在途慢刷新，期间执行乐观分类排序 -> 应中止慢刷新并保持新分类顺序
+  const staleCategoryRefresh = loadSnapshot({ force: true, authed: true });
+  applySnapshotCategoriesOrder(null, [4, 2]);
+  for (const resolve of pendingResolvers) {
+    resolve(
+      new Response(JSON.stringify(makePayload()), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', 'X-Nav-Authenticated': 'true' },
+      }),
+    );
+  }
+  await staleCategoryRefresh;
+  expect(getSnapshotStoreState().data?.categories.map((c) => c.id)).toEqual([4, 2]);
+  resetSnapshot();
 });

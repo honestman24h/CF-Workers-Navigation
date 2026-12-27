@@ -1,9 +1,9 @@
-import type { CategorySystemKey, Settings } from '../../shared/api/types';
+import type { Settings } from '../../shared/api/types';
 import type { ViewDensity } from '../../shared/theme';
 
 import type { TransferBookmark, TransferCategory, TransferData } from './types';
 
-import { COMMON_SYSTEM_KEY } from '../../shared/api/types';
+import { COMMON_SLUG } from '../../shared/api/types';
 import { isViewDensity } from '../../shared/theme';
 import { settingsFieldsSchema } from '../settings';
 import { slugify } from '../slug';
@@ -19,6 +19,19 @@ function visibility(value: unknown): 'public' | 'private' | undefined {
   if (value === undefined) return undefined;
   if (value === 'public' || value === 'private') return value;
   throw new Error('权限必须为 public 或 private');
+}
+
+function parsePinned(value: unknown): boolean | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === 'boolean') return value;
+  throw new Error('书签置顶标记必须为布尔值');
+}
+
+function parsePinnedOrder(value: unknown): number | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === 'number' && Number.isInteger(value) && value >= 0) return value;
+  throw new Error('书签常用排序序号必须为非负整数');
 }
 
 const UNNAMED_BOOKMARK = '未命名书签';
@@ -54,7 +67,12 @@ function normalizeCategorySlug(value: unknown): string | null {
   return slug || null;
 }
 
-function normalizeCategory(raw: unknown, index: number, errors: string[]): TransferCategory | null {
+function normalizeCategory(
+  raw: unknown,
+  index: number,
+  version: 1 | 2 | 3,
+  errors: string[],
+): TransferCategory | null {
   if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) {
     errors.push(`第 ${index + 1} 个分类不是对象，已跳过`);
     return null;
@@ -75,8 +93,7 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
     record.sortOrder >= 0
       ? record.sortOrder
       : undefined;
-  const systemKey: CategorySystemKey | undefined =
-    record.systemKey === COMMON_SYSTEM_KEY ? COMMON_SYSTEM_KEY : undefined;
+  const legacyCommon = version < 3 && record.systemKey === COMMON_SLUG;
   const viewMode: ViewDensity | undefined = isViewDensity(record.viewMode)
     ? record.viewMode
     : undefined;
@@ -90,7 +107,7 @@ function normalizeCategory(raw: unknown, index: number, errors: string[]): Trans
         : null,
     parentSlug: normalizeCategorySlug(record.parentSlug),
     ...(sortOrder !== undefined ? { sortOrder } : {}),
-    ...(systemKey !== undefined ? { systemKey } : {}),
+    ...(legacyCommon ? { legacyCommon: true } : {}),
     ...(viewMode !== undefined ? { viewMode } : {}),
   };
 }
@@ -124,6 +141,8 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
       ? record.sortOrder
       : undefined;
   const addedAt = normalizeSqliteTimestamp(record.addedAt);
+  const pinned = parsePinned(record.pinned);
+  const pinnedOrder = parsePinnedOrder(record.pinnedOrder);
 
   return {
     title,
@@ -134,6 +153,8 @@ function normalizeBookmark(raw: unknown, index: number, errors: string[]): Trans
     ...(sortOrder !== undefined ? { sortOrder } : {}),
     categorySlug: normalizeCategorySlug(record.categorySlug),
     addedAt,
+    ...(pinned !== undefined ? { pinned } : {}),
+    ...(pinnedOrder !== undefined ? { pinnedOrder } : {}),
   };
 }
 
@@ -159,16 +180,22 @@ export function parseJsonObject(parsed: unknown): TransferData {
   if (record.categories !== undefined && !Array.isArray(record.categories)) {
     throw new Error('分类字段格式有误');
   }
-  if (record.version !== undefined && record.version !== 1 && record.version !== 2) {
+  if (
+    record.version !== undefined &&
+    record.version !== 1 &&
+    record.version !== 2 &&
+    record.version !== 3
+  ) {
     throw new Error('不支持的 JSON 备份版本');
   }
   if (!Array.isArray(record.bookmarks)) {
     throw new Error('未找到 bookmarks 数组');
   }
 
+  const version: 1 | 2 | 3 = record.version === 3 ? 3 : record.version === 2 ? 2 : 1;
   const errors: string[] = [];
   const categories = (Array.isArray(record.categories) ? record.categories : [])
-    .map((category, index) => normalizeCategory(category, index, errors))
+    .map((category, index) => normalizeCategory(category, index, version, errors))
     .filter((category): category is TransferCategory => category !== null);
   const bookmarks = record.bookmarks
     .map((bookmark, index) => normalizeBookmark(bookmark, index, errors))
@@ -197,7 +224,7 @@ export function parseJsonObject(parsed: unknown): TransferData {
   }
 
   return {
-    version: record.version === 2 ? 2 : 1,
+    version,
     sourceFormat: 'json',
     exportedAt:
       typeof record.exportedAt === 'string' ? record.exportedAt : new Date().toISOString(),

@@ -37,6 +37,8 @@ function makeBookmark(overrides: Partial<Bookmark> = {}): Bookmark {
     iconUrl: null,
     iconProxyUrl: '/api/v1/icons/proxy?url=https%3A%2F%2Fexample.com%2F',
     sortOrder: 0,
+    pinned: false,
+    pinnedOrder: null,
     categoryId: null,
     categorySlug: null,
     categoryName: null,

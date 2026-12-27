@@ -6,16 +6,7 @@ import { Hono } from 'hono';
 import { ZodError } from 'zod';
 
 import { API_V1_PREFIX } from '../shared/api/endpoints';
-import {
-  CATEGORY_DEPTH_CONSTRAINT,
-  CATEGORY_DEPTH_MESSAGE,
-  COMMON_CATEGORY_DELETE_MESSAGE,
-  COMMON_CATEGORY_NO_CHILDREN_CONSTRAINT,
-  COMMON_CATEGORY_NO_CHILDREN_MESSAGE,
-  COMMON_CATEGORY_PARENT_MESSAGE,
-  SYSTEM_CATEGORY_DELETE_CONSTRAINT,
-  SYSTEM_CATEGORY_PARENT_CONSTRAINT,
-} from '../shared/category-rules';
+import { CATEGORY_DEPTH_CONSTRAINT, CATEGORY_DEPTH_MESSAGE } from '../shared/category-rules';
 import { authContext, requireAuth } from './auth';
 import { getDb } from './db';
 import { jsonError, zodErrorMessage } from './errors';
@@ -177,18 +168,6 @@ app.onError((error, c) => {
 
   if (matchErrorChain(error, CATEGORY_DEPTH_CONSTRAINT)) {
     return jsonError(c, 400, 'validation_error', CATEGORY_DEPTH_MESSAGE);
-  }
-
-  if (matchErrorChain(error, SYSTEM_CATEGORY_DELETE_CONSTRAINT)) {
-    return jsonError(c, 400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
-  }
-
-  if (matchErrorChain(error, SYSTEM_CATEGORY_PARENT_CONSTRAINT)) {
-    return jsonError(c, 400, 'validation_error', COMMON_CATEGORY_PARENT_MESSAGE);
-  }
-
-  if (matchErrorChain(error, COMMON_CATEGORY_NO_CHILDREN_CONSTRAINT)) {
-    return jsonError(c, 400, 'validation_error', COMMON_CATEGORY_NO_CHILDREN_MESSAGE);
   }
 
   if (matchErrorChain(error, 'UNIQUE constraint failed')) {

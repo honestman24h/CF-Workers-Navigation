@@ -8,6 +8,8 @@ import {
   applySnapshotBookmarksOrder,
   applySnapshotCategoriesOrder,
   applySnapshotCategoryViewMode,
+  applySnapshotCommonViewMode,
+  applySnapshotPinnedBookmarksOrder,
   applySnapshotUncategorizedViewMode,
   loadSnapshot,
   useSnapshotStoreState,
@@ -30,8 +32,10 @@ export type SnapshotState = {
   error: string | null;
   refresh: () => void;
   applyBookmarksOrder: (categoryId: number | null, orderedIds: number[]) => void;
+  applyPinnedBookmarksOrder: (orderedIds: number[]) => void;
   applyCategoriesOrder: (parentId: number | null, orderedIds: number[]) => void;
   applyCategoryViewMode: (categoryId: number, viewMode: ViewDensity) => void;
+  applyCommonViewMode: (viewMode: ViewDensity) => void;
   applyUncategorizedViewMode: (viewMode: ViewDensity) => void;
 };
 
@@ -100,12 +104,20 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     applySnapshotBookmarksOrder(categoryId, orderedIds);
   }, []);
 
+  const applyPinnedBookmarksOrder = useCallback((orderedIds: number[]) => {
+    applySnapshotPinnedBookmarksOrder(orderedIds);
+  }, []);
+
   const applyCategoriesOrder = useCallback((parentId: number | null, orderedIds: number[]) => {
     applySnapshotCategoriesOrder(parentId, orderedIds);
   }, []);
 
   const applyCategoryViewMode = useCallback((categoryId: number, viewMode: ViewDensity) => {
     applySnapshotCategoryViewMode(categoryId, viewMode);
+  }, []);
+
+  const applyCommonViewMode = useCallback((viewMode: ViewDensity) => {
+    applySnapshotCommonViewMode(viewMode);
   }, []);
 
   const applyUncategorizedViewMode = useCallback((viewMode: ViewDensity) => {
@@ -123,8 +135,10 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     error: store.error,
     refresh,
     applyBookmarksOrder,
+    applyPinnedBookmarksOrder,
     applyCategoriesOrder,
     applyCategoryViewMode,
+    applyCommonViewMode,
     applyUncategorizedViewMode,
   };
 }

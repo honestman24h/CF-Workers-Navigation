@@ -81,11 +81,12 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 12,
       bgOverlayOpacity: 0.72,
       glassStrength: 'balanced',
+      commonViewMode: 'comfortable',
       uncategorizedViewMode: 'comfortable',
     });
     expect(guest.settings).not.toHaveProperty('defaultCategoryVisibility');
     expect(guest.settings).not.toHaveProperty('faviconProxyEnabled');
-    expect(guest.categories.map((c) => c.slug)).toEqual(['common', 'public-root']);
+    expect(guest.categories.map((c) => c.slug)).toEqual(['public-root']);
     expect(guest.categories.find((c) => c.id === pubRoot.id)?.bookmarkCount).toBe(1);
     expect(guest.bookmarks.map((b) => b.id).sort()).toEqual([pubBm.id, uncatPub.id].sort());
     expect(guest.bookmarks.every((b) => b.effectiveVisibility === 'public')).toBe(true);
@@ -99,7 +100,8 @@ describe('health, snapshot and removed legacy endpoints', () => {
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'public',
     });
-    expect(admin.categories).toHaveLength(4);
+    expect(admin.categories).toHaveLength(3);
+    expect(admin.categories.every((c) => !('systemKey' in c))).toBe(true);
     expect(admin.bookmarks).toHaveLength(4);
     expect(admin.bookmarks.find((b) => b.title === 'Inherited Private')?.effectiveVisibility).toBe(
       'private',
@@ -109,43 +111,17 @@ describe('health, snapshot and removed legacy endpoints', () => {
     );
   });
 
-  it('allows renaming the seeded 常用 category while keeping its systemKey anchor and preventing deletion or downgrade', async () => {
+  it('returns only real categories without any legacy system common row or systemKey field', async () => {
     const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.systemKey === 'common')!;
-    expect(common).toBeDefined();
+    expect(initial.categories).toEqual([]);
 
-    const otherRoot = await createCategory({ name: 'Other Root', visibility: 'public' });
-    const downgraded = await apiFetch(`/categories/${common.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: '日常', parentId: otherRoot.id }),
-    });
-    expect(downgraded.status).toBe(400);
-
-    const renamed = await apiJson(`/categories/${common.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: '日常', visibility: 'private' }),
-    });
-    expect(renamed).toMatchObject({
-      id: common.id,
-      name: '日常',
-      visibility: 'private',
-      systemKey: 'common',
-      parentId: null,
-    });
-
-    const deleted = await apiFetch(`/categories/${common.id}`, {
-      method: 'DELETE',
-      headers: adminHeaders,
-    });
-    expect(deleted.status).toBe(400);
+    const created = await createCategory({ name: '研发', visibility: 'public' });
+    expect('systemKey' in created).toBe(false);
 
     const after = await getSnapshot(adminHeaders);
-    expect(after.categories.find((c) => c.id === common.id)).toMatchObject({
-      name: '日常',
-      systemKey: 'common',
-    });
+    expect(after.categories).toHaveLength(1);
+    expect(after.categories[0]).toMatchObject({ id: created.id, name: '研发', slug: '研发' });
+    expect('systemKey' in after.categories[0]).toBe(false);
   });
 
   it('syncs updated site card and default appearance to guests via GET /api/v1/snapshot', async () => {
@@ -159,6 +135,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
         glassStrength: 'clear',
         bgBlur: 16,
         bgOverlayOpacity: 0.6,
+        commonViewMode: 'compact',
         defaultCategoryVisibility: 'private',
       }),
     });
@@ -174,9 +151,68 @@ describe('health, snapshot and removed legacy endpoints', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.6,
       glassStrength: 'clear',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'comfortable',
     });
     expect(guest.visibilityDefaults).toBeUndefined();
+  });
+
+  it('derives guest-visible pinned bookmarks strictly from effective visibility without leaking private pinned items', async () => {
+    const pubCat = await createCategory({ name: 'Public Cat', visibility: 'public' });
+    const privCat = await createCategory({ name: 'Private Cat', visibility: 'private' });
+
+    const pubPinned = await createBookmark({
+      title: 'Public Pinned',
+      url: 'https://pub-pinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'public',
+      pinned: true,
+    });
+    const explicitPrivatePinned = await createBookmark({
+      title: 'Explicit Private Pinned',
+      url: 'https://priv-pinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'private',
+      pinned: true,
+    });
+    const inheritedPrivatePinned = await createBookmark({
+      title: 'Inherited Private Pinned',
+      url: 'https://inherited-pinned.example.com',
+      categoryId: privCat.id,
+      visibility: 'public',
+      pinned: true,
+    });
+    const unpinned = await createBookmark({
+      title: 'Public Unpinned',
+      url: 'https://unpinned.example.com',
+      categoryId: pubCat.id,
+      visibility: 'public',
+    });
+
+    const adminSnap = await getSnapshot(adminHeaders);
+    const adminPinned = adminSnap.bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0));
+    expect(adminPinned.map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder }))).toEqual([
+      { id: pubPinned.id, pinnedOrder: 0 },
+      { id: explicitPrivatePinned.id, pinnedOrder: 1 },
+      { id: inheritedPrivatePinned.id, pinnedOrder: 2 },
+    ]);
+    expect(adminSnap.bookmarks.find((b) => b.id === unpinned.id)).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+
+    const guestSnap = await getSnapshot();
+    const guestPinned = guestSnap.bookmarks.filter((b) => b.pinned);
+    expect(guestPinned.map((b) => b.id)).toEqual([pubPinned.id]);
+    expect(guestPinned[0]).toMatchObject({
+      pinned: true,
+      pinnedOrder: 0,
+      effectiveVisibility: 'public',
+    });
+    expect(guestSnap.bookmarks.some((b) => b.id === explicitPrivatePinned.id)).toBe(false);
+    expect(guestSnap.bookmarks.some((b) => b.id === inheritedPrivatePinned.id)).toBe(false);
   });
 
   it('returns 404 for removed legacy endpoints', async () => {

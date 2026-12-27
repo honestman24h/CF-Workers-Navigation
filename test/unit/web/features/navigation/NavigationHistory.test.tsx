@@ -36,8 +36,8 @@ const snap: SnapshotPayload = {
   categories: [
     {
       id: 1,
-      name: '常用',
-      slug: 'common',
+      name: '工具',
+      slug: 'tools',
       parentId: null,
       icon: null,
       sortOrder: 0,

@@ -3,13 +3,16 @@ import type { AppEnv } from '../types';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { BOOKMARK_BATCH_MAX_IDS } from '../../shared/api/types';
 import { handleServiceError, idParamSchema, parseJson } from '../http';
+import { batchBookmarks } from '../services/bookmark-batch';
 import {
   createBookmark,
   deleteBookmark,
   previewBookmarkFavicon,
   previewBookmarkMetadata,
   reorderBookmarks,
+  reorderPinnedBookmarks,
   updateBookmark,
 } from '../services/bookmarks';
 import { httpUrlSchema } from '../validation';
@@ -21,6 +24,7 @@ const bookmarkInputSchema = z.object({
   description: z.string().max(2000).nullable().optional(),
   iconUrl: httpUrlSchema(2048).nullable().optional(),
   categoryId: z.number().int().positive().nullable().optional(),
+  pinned: z.boolean().optional(),
 });
 
 const bookmarkUpdateSchema = bookmarkInputSchema
@@ -32,6 +36,37 @@ const metadataQuerySchema = httpUrlSchema(2048);
 const reorderSchema = z.object({
   ids: z.array(z.number().int().positive()).max(500),
 });
+
+const pinnedReorderSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(500),
+});
+
+const batchIdsSchema = z.array(z.number().int().positive()).min(1).max(BOOKMARK_BATCH_MAX_IDS);
+
+const bookmarkBatchSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('move'),
+    ids: batchIdsSchema,
+    categoryId: z.number().int().positive().nullable(),
+  }),
+  z.object({
+    action: z.literal('visibility'),
+    ids: batchIdsSchema,
+    visibility: z.enum(['public', 'private']),
+  }),
+  z.object({
+    action: z.literal('pin'),
+    ids: batchIdsSchema,
+  }),
+  z.object({
+    action: z.literal('unpin'),
+    ids: batchIdsSchema,
+  }),
+  z.object({
+    action: z.literal('delete'),
+    ids: batchIdsSchema,
+  }),
+]);
 
 const bookmarksRoutes = new Hono<AppEnv>();
 
@@ -63,6 +98,29 @@ bookmarksRoutes.post('/reorder', async (c) => {
     const input = reorderSchema.parse(body.body);
     await reorderBookmarks(c.get('db'), input.ids);
     return c.body(null, 204);
+  } catch (error) {
+    return handleServiceError(c, error);
+  }
+});
+
+bookmarksRoutes.post('/pinned/reorder', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) return body.response;
+  try {
+    const input = pinnedReorderSchema.parse(body.body);
+    await reorderPinnedBookmarks(c.get('db'), input.ids);
+    return c.body(null, 204);
+  } catch (error) {
+    return handleServiceError(c, error);
+  }
+});
+
+bookmarksRoutes.post('/batch', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) return body.response;
+  try {
+    const input = bookmarkBatchSchema.parse(body.body);
+    return c.json(await batchBookmarks(c.get('db'), input));
   } catch (error) {
     return handleServiceError(c, error);
   }

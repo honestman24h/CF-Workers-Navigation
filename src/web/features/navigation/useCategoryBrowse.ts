@@ -10,25 +10,34 @@ import { categorySectionId, flattenCategoryTree } from './categoryBrowse';
 import { parseNavigationSearch, type NavigationSearch } from './search';
 
 /** URL 是当前分类与站内搜索关键词的唯一来源。 */
-export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
+export function useCategoryBrowse(
+  roots: CategoryNode[],
+  ready: boolean,
+  options?: { commonVisible?: boolean; hasPinnedBookmarks?: boolean },
+) {
   const location = useLocation();
   const navigate = useNavigate();
   const search = parseNavigationSearch(location.search);
   const entryKey = location.state.__TSR_key ?? location.href;
   const [missingCategory, setMissingCategory] = useState(false);
   const flatCategories = useMemo(() => flattenCategoryTree(roots), [roots]);
+  const commonVisible = options?.commonVisible ?? false;
+  const hasPinnedBookmarks = options?.hasPinnedBookmarks ?? false;
   const landing = useMemo(
     () =>
       resolveNavigationLanding(flatCategories, {
         category: search.category,
         q: search.q,
+        commonVisible,
+        hasPinnedBookmarks,
       }),
-    [flatCategories, search.category, search.q],
+    [flatCategories, search.category, search.q, commonVisible, hasPinnedBookmarks],
   );
   const searching = landing.searching;
   const defaultRoot = landing.defaultRoot;
   const invalidCategory = ready && landing.invalidCategory;
   const resolvedRoot = invalidCategory ? undefined : landing.root;
+  const common = ready && !invalidCategory && landing.common;
   const fallbackUncategorized = ready && !invalidCategory && landing.fallbackUncategorized;
   const [snapshots] = useState(() => new Map<string, number>());
   const lastEntry = useRef<string | undefined>(undefined);
@@ -55,7 +64,11 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
         !searching && search.category
           ? document.getElementById(categorySectionId(search.category))
           : null;
-      if (top === undefined && target?.matches('section[aria-current="location"]')) {
+      if (
+        top === undefined &&
+        target?.matches('section[aria-current="location"]') &&
+        typeof target.scrollIntoView === 'function'
+      ) {
         target.scrollIntoView({ block: 'start', behavior: 'instant' });
       } else {
         window.scrollTo({ top: top ?? 0, behavior: 'instant' });
@@ -125,6 +138,7 @@ export function useCategoryBrowse(roots: CategoryNode[], ready: boolean) {
     defaultRoot,
     root: resolvedRoot,
     activeRoot: resolvedRoot?.slug,
+    common,
     fallbackUncategorized,
     missingCategory,
     invalidCategory,
