@@ -174,6 +174,89 @@ it('rolls back batch bookmark delete atomically across chunks if a later chunk f
   });
   expect(failed.status).toBe(500);
 
+  const after = (await getSnapshot(adminHeaders)).bookmarks;
+  expect(after).toHaveLength(100);
+});
+
+it('rolls back batch bookmark visibility atomically across chunks if a later chunk fails mid-batch', async () => {
+  const ids: number[] = [];
+  for (let i = 1; i <= 100; i += 1) {
+    const bm = await createBookmark({
+      title: `Atomic Vis ${i}`,
+      url: `https://atomic-vis-${i}.example.com`,
+      visibility: 'private',
+    });
+    ids.push(bm.id);
+  }
+  const secondChunkTargetId = ids[95]!;
+
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE UPDATE OF visibility ON bookmarks
+     WHEN NEW.id = ${secondChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected batch visibility failure'); END`,
+  ).run();
+
+  const failed = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'visibility', visibility: 'public', ids }),
+  });
+  expect(failed.status).toBe(500);
+
   const after = await getSnapshot(adminHeaders);
-  expect(after.bookmarks).toHaveLength(100);
+  expect(after.bookmarks.every((b) => b.visibility === 'private')).toBe(true);
+});
+
+it('rolls back batch bookmark pin and unpin atomically across chunks if a later chunk fails mid-batch', async () => {
+  const ids: number[] = [];
+  for (let i = 1; i <= 100; i += 1) {
+    const bm = await createBookmark({
+      title: `Atomic Pin ${i}`,
+      url: `https://atomic-pin-${i}.example.com`,
+      pinned: false,
+    });
+    ids.push(bm.id);
+  }
+  const secondPinChunkTargetId = ids[35]!;
+
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE UPDATE OF pinned ON bookmarks
+     WHEN NEW.id = ${secondPinChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected batch pin failure'); END`,
+  ).run();
+
+  const failedPin = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'pin', ids }),
+  });
+  expect(failedPin.status).toBe(500);
+
+  const afterFailedPin = await getSnapshot(adminHeaders);
+  expect(afterFailedPin.bookmarks.every((b) => !b.pinned && b.pinnedOrder === null)).toBe(true);
+
+  await env.DB.prepare('DROP TRIGGER IF EXISTS fail_write').run();
+  const pinnedOk = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'pin', ids }),
+  });
+  expect(pinnedOk.status).toBe(200);
+
+  const secondUnpinChunkTargetId = ids[95]!;
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE UPDATE OF pinned ON bookmarks
+     WHEN NEW.id = ${secondUnpinChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected batch unpin failure'); END`,
+  ).run();
+
+  const failedUnpin = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'unpin', ids }),
+  });
+  expect(failedUnpin.status).toBe(500);
+
+  const afterFailedUnpin = await getSnapshot(adminHeaders);
+  expect(afterFailedUnpin.bookmarks.every((b) => b.pinned && b.pinnedOrder !== null)).toBe(true);
 });

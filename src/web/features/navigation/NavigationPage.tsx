@@ -715,6 +715,56 @@ function NavigationSurface() {
     pushToast(summary, result.affected > 0 ? 'success' : 'info');
   }
 
+  async function submitBatchVisibility(visibility: 'public' | 'private') {
+    const ids = selectedBookmarks.map((item) => item.id);
+    if (ids.length === 0) return;
+    const result = await batch.setVisibility(ids, visibility);
+    if (!alive.current || !result) return;
+    clearSelection();
+    if (result.affected === 0) {
+      pushToast('所选书签已不存在', 'info');
+      return;
+    }
+    const label = visibility === 'public' ? '公开' : '私有';
+    const parts = [`已将 ${result.affected} 条书签设为${label}`];
+    if (visibility === 'public' && result.inheritedPrivateCount > 0) {
+      parts.push(`其中 ${result.inheritedPrivateCount} 条因所属私有分类仍对外保持私有`);
+    }
+    if (result.skippedMissing > 0) {
+      parts.push(`跳过 ${result.skippedMissing} 条已不存在的书签`);
+    }
+    pushToast(parts.join('，'), 'success');
+  }
+
+  async function submitBatchPin() {
+    const ids = selectedBookmarks.map((item) => item.id);
+    if (ids.length === 0) return;
+    const result = await batch.pin(ids);
+    if (!alive.current || !result) return;
+    clearSelection();
+    const parts: string[] = [];
+    if (result.affected > 0) parts.push(`已将 ${result.affected} 条书签加入常用`);
+    if (result.skippedAlreadyPinned > 0)
+      parts.push(`跳过 ${result.skippedAlreadyPinned} 条已在常用中`);
+    if (result.skippedMissing > 0) parts.push(`${result.skippedMissing} 条已不存在`);
+    const summary = parts.length > 0 ? parts.join('，') : '所选书签均已在常用中';
+    pushToast(summary, result.affected > 0 ? 'success' : 'info');
+  }
+
+  async function submitBatchUnpin() {
+    const ids = selectedBookmarks.map((item) => item.id);
+    if (ids.length === 0) return;
+    const result = await batch.unpin(ids);
+    if (!alive.current || !result) return;
+    clearSelection();
+    const parts: string[] = [];
+    if (result.affected > 0) parts.push(`已将 ${result.affected} 条书签移出常用`);
+    if (result.skippedNotPinned > 0) parts.push(`跳过 ${result.skippedNotPinned} 条未在常用中`);
+    if (result.skippedMissing > 0) parts.push(`${result.skippedMissing} 条已不存在`);
+    const summary = parts.length > 0 ? parts.join('，') : '所选书签均未在常用中';
+    pushToast(summary, result.affected > 0 ? 'success' : 'info');
+  }
+
   async function confirmBatchDelete() {
     const ids = selectedBookmarks.map((item) => item.id);
     if (ids.length === 0) return;
@@ -1618,8 +1668,13 @@ function NavigationSurface() {
         <BookmarkBatchBar
           selectedCount={selectedIds.size}
           isCommonView={isCommonView}
+          canPin={selectedBookmarks.some((item) => !item.pinned)}
+          canUnpin={selectedBookmarks.some((item) => item.pinned)}
           busy={batch.busy}
           onMove={() => setBatchMoveOpen(true)}
+          onSetVisibility={(visibility) => void submitBatchVisibility(visibility)}
+          onPin={() => void submitBatchPin()}
+          onUnpin={() => void submitBatchUnpin()}
           onDelete={() => setBatchDeleteOpen(true)}
           onClear={clearSelection}
         />

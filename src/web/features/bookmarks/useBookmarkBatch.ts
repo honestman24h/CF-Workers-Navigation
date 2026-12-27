@@ -1,8 +1,12 @@
 import type {
   BookmarkBatchDeleteResponse,
   BookmarkBatchMoveResponse,
+  BookmarkBatchPinResponse,
   BookmarkBatchRequest,
   BookmarkBatchResponse,
+  BookmarkBatchUnpinResponse,
+  BookmarkBatchVisibilityResponse,
+  Visibility,
 } from '@shared/api/types';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -95,11 +99,29 @@ export function useBookmarkBatch(options: BookmarkBatchOptions) {
     [execute],
   );
 
+  const setVisibility = useCallback(
+    (ids: number[], visibility: Visibility): Promise<BookmarkBatchVisibilityResponse | null> =>
+      execute({ action: 'visibility', ids, visibility }, '批量更新可见性失败，请重试'),
+    [execute],
+  );
+
+  const pin = useCallback(
+    (ids: number[]): Promise<BookmarkBatchPinResponse | null> =>
+      execute({ action: 'pin', ids }, '批量加入常用失败，请重试'),
+    [execute],
+  );
+
+  const unpin = useCallback(
+    (ids: number[]): Promise<BookmarkBatchUnpinResponse | null> =>
+      execute({ action: 'unpin', ids }, '批量移出常用失败，请重试'),
+    [execute],
+  );
+
   const remove = useCallback(
     (ids: number[]): Promise<BookmarkBatchDeleteResponse | null> =>
       execute({ action: 'delete', ids }, '批量删除失败，请重试'),
     [execute],
   );
 
-  return { busy, move, remove };
+  return { busy, move, setVisibility, pin, unpin, remove };
 }
