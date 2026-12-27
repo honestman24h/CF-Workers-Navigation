@@ -299,4 +299,243 @@ describe('bookmarks CRUD, dedupe and reorder', () => {
       bmPinned0.id,
     ]);
   });
+
+  it('reorders pinned bookmarks across categories independently of category and uncategorized sortOrder', async () => {
+    const catA = await createCategory({ name: 'Docs', visibility: 'public' });
+    const catB = await createCategory({ name: 'Tools', visibility: 'public' });
+
+    const a1 = await createBookmark({
+      title: 'A1',
+      url: 'https://a1.example.com',
+      categoryId: catA.id,
+      pinned: true,
+    });
+    const a2 = await createBookmark({
+      title: 'A2',
+      url: 'https://a2.example.com',
+      categoryId: catA.id,
+      pinned: true,
+    });
+    const b1 = await createBookmark({
+      title: 'B1',
+      url: 'https://b1.example.com',
+      categoryId: catB.id,
+      pinned: true,
+    });
+    const u1 = await createBookmark({
+      title: 'U1',
+      url: 'https://u1.example.com',
+      pinned: true,
+    });
+    const u2 = await createBookmark({
+      title: 'U2',
+      url: 'https://u2.example.com',
+      pinned: false,
+    });
+
+    const beforeSnap = await getSnapshot(adminHeaders);
+    const beforeCatAOrder = beforeSnap.bookmarks
+      .filter((b) => b.categoryId === catA.id)
+      .map((b) => ({ id: b.id, sortOrder: b.sortOrder }));
+    const beforeUncatOrder = beforeSnap.bookmarks
+      .filter((b) => b.categoryId === null)
+      .map((b) => ({ id: b.id, sortOrder: b.sortOrder }));
+
+    const res = await apiFetch('/bookmarks/pinned/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [u1.id, b1.id, a2.id, a1.id] }),
+    });
+    expect(res.status).toBe(204);
+
+    const afterPinnedSnap = await getSnapshot(adminHeaders);
+    const pinnedSorted = afterPinnedSnap.bookmarks
+      .filter((b) => b.pinned)
+      .sort((x, y) => (x.pinnedOrder ?? 0) - (y.pinnedOrder ?? 0) || x.id - y.id);
+    expect(pinnedSorted.map((b) => b.id)).toEqual([u1.id, b1.id, a2.id, a1.id]);
+
+    // Category and uncategorized sortOrder remain completely unchanged
+    expect(
+      afterPinnedSnap.bookmarks
+        .filter((b) => b.categoryId === catA.id)
+        .map((b) => ({ id: b.id, sortOrder: b.sortOrder })),
+    ).toEqual(beforeCatAOrder);
+    expect(
+      afterPinnedSnap.bookmarks
+        .filter((b) => b.categoryId === null)
+        .map((b) => ({ id: b.id, sortOrder: b.sortOrder })),
+    ).toEqual(beforeUncatOrder);
+
+    // Conversely, reordering within catA and uncategorized does not change pinnedOrder
+    expect(
+      (
+        await apiFetch('/bookmarks/reorder', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ ids: [a2.id, a1.id] }),
+        })
+      ).status,
+    ).toBe(204);
+    expect(
+      (
+        await apiFetch('/bookmarks/reorder', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ ids: [u2.id, u1.id] }),
+        })
+      ).status,
+    ).toBe(204);
+
+    const afterCatReorderSnap = await getSnapshot(adminHeaders);
+    const pinnedAfterCatReorder = afterCatReorderSnap.bookmarks
+      .filter((b) => b.pinned)
+      .sort((x, y) => (x.pinnedOrder ?? 0) - (y.pinnedOrder ?? 0) || x.id - y.id);
+    expect(pinnedAfterCatReorder.map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder }))).toEqual(
+      pinnedSorted.map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder })),
+    );
+    expect(
+      afterCatReorderSnap.bookmarks.filter((b) => b.categoryId === catA.id).map((b) => b.id),
+    ).toEqual([a2.id, a1.id]);
+    expect(
+      afterCatReorderSnap.bookmarks.filter((b) => b.categoryId === null).map((b) => b.id),
+    ).toEqual([u2.id, u1.id]);
+  });
+
+  it('validates pinned reorder bounds, uniqueness, existence, pinned status, and handles multi-chunk batches (>30 items)', async () => {
+    const p1 = await createBookmark({
+      title: 'Pinned 1',
+      url: 'https://p1.example.com',
+      pinned: true,
+    });
+    const p2 = await createBookmark({
+      title: 'Pinned 2',
+      url: 'https://p2.example.com',
+      pinned: true,
+    });
+    const unpinned = await createBookmark({
+      title: 'Unpinned',
+      url: 'https://unpinned.example.com',
+      pinned: false,
+    });
+
+    // Unauthenticated returns 401
+    expect(
+      (
+        await apiFetch('/bookmarks/pinned/reorder', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://example.com' },
+          body: JSON.stringify({ ids: [p2.id, p1.id] }),
+        })
+      ).status,
+    ).toBe(401);
+
+    // Cross-origin CSRF write with valid Cookie returns 403
+    expect(
+      (
+        await apiFetch('/bookmarks/pinned/reorder', {
+          method: 'POST',
+          headers: {
+            ...adminHeaders,
+            Origin: 'https://evil.example.com',
+            'Sec-Fetch-Site': 'cross-site',
+          },
+          body: JSON.stringify({ ids: [p2.id, p1.id] }),
+        })
+      ).status,
+    ).toBe(403);
+
+    // Empty ids -> 400
+    expect(
+      (
+        await apiFetch('/bookmarks/pinned/reorder', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ ids: [] }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Over 500 limit -> 400
+    const overLimitIds = Array.from({ length: 501 }, (_, i) => i + 1);
+    expect(
+      (
+        await apiFetch('/bookmarks/pinned/reorder', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ ids: overLimitIds }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Duplicate IDs -> 400
+    expect(
+      (
+        await apiFetch('/bookmarks/pinned/reorder', {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ ids: [p1.id, p1.id] }),
+        })
+      ).status,
+    ).toBe(400);
+
+    // Non-positive / non-integer IDs -> 400
+    for (const badIds of [[0], [-1], [1.5]]) {
+      expect(
+        (
+          await apiFetch('/bookmarks/pinned/reorder', {
+            method: 'POST',
+            headers: adminHeaders,
+            body: JSON.stringify({ ids: badIds }),
+          })
+        ).status,
+      ).toBe(400);
+    }
+
+    // Missing bookmark ID -> 404
+    const missingRes = await apiFetch('/bookmarks/pinned/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [p2.id, 999999] }),
+    });
+    expect(missingRes.status).toBe(404);
+    expect(await missingRes.json()).toMatchObject({ error: { code: 'not_found' } });
+
+    // Includes unpinned bookmark ID -> 400 and leaves existing pinnedOrder untouched
+    const unpinnedRes = await apiFetch('/bookmarks/pinned/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: [p2.id, unpinned.id, p1.id] }),
+    });
+    expect(unpinnedRes.status).toBe(400);
+    expect(await unpinnedRes.json()).toMatchObject({ error: { code: 'validation_error' } });
+    const afterRejected = (await getSnapshot(adminHeaders)).bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) || a.id - b.id);
+    expect(afterRejected.map((b) => b.id)).toEqual([p1.id, p2.id]);
+
+    // Multi-chunk (> 30 items, e.g. 35 total pinned bookmarks) succeeds across chunks under 100 bind-param limit
+    const extraPinned: Bookmark[] = [];
+    for (let i = 3; i <= 35; i += 1) {
+      extraPinned.push(
+        await createBookmark({
+          title: `Pinned ${i}`,
+          url: `https://p${i}.example.com`,
+          pinned: true,
+        }),
+      );
+    }
+    const allPinnedIds = [p1.id, p2.id, ...extraPinned.map((b) => b.id)];
+    const reversed = [...allPinnedIds].reverse();
+    const multiChunkRes = await apiFetch('/bookmarks/pinned/reorder', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ ids: reversed }),
+    });
+    expect(multiChunkRes.status).toBe(204);
+
+    const afterMultiChunk = (await getSnapshot(adminHeaders)).bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) || a.id - b.id);
+    expect(afterMultiChunk.map((b) => b.id)).toEqual(reversed);
+  });
 });

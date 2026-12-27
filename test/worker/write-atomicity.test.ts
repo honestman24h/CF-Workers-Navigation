@@ -1,12 +1,20 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 
-import { adminHeaders, apiFetch, createCategory, getSnapshot, resetDatabase } from './_helpers';
+import {
+  adminHeaders,
+  apiFetch,
+  createBookmark,
+  createCategory,
+  getSnapshot,
+  resetDatabase,
+} from './_helpers';
 
 beforeEach(() => resetDatabase());
 
 afterEach(async () => {
   await env.DB.prepare('DROP TRIGGER IF EXISTS fail_write').run();
+  await env.DB.prepare('DROP TRIGGER IF EXISTS unpin_concurrent_target').run();
 });
 
 it('rolls back category reorder atomically if a statement fails mid-batch', async () => {
@@ -34,4 +42,78 @@ it('rolls back category reorder atomically if a statement fails mid-batch', asyn
     .filter((c) => c.parentId === null)
     .map((c) => ({ id: c.id, sortOrder: c.sortOrder }));
   expect(after).toEqual(before);
+});
+
+it('rolls back pinned bookmark reorder atomically across chunks if a later chunk fails mid-batch', async () => {
+  const createdIds: number[] = [];
+  for (let i = 1; i <= 35; i += 1) {
+    const bm = await createBookmark({
+      title: `Pinned ${i}`,
+      url: `https://atomic-pinned-${i}.example.com`,
+      pinned: true,
+    });
+    createdIds.push(bm.id);
+  }
+  const before = (await getSnapshot(adminHeaders)).bookmarks
+    .filter((b) => b.pinned)
+    .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) || a.id - b.id)
+    .map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder }));
+
+  const reversed = [...createdIds].reverse();
+  const secondChunkTargetId = reversed[32]!;
+
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE UPDATE OF pinned_order ON bookmarks
+     WHEN NEW.id = ${secondChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected pinned reorder failure'); END`,
+  ).run();
+
+  const failed = await apiFetch('/bookmarks/pinned/reorder', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ ids: reversed }),
+  });
+  expect(failed.status).toBe(500);
+
+  const after = (await getSnapshot(adminHeaders)).bookmarks
+    .filter((b) => b.pinned)
+    .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0) || a.id - b.id)
+    .map((b) => ({ id: b.id, pinnedOrder: b.pinnedOrder }));
+  expect(after).toEqual(before);
+});
+
+it('skips updating pinned_order for a bookmark concurrently unpinned between validation and chunk write', async () => {
+  const createdIds: number[] = [];
+  for (let i = 1; i <= 35; i += 1) {
+    const bm = await createBookmark({
+      title: `Guard ${i}`,
+      url: `https://guard-pinned-${i}.example.com`,
+      pinned: true,
+    });
+    createdIds.push(bm.id);
+  }
+  const reversed = [...createdIds].reverse();
+  const firstChunkTriggerId = reversed[0]!;
+  const secondChunkUnpinnedId = reversed[32]!;
+
+  // Simulate another writer unpinning an item in chunk 2 while chunk 1 is executing
+  await env.DB.prepare(
+    `CREATE TRIGGER unpin_concurrent_target AFTER UPDATE OF pinned_order ON bookmarks
+     WHEN NEW.id = ${firstChunkTriggerId}
+     BEGIN
+       UPDATE bookmarks SET pinned = 0, pinned_order = NULL WHERE id = ${secondChunkUnpinnedId};
+     END`,
+  ).run();
+
+  const res = await apiFetch('/bookmarks/pinned/reorder', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ ids: reversed }),
+  });
+  expect(res.status).toBe(204);
+
+  const row = await env.DB.prepare('SELECT pinned, pinned_order FROM bookmarks WHERE id = ?')
+    .bind(secondChunkUnpinnedId)
+    .first<{ pinned: number; pinned_order: number | null }>();
+  expect(row).toEqual({ pinned: 0, pinned_order: null });
 });

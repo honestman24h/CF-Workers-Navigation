@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { memo, useState } from 'react';
 
+import { api } from '@/api/client';
 import { ImageWithFallback } from '@/components/ImageWithFallback';
 import { TooltipHint, TooltipProvider } from '@/components/ui/tooltip';
 import { useBookmarkReorder } from '@/features/bookmarks/useBookmarkReorder';
@@ -52,8 +53,9 @@ export type BookmarkActions = {
   onDelete?: (bookmark: Bookmark) => void;
   onSelectCategory?: (slug: string) => void;
   onReorder?: (categoryId: number | null, orderedIds: number[]) => void;
+  onReorderPinned?: (orderedIds: number[]) => void;
   onReorderCommitted?: () => void;
-  onNotice?: (message: string) => void;
+  onNotice?: (message: string, kind?: 'success' | 'error' | 'info') => void;
   onUnauthorized?: () => void;
 };
 
@@ -274,9 +276,7 @@ const BookmarkCard = memo(function BookmarkCard({
             href={bookmark.url}
             target="_blank"
             rel="noopener noreferrer"
-            aria-label={
-              isPrivate ? `打开 ${bookmark.title}（${privateLabel}）` : `打开 ${bookmark.title}`
-            }
+            aria-label={linkAriaLabel}
             className="flex flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
           >
             <span
@@ -448,8 +448,9 @@ const BookmarkCard = memo(function BookmarkCard({
             className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
             aria-label={`前移：${bookmark.title}`}
             title="前移一位"
-            disabled={index === 0 || reorderSaving}
-            onClick={onMovePrev}
+            disabled={index === 0}
+            aria-disabled={reorderSaving || undefined}
+            onClick={reorderSaving ? undefined : onMovePrev}
           >
             <ChevronLeft aria-hidden="true" className="size-3.5" />
           </FrontButton>
@@ -458,8 +459,9 @@ const BookmarkCard = memo(function BookmarkCard({
             className="min-h-11 min-w-11 rounded-lg px-0 sm:hover-capable:min-h-8 sm:hover-capable:w-8 sm:hover-capable:min-w-8"
             aria-label={`后移：${bookmark.title}`}
             title="后移一位"
-            disabled={index === totalCount - 1 || reorderSaving}
-            onClick={onMoveNext}
+            disabled={index === totalCount - 1}
+            aria-disabled={reorderSaving || undefined}
+            onClick={reorderSaving ? undefined : onMoveNext}
           >
             <ChevronRight aria-hidden="true" className="size-3.5" />
           </FrontButton>
@@ -526,12 +528,16 @@ export function FeedContent({
   const reorder = useBookmarkReorder({
     items,
     scopeKey,
-    applyOrder: (orderedIds) => actions.onReorder?.(categoryId, orderedIds),
+    applyOrder: (orderedIds) =>
+      isCommonView
+        ? actions.onReorderPinned?.(orderedIds)
+        : actions.onReorder?.(categoryId, orderedIds),
+    commitOrder: isCommonView ? api.reorderPinnedBookmarks : undefined,
     onSuccess: () => {
       actions.onReorderCommitted?.();
-      actions.onNotice?.('排序已保存');
+      actions.onNotice?.('排序已保存', 'info');
     },
-    onError: (message) => actions.onNotice?.(message),
+    onError: (message) => actions.onNotice?.(message, 'error'),
     onUnauthorized: actions.onUnauthorized,
     fallbackErrorMessage: '排序保存失败',
   });
@@ -583,7 +589,7 @@ export function FeedContent({
             <span className="mr-1 text-muted-foreground">一键排序：</span>
             <FrontButton
               tone="subtle"
-              disabled={reorder.saving}
+              aria-disabled={reorder.saving || undefined}
               onClick={() => applyPreset('name')}
               className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
             >
@@ -591,7 +597,7 @@ export function FeedContent({
             </FrontButton>
             <FrontButton
               tone="subtle"
-              disabled={reorder.saving}
+              aria-disabled={reorder.saving || undefined}
               onClick={() => applyPreset('createdAsc')}
               className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
             >
@@ -599,7 +605,7 @@ export function FeedContent({
             </FrontButton>
             <FrontButton
               tone="subtle"
-              disabled={reorder.saving}
+              aria-disabled={reorder.saving || undefined}
               onClick={() => applyPreset('createdDesc')}
               className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
             >
