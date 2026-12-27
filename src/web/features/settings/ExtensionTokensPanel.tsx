@@ -5,15 +5,12 @@ import { Check, Copy, KeyRound, Plus } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { api, ApiError } from '@/api/client';
+import { isAbortError } from '@/api/errors';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { pushToast } from '@/components/ui/toast';
 import { useAuthContext } from '@/features/auth/useAuthContext';
-
-function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
-}
 
 export function ExtensionTokensPanel({ refreshKey = 0 }: { refreshKey?: number }) {
   const auth = useAuthContext();

@@ -30,7 +30,8 @@ import {
   useState,
 } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isUnauthorizedError } from '@/api/errors';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { pushToast } from '@/components/ui/toast';
 import {
@@ -52,24 +53,28 @@ import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/use
 import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
-import { BOOKMARK_BATCH_MAX_IDS, COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 import {
   createBookmarkSearchIndex,
   filterIndexedBookmarks,
   listPinnedBookmarks,
 } from '@shared/bookmarks';
 
+import {
+  formatBatchDeleteToast,
+  formatBatchMoveToast,
+  formatBatchPinToast,
+  formatBatchUnpinToast,
+  formatBatchVisibilityToast,
+} from './batchToast';
 import { BookmarkBatchBar } from './BookmarkBatchBar';
 import { BookmarkBatchMoveDialog } from './BookmarkBatchMoveDialog';
-import {
-  BookmarkSection,
-  type BookmarkActions,
-  type BookmarkSelectionControl,
-} from './BookmarkSection';
+import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
 import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
-import { CategoryNavTree } from './CategoryNavTree';
+import { CategoryNavTree, type CommonNavState } from './CategoryNavTree';
 import { FrontButton } from './controls';
 import { NavigationMenu } from './NavigationMenu';
+import { useBookmarkSelection } from './useBookmarkSelection';
 import { useCategoryBrowse } from './useCategoryBrowse';
 
 const loadBookmarkForm = () => import('@/features/bookmarks/BookmarkForm');
@@ -119,12 +124,6 @@ function NavigationSurface() {
   const [categoryEditor, setCategoryEditor] = useState<CategoryEditorState>(null);
   const [pendingDelete, setPendingDelete] = useState<Bookmark | null>(null);
   const [pendingCategoryDelete, setPendingCategoryDelete] = useState<Category | null>(null);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [rawSelectedIds, setRawSelectedIds] = useState<ReadonlySet<number>>(() => new Set());
-  const selectionAnchorRef = useRef<{ id: number | null; action: 'select' | 'deselect' }>({
-    id: null,
-    action: 'select',
-  });
   const [openSortScopes, setOpenSortScopes] = useState<ReadonlySet<string>>(() => new Set());
   const [batchMoveOpen, setBatchMoveOpen] = useState(false);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
@@ -273,170 +272,65 @@ function NavigationSurface() {
     return filteredBookmarks;
   }, [browse.root, searching, isCommonView, snapshot.bookmarks, filteredBookmarks]);
 
-  const visibleBookmarkIds = useMemo(
-    () => visibleBookmarksInOrder.map((item) => item.id),
-    [visibleBookmarksInOrder],
-  );
-  const visibleBookmarkIdSet = useMemo(() => new Set(visibleBookmarkIds), [visibleBookmarkIds]);
-
-  const selectedIds = useMemo(() => {
-    if (!selectionMode || rawSelectedIds.size === 0) return new Set<number>();
-    const pruned = new Set<number>();
-    for (const id of rawSelectedIds) {
-      if (visibleBookmarkIdSet.has(id)) pruned.add(id);
-    }
-    return pruned;
-  }, [selectionMode, rawSelectedIds, visibleBookmarkIdSet]);
-
-  const selectedBookmarks = useMemo(() => {
-    if (selectedIds.size === 0) return [];
-    return visibleBookmarksInOrder.filter((item) => selectedIds.has(item.id));
-  }, [visibleBookmarksInOrder, selectedIds]);
-
   const viewScopeKey = viewScope.key;
   useEffect(() => {
-    setSelectionMode(false);
-    setRawSelectedIds(new Set());
-    selectionAnchorRef.current = { id: null, action: 'select' };
     setOpenSortScopes(new Set());
-    setBatchMoveOpen(false);
-    setBatchDeleteOpen(false);
   }, [viewScopeKey]);
 
-  const clearSelection = useCallback(() => {
-    setRawSelectedIds(new Set());
-    selectionAnchorRef.current = { id: null, action: 'select' };
+  const handleEnterSelectionMode = useCallback(() => {
+    setOpenSortScopes(new Set());
   }, []);
-
-  const exitSelectionMode = useCallback(() => {
-    setSelectionMode(false);
-    setRawSelectedIds(new Set());
-    selectionAnchorRef.current = { id: null, action: 'select' };
+  const handleExitSelectionMode = useCallback(() => {
     setBatchMoveOpen(false);
     setBatchDeleteOpen(false);
   }, []);
-
-  const overBatchLimit = selectedIds.size > BOOKMARK_BATCH_MAX_IDS;
-  const wasOverBatchLimitRef = useRef(false);
-  useEffect(() => {
-    if (overBatchLimit && !wasOverBatchLimitRef.current) {
-      pushToast(
-        `已选 ${selectedIds.size} 项，单次批量操作最多支持 ${BOOKMARK_BATCH_MAX_IDS} 项，请取消部分选择后再提交`,
-        'info',
-      );
-    }
-    wasOverBatchLimitRef.current = overBatchLimit;
-  }, [overBatchLimit, selectedIds.size]);
-
-  const toggleSelectionMode = useCallback(() => {
-    setSelectionMode((prev) => {
-      if (prev) {
-        setRawSelectedIds(new Set());
-        selectionAnchorRef.current = { id: null, action: 'select' };
-        setBatchMoveOpen(false);
-        setBatchDeleteOpen(false);
-        return false;
-      }
-      setOpenSortScopes(new Set());
-      return true;
-    });
+  const handleSelectionOverLimit = useCallback((selectedCount: number, maxLimit: number) => {
+    pushToast(
+      `已选 ${selectedCount} 项，单次批量操作最多支持 ${maxLimit} 项，请取消部分选择后再提交`,
+      'info',
+    );
   }, []);
 
-  const toggleSortScope = useCallback((scopeKey: string) => {
-    setOpenSortScopes((prev) => {
-      const next = new Set(prev);
-      if (next.has(scopeKey)) {
-        next.delete(scopeKey);
-      } else {
-        next.add(scopeKey);
-        setSelectionMode(false);
-        setRawSelectedIds(new Set());
-        selectionAnchorRef.current = { id: null, action: 'select' };
-        setBatchMoveOpen(false);
-        setBatchDeleteOpen(false);
-      }
-      return next;
-    });
-  }, []);
+  const {
+    selectionMode,
+    selectedIds,
+    selectedBookmarks,
+    selectionControl,
+    clearSelection,
+    exitSelectionMode,
+  } = useBookmarkSelection({
+    authed: auth.authed,
+    viewScopeKey,
+    searchQuery: deferredQuery,
+    visibleBookmarks: visibleBookmarksInOrder,
+    onEnterSelectionMode: handleEnterSelectionMode,
+    onExitSelectionMode: handleExitSelectionMode,
+    onOverLimit: handleSelectionOverLimit,
+  });
 
-  const toggleSelectItem = useCallback(
-    (id: number, shiftKey: boolean) => {
-      setRawSelectedIds((prev) => {
-        const next = new Set<number>();
-        for (const existing of prev) {
-          if (visibleBookmarkIdSet.has(existing)) next.add(existing);
-        }
-
-        if (shiftKey && selectionAnchorRef.current.id !== null) {
-          const anchorIdx = visibleBookmarkIds.indexOf(selectionAnchorRef.current.id);
-          const targetIdx = visibleBookmarkIds.indexOf(id);
-          if (anchorIdx !== -1 && targetIdx !== -1) {
-            const start = Math.min(anchorIdx, targetIdx);
-            const end = Math.max(anchorIdx, targetIdx);
-            const rangeAction = selectionAnchorRef.current.action;
-            for (let idx = start; idx <= end; idx += 1) {
-              const rangeId = visibleBookmarkIds[idx]!;
-              if (rangeAction === 'select') next.add(rangeId);
-              else next.delete(rangeId);
-            }
-            selectionAnchorRef.current = { id, action: rangeAction };
-            return next;
-          }
-        }
-
-        if (next.has(id)) {
-          next.delete(id);
-          selectionAnchorRef.current = { id, action: 'deselect' };
+  const toggleSortScope = useCallback(
+    (scopeKey: string) => {
+      setOpenSortScopes((prev) => {
+        const next = new Set(prev);
+        if (next.has(scopeKey)) {
+          next.delete(scopeKey);
         } else {
-          next.add(id);
-          selectionAnchorRef.current = { id, action: 'select' };
+          next.add(scopeKey);
+          exitSelectionMode();
         }
         return next;
       });
     },
-    [visibleBookmarkIds, visibleBookmarkIdSet],
+    [exitSelectionMode],
   );
 
-  const toggleSelectScope = useCallback(
-    (ids: readonly number[]) => {
-      if (ids.length === 0) return;
-      setRawSelectedIds((prev) => {
-        const next = new Set<number>();
-        for (const existing of prev) {
-          if (visibleBookmarkIdSet.has(existing)) next.add(existing);
-        }
-        const allSelected = ids.every((id) => next.has(id));
-        if (allSelected) {
-          for (const id of ids) next.delete(id);
-        } else {
-          for (const id of ids) next.add(id);
-        }
-        selectionAnchorRef.current = { id: null, action: 'select' };
-        return next;
-      });
-    },
-    [visibleBookmarkIdSet],
-  );
-
-  const selectionControl: BookmarkSelectionControl | undefined = useMemo(
-    () =>
-      auth.authed
-        ? {
-            active: selectionMode,
-            selectedIds,
-            onToggleMode: toggleSelectionMode,
-            onToggleItem: toggleSelectItem,
-            onToggleScope: toggleSelectScope,
-          }
-        : undefined,
-    [
-      auth.authed,
-      selectionMode,
-      selectedIds,
-      toggleSelectionMode,
-      toggleSelectItem,
-      toggleSelectScope,
-    ],
+  const commonNav: CommonNavState = useMemo(
+    () => ({
+      visible: commonVisible,
+      count: pinnedBookmarks.length,
+      active: isCommonView,
+    }),
+    [commonVisible, pinnedBookmarks.length, isCommonView],
   );
 
   const serverDensity: ViewDensity =
@@ -512,16 +406,13 @@ function NavigationSurface() {
           }
         })
         .catch((caught: unknown) => {
-          if (
-            (caught instanceof DOMException || caught instanceof Error) &&
-            caught.name === 'AbortError'
-          ) {
+          if (isAbortError(caught)) {
             if (viewModeSeqByScopeRef.current.get(scopeKey) === seq) {
               viewModeBaselineByScopeRef.current.delete(scopeKey);
             }
             return;
           }
-          if (caught instanceof ApiError && caught.status === 401) {
+          if (isUnauthorizedError(caught)) {
             viewModeBaselineByScopeRef.current.delete(scopeKey);
             unauthorized();
             return;
@@ -694,6 +585,9 @@ function NavigationSurface() {
     onContentChange() {
       snapshot.refresh();
     },
+    onStaleState() {
+      snapshot.refresh();
+    },
     onError(message) {
       if (alive.current) pushToast(message, 'error');
     },
@@ -707,12 +601,8 @@ function NavigationSurface() {
     if (!alive.current || !result) return;
     setBatchMoveOpen(false);
     clearSelection();
-    const parts: string[] = [];
-    if (result.affected > 0) parts.push(`已移动 ${result.affected} 条书签`);
-    if (result.skippedConflicts > 0) parts.push(`跳过 ${result.skippedConflicts} 条重复网址`);
-    if (result.skippedMissing > 0) parts.push(`${result.skippedMissing} 条已不存在`);
-    const summary = parts.length > 0 ? parts.join('，') : '所选书签均已在目标分类中';
-    pushToast(summary, result.affected > 0 ? 'success' : 'info');
+    const toast = formatBatchMoveToast(result);
+    pushToast(toast.message, toast.kind);
   }
 
   async function submitBatchVisibility(visibility: 'public' | 'private') {
@@ -721,19 +611,8 @@ function NavigationSurface() {
     const result = await batch.setVisibility(ids, visibility);
     if (!alive.current || !result) return;
     clearSelection();
-    if (result.affected === 0) {
-      pushToast('所选书签已不存在', 'info');
-      return;
-    }
-    const label = visibility === 'public' ? '公开' : '私有';
-    const parts = [`已将 ${result.affected} 条书签设为${label}`];
-    if (visibility === 'public' && result.inheritedPrivateCount > 0) {
-      parts.push(`其中 ${result.inheritedPrivateCount} 条因所属私有分类仍对外保持私有`);
-    }
-    if (result.skippedMissing > 0) {
-      parts.push(`跳过 ${result.skippedMissing} 条已不存在的书签`);
-    }
-    pushToast(parts.join('，'), 'success');
+    const toast = formatBatchVisibilityToast(result, visibility);
+    pushToast(toast.message, toast.kind);
   }
 
   async function submitBatchPin() {
@@ -742,13 +621,8 @@ function NavigationSurface() {
     const result = await batch.pin(ids);
     if (!alive.current || !result) return;
     clearSelection();
-    const parts: string[] = [];
-    if (result.affected > 0) parts.push(`已将 ${result.affected} 条书签加入常用`);
-    if (result.skippedAlreadyPinned > 0)
-      parts.push(`跳过 ${result.skippedAlreadyPinned} 条已在常用中`);
-    if (result.skippedMissing > 0) parts.push(`${result.skippedMissing} 条已不存在`);
-    const summary = parts.length > 0 ? parts.join('，') : '所选书签均已在常用中';
-    pushToast(summary, result.affected > 0 ? 'success' : 'info');
+    const toast = formatBatchPinToast(result);
+    pushToast(toast.message, toast.kind);
   }
 
   async function submitBatchUnpin() {
@@ -757,12 +631,8 @@ function NavigationSurface() {
     const result = await batch.unpin(ids);
     if (!alive.current || !result) return;
     clearSelection();
-    const parts: string[] = [];
-    if (result.affected > 0) parts.push(`已将 ${result.affected} 条书签移出常用`);
-    if (result.skippedNotPinned > 0) parts.push(`跳过 ${result.skippedNotPinned} 条未在常用中`);
-    if (result.skippedMissing > 0) parts.push(`${result.skippedMissing} 条已不存在`);
-    const summary = parts.length > 0 ? parts.join('，') : '所选书签均未在常用中';
-    pushToast(summary, result.affected > 0 ? 'success' : 'info');
+    const toast = formatBatchUnpinToast(result);
+    pushToast(toast.message, toast.kind);
   }
 
   async function confirmBatchDelete() {
@@ -772,16 +642,8 @@ function NavigationSurface() {
     if (!alive.current || !result) return;
     setBatchDeleteOpen(false);
     clearSelection();
-    if (result.affected > 0 && result.skippedMissing > 0) {
-      pushToast(
-        `已删除 ${result.affected} 条书签，跳过 ${result.skippedMissing} 条已不存在的书签`,
-        'success',
-      );
-    } else if (result.affected > 0) {
-      pushToast(`已删除 ${result.affected} 条书签`, 'success');
-    } else {
-      pushToast('所选书签已不存在', 'info');
-    }
+    const toast = formatBatchDeleteToast(result);
+    pushToast(toast.message, toast.kind);
   }
 
   const categoryMutations = useCategoryMutations({
@@ -1189,9 +1051,7 @@ function NavigationSurface() {
             <CategoryNavTree
               roots={roots}
               totals={totals}
-              showCommon={commonVisible}
-              commonCount={pinnedBookmarks.length}
-              commonActive={isCommonView}
+              commonNav={commonNav}
               uncategorizedActive={isUncategorizedView}
               activeRoot={browse.activeRoot}
               defaultLandingSlug={defaultLandingSlug}
@@ -1597,9 +1457,7 @@ function NavigationSurface() {
             siteTitle={siteTitle}
             roots={roots}
             totals={totals}
-            showCommon={commonVisible}
-            commonCount={pinnedBookmarks.length}
-            commonActive={isCommonView}
+            commonNav={commonNav}
             uncategorizedActive={isUncategorizedView}
             activeRoot={browse.activeRoot}
             defaultLandingSlug={defaultLandingSlug}
@@ -1682,7 +1540,7 @@ function NavigationSurface() {
 
       {auth.authed ? (
         <BookmarkBatchMoveDialog
-          open={batchMoveOpen}
+          open={Boolean(auth.authed && batchMoveOpen && selectionMode && selectedIds.size > 0)}
           selectedBookmarks={selectedBookmarks}
           categories={visibleCategories}
           busy={batch.busy}

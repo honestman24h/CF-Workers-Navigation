@@ -251,6 +251,7 @@ export function setSnapshotVisibilityDefaults(defaults: VisibilityDefaults | nul
 export function applySnapshotBookmarksOrder(categoryId: number | null, orderedIds: number[]) {
   const current = state.data;
   if (!current) return;
+  cancelStaleRefresh();
   const orderRank = new Map(orderedIds.map((id, index) => [id, index]));
   const nextBookmarks = current.bookmarks.map((item) => {
     if (item.categoryId !== categoryId) return item;
@@ -265,7 +266,7 @@ export function applySnapshotBookmarksOrder(categoryId: number | null, orderedId
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.id - b.id;
   });
-  setState({ data: { ...current, bookmarks: nextBookmarks } });
+  setState({ refreshing: false, data: { ...current, bookmarks: nextBookmarks } });
 }
 
 /** 原地乐观更新整站快照内「常用」置顶书签顺序（绝不改动原分类内的 sortOrder）。 */
@@ -286,6 +287,7 @@ export function applySnapshotPinnedBookmarksOrder(orderedIds: number[]) {
 export function applySnapshotCategoriesOrder(parentId: number | null, orderedIds: number[]) {
   const current = state.data;
   if (!current) return;
+  cancelStaleRefresh();
   const orderRank = new Map(orderedIds.map((id, index) => [id, index]));
   const nextCategories = current.categories.map((item) => {
     if (item.parentId !== parentId) return item;
@@ -296,7 +298,7 @@ export function applySnapshotCategoriesOrder(parentId: number | null, orderedIds
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.id - b.id;
   });
-  setState({ data: { ...current, categories: nextCategories } });
+  setState({ refreshing: false, data: { ...current, categories: nextCategories } });
 }
 
 function cancelStaleRefresh() {

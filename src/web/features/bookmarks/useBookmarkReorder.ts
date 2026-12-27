@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isUnauthorizedError } from '@/api/errors';
 
 export type BookmarkReorderOptions = {
   /** 当前列表条目序列，用于捕获每次提交前的精确回滚基线。 */
@@ -20,20 +21,6 @@ export type BookmarkReorderOptions = {
   /** 非 Error 异常时的默认错误提示文案。 */
   fallbackErrorMessage?: string;
 };
-
-function isUnauthorizedError(error: unknown): boolean {
-  return (
-    (error instanceof ApiError && error.status === 401) ||
-    (typeof error === 'object' &&
-      error !== null &&
-      'status' in error &&
-      (error as { status?: unknown }).status === 401)
-  );
-}
-
-function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
-}
 
 /**
  * 前后台共享的书签乐观重排协调 Hook（零 UI 外观依赖）：

@@ -37,6 +37,17 @@ type BatchMoveRow = {
   url_normalized: string;
 };
 
+function matchErrorChain(error: unknown, needle: string): boolean {
+  let cause: unknown = error;
+  const seen = new Set<unknown>();
+  while (cause instanceof Error && !seen.has(cause)) {
+    seen.add(cause);
+    if (cause.message.includes(needle)) return true;
+    cause = cause.cause;
+  }
+  return false;
+}
+
 function normalizeBatchIds(ids: readonly number[]): number[] {
   const unique = [...new Set(ids)];
   if (unique.length === 0) {
@@ -87,60 +98,69 @@ async function batchMoveBookmarks(
   uniqueIds: readonly number[],
   targetCategoryId: number | null,
 ): Promise<BookmarkBatchMoveResponse> {
-  const targetCategoryVisibility =
-    targetCategoryId !== null
-      ? await getCategoryEffectiveVisibility(db, targetCategoryId)
-      : ('public' as Visibility);
-
   const targetScope =
     targetCategoryId === null
       ? isNull(bookmarks.categoryId)
       : eq(bookmarks.categoryId, targetCategoryId);
 
-  const [rowsById, existingTargetUrls, orderRows] = await Promise.all([
-    loadBookmarksForMove(db, uniqueIds),
-    db.select({ urlNormalized: bookmarks.urlNormalized }).from(bookmarks).where(targetScope),
-    db.all<{ next_order: number }>(sql`
-      SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
-      FROM bookmarks
-      WHERE ${targetCategoryId === null ? sql`category_id IS NULL` : sql`category_id = ${targetCategoryId}`}
-    `),
-  ]);
+  const maxAttempts = 2;
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const targetCategoryVisibility =
+      targetCategoryId !== null
+        ? await getCategoryEffectiveVisibility(db, targetCategoryId)
+        : ('public' as Visibility);
 
-  const occupiedUrls = new Set(existingTargetUrls.map((row) => row.urlNormalized));
-  let nextSortOrder = Number(orderRows[0]?.next_order ?? 0);
-  let skippedMissing = 0;
-  let skippedConflicts = 0;
-  const planned: Array<{ id: number; visibility: Visibility; sortOrder: number }> = [];
+    const [rowsById, existingTargetUrls, orderRows] = await Promise.all([
+      loadBookmarksForMove(db, uniqueIds),
+      db.select({ urlNormalized: bookmarks.urlNormalized }).from(bookmarks).where(targetScope),
+      db.all<{ next_order: number }>(sql`
+        SELECT COALESCE(MAX(sort_order), -1) + 1 AS next_order
+        FROM bookmarks
+        WHERE ${targetCategoryId === null ? sql`category_id IS NULL` : sql`category_id = ${targetCategoryId}`}
+      `),
+    ]);
 
-  for (const id of uniqueIds) {
-    const row = rowsById.get(id);
-    if (!row) {
-      skippedMissing += 1;
-      continue;
-    }
-    if (row.category_id === targetCategoryId) {
-      continue;
-    }
-    if (occupiedUrls.has(row.url_normalized)) {
-      skippedConflicts += 1;
-      continue;
-    }
-    occupiedUrls.add(row.url_normalized);
-    const nextVisibility = solidifyVisibility({
-      currentVisibility: row.visibility,
-      sourceEffectiveVisibility: row.effective_visibility,
-      targetParentEffectiveVisibility: targetCategoryVisibility,
-    });
-    planned.push({
-      id: row.id,
-      visibility: nextVisibility,
-      sortOrder: nextSortOrder,
-    });
-    nextSortOrder += 1;
-  }
+    const occupiedUrls = new Set(existingTargetUrls.map((row) => row.urlNormalized));
+    let nextSortOrder = Number(orderRows[0]?.next_order ?? 0);
+    let skippedMissing = 0;
+    let skippedConflicts = 0;
+    const planned: Array<{ id: number; visibility: Visibility; sortOrder: number }> = [];
 
-  if (planned.length > 0) {
+    for (const id of uniqueIds) {
+      const row = rowsById.get(id);
+      if (!row) {
+        skippedMissing += 1;
+        continue;
+      }
+      if (row.category_id === targetCategoryId) {
+        continue;
+      }
+      if (occupiedUrls.has(row.url_normalized)) {
+        skippedConflicts += 1;
+        continue;
+      }
+      occupiedUrls.add(row.url_normalized);
+      const nextVisibility = solidifyVisibility({
+        currentVisibility: row.visibility,
+        sourceEffectiveVisibility: row.effective_visibility,
+        targetParentEffectiveVisibility: targetCategoryVisibility,
+      });
+      planned.push({
+        id: row.id,
+        visibility: nextVisibility,
+        sortOrder: nextSortOrder,
+      });
+      nextSortOrder += 1;
+    }
+
+    if (planned.length === 0) {
+      return {
+        affected: 0,
+        skippedConflicts,
+        skippedMissing,
+      };
+    }
+
     const statements = [];
     for (let start = 0; start < planned.length; start += MOVE_CHUNK_SIZE) {
       const chunk = planned.slice(start, start + MOVE_CHUNK_SIZE);
@@ -156,17 +176,32 @@ async function batchMoveBookmarks(
             sortOrder: sql`CASE ${bookmarks.id} ${sql.join(sortOrderCases, sql` `)} END`,
             updatedAt: sql`CURRENT_TIMESTAMP`,
           })
-          .where(inArray(bookmarks.id, chunkIds)),
+          .where(inArray(bookmarks.id, chunkIds))
+          .returning({ id: bookmarks.id }),
       );
     }
-    await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+
+    try {
+      const results = await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+      const affected = results.reduce((sum, rows) => sum + rows.length, 0);
+      return {
+        affected,
+        skippedConflicts,
+        skippedMissing: skippedMissing + (planned.length - affected),
+      };
+    } catch (error) {
+      if (matchErrorChain(error, 'UNIQUE constraint failed')) {
+        if (attempt + 1 < maxAttempts) continue;
+        throw new ServiceError(409, 'conflict', '目标分类中存在并发新增的重复网址，请刷新后重试');
+      }
+      if (targetCategoryId !== null && matchErrorChain(error, 'FOREIGN KEY constraint failed')) {
+        throw new ServiceError(404, 'not_found', '分类不存在');
+      }
+      throw error;
+    }
   }
 
-  return {
-    affected: planned.length,
-    skippedConflicts,
-    skippedMissing,
-  };
+  throw new ServiceError(409, 'conflict', '目标分类中存在并发新增的重复网址，请刷新后重试');
 }
 
 type BatchVisibilityRow = {
@@ -298,6 +333,7 @@ async function batchPinBookmarks(
     nextPinnedOrder += 1;
   }
 
+  let affected = 0;
   if (planned.length > 0) {
     const statements = [];
     for (let start = 0; start < planned.length; start += PIN_CHUNK_SIZE) {
@@ -312,14 +348,26 @@ async function batchPinBookmarks(
             pinnedOrder: sql`CASE ${bookmarks.id} ${sql.join(cases, sql` `)} END`,
             updatedAt: sql`CURRENT_TIMESTAMP`,
           })
-          .where(and(inArray(bookmarks.id, chunkIds), eq(bookmarks.pinned, false))),
+          .where(and(inArray(bookmarks.id, chunkIds), eq(bookmarks.pinned, false)))
+          .returning({ id: bookmarks.id }),
       );
     }
-    await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+    const results = await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+    const updatedIds = new Set(results.flatMap((rows) => rows.map((row) => row.id)));
+    affected = updatedIds.size;
+
+    const missedIds = planned.filter((item) => !updatedIds.has(item.id)).map((item) => item.id);
+    if (missedIds.length > 0) {
+      const latestStates = await loadBookmarksPinState(db, missedIds);
+      for (const id of missedIds) {
+        if (latestStates.get(id) === true) skippedAlreadyPinned += 1;
+        else skippedMissing += 1;
+      }
+    }
   }
 
   return {
-    affected: planned.length,
+    affected,
     skippedAlreadyPinned,
     skippedMissing,
   };
@@ -347,6 +395,7 @@ async function batchUnpinBookmarks(
     toUnpin.push(id);
   }
 
+  let affected = 0;
   if (toUnpin.length > 0) {
     const statements = [];
     for (let start = 0; start < toUnpin.length; start += ID_CHUNK_SIZE) {
@@ -359,14 +408,26 @@ async function batchUnpinBookmarks(
             pinnedOrder: null,
             updatedAt: sql`CURRENT_TIMESTAMP`,
           })
-          .where(and(inArray(bookmarks.id, chunk), eq(bookmarks.pinned, true))),
+          .where(and(inArray(bookmarks.id, chunk), eq(bookmarks.pinned, true)))
+          .returning({ id: bookmarks.id }),
       );
     }
-    await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+    const results = await db.batch(statements as [(typeof statements)[0], ...typeof statements]);
+    const updatedIds = new Set(results.flatMap((rows) => rows.map((row) => row.id)));
+    affected = updatedIds.size;
+
+    const missedIds = toUnpin.filter((id) => !updatedIds.has(id));
+    if (missedIds.length > 0) {
+      const latestStates = await loadBookmarksPinState(db, missedIds);
+      for (const id of missedIds) {
+        if (latestStates.get(id) === false) skippedNotPinned += 1;
+        else skippedMissing += 1;
+      }
+    }
   }
 
   return {
-    affected: toUnpin.length,
+    affected,
     skippedNotPinned,
     skippedMissing,
   };

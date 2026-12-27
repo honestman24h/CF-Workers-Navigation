@@ -4,8 +4,7 @@ import type { Db } from '../types';
 
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
-import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '../../shared/api/types';
-import { CATEGORY_DEPTH_MESSAGE } from '../../shared/category-rules';
+import { CATEGORY_DEPTH_MESSAGE, isReservedCategorySlug } from '../../shared/category-rules';
 import { normalizeViewDensity } from '../../shared/theme';
 import { categories } from '../schema';
 import { getDefaultVisibility } from '../settings';
@@ -56,10 +55,6 @@ export type CategoryWrite = {
   icon?: string | null;
   viewMode?: ViewDensity;
 };
-
-function isReservedCategorySlug(slug: string): boolean {
-  return slug === UNCATEGORIZED_SLUG || slug === COMMON_SLUG;
-}
 
 function assertReservedSlug(slug: string): void {
   if (isReservedCategorySlug(slug)) {
