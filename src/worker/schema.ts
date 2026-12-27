@@ -8,7 +8,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
 
-// parent_id 的两层约束与 system_key 保护由迁移触发器维护；同父级名称唯一，跨目录允许同名。
+// parent_id 的两层约束由迁移触发器维护；同父级名称唯一，跨父级允许同名。
 export const categories = sqliteTable(
   'categories',
   {
@@ -19,7 +19,6 @@ export const categories = sqliteTable(
     name: text('name').notNull(),
     slug: text('slug').notNull(),
     nameKey: text('name_key').notNull().default(''),
-    systemKey: text('system_key', { enum: ['common'] }),
     icon: text('icon'),
     viewMode: text('view_mode', { enum: ['comfortable', 'compact'] })
       .notNull()
@@ -37,9 +36,6 @@ export const categories = sqliteTable(
   },
   (table) => [
     uniqueIndex('categories_slug_idx').on(table.slug),
-    uniqueIndex('categories_system_key_idx')
-      .on(table.systemKey)
-      .where(sql`${table.systemKey} IS NOT NULL`),
     uniqueIndex('categories_root_name_key_idx')
       .on(table.nameKey)
       .where(sql`${table.parentId} IS NULL`),

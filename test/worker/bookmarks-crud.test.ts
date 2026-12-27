@@ -196,57 +196,6 @@ describe('bookmarks CRUD, dedupe and reorder', () => {
     expect(afterUncat).toEqual([u3.id, u1.id, u2.id]);
   });
 
-  it('supports adding an independent copy into 常用 with solidified visibility and removing only the copy', async () => {
-    const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.systemKey === 'common')!;
-    const privateCat = await createCategory({ name: '内部系统', visibility: 'private' });
-
-    const original = await createBookmark({
-      title: '内网面板',
-      url: 'https://internal-panel.example.com',
-      description: '仅管理员可见',
-      categoryId: privateCat.id,
-      visibility: 'public',
-    });
-    expect(original.effectiveVisibility).toBe('private');
-
-    // Add to 常用 using original.effectiveVisibility so private content never leaks
-    const copy = await createBookmark({
-      title: original.title,
-      url: original.url,
-      description: original.description,
-      iconUrl: original.iconUrl,
-      categoryId: common.id,
-      visibility: original.effectiveVisibility,
-    });
-    expect(copy.categoryId).toBe(common.id);
-    expect(copy.visibility).toBe('private');
-    expect(copy.effectiveVisibility).toBe('private');
-
-    // Guest cannot see either copy
-    expect((await getSnapshot()).bookmarks).toEqual([]);
-
-    // Adding the same URL again into 常用 is rejected with 409
-    const duplicateInCommon = await apiFetch('/bookmarks', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: JSON.stringify({
-        title: original.title,
-        url: 'https://INTERNAL-PANEL.example.com/',
-        categoryId: common.id,
-        visibility: 'private',
-      }),
-    });
-    expect(duplicateInCommon.status).toBe(409);
-
-    // Removing the copy in 常用 leaves the original bookmark untouched
-    expect(
-      (await apiFetch(`/bookmarks/${copy.id}`, { method: 'DELETE', headers: adminHeaders })).status,
-    ).toBe(204);
-    const after = await getSnapshot(adminHeaders);
-    expect(after.bookmarks.map((b) => b.id)).toEqual([original.id]);
-  });
-
   it('supports entity-level pinned creation, toggle, stable pinnedOrder on edits, and independent pinning for duplicate URLs across categories', async () => {
     const catA = await createCategory({ name: 'Frontend', visibility: 'public' });
     const catB = await createCategory({ name: 'Backend', visibility: 'public' });

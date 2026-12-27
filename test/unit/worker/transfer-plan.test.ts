@@ -190,25 +190,16 @@ describe('planTransferImport', () => {
     expect(noSettingsPlan.categoryWaves.flat()[0]?.sortOrder).toBe(5);
   });
 
-  it('maps systemKey=common to existing common category even when renamed and allows same-name subcategories under different parents', () => {
+  it('converts legacy v2 system common category into pinned references, deduplicates against existing/new bookmarks, solidifies common-only privacy and backfills commonViewMode', () => {
     const snapshot = emptySnapshot({
       categories: [
-        {
-          id: 1,
-          slug: 'pinned',
-          nameKey: '快捷入口',
-          systemKey: 'common',
-          parentId: null,
-          visibility: 'public',
-          sortOrder: 0,
-        },
         {
           id: 2,
           slug: 'frontend',
           nameKey: 'frontend',
           parentId: null,
           visibility: 'public',
-          sortOrder: 1,
+          sortOrder: 0,
         },
         {
           id: 3,
@@ -219,6 +210,27 @@ describe('planTransferImport', () => {
           sortOrder: 0,
         },
       ],
+      matchedBookmarks: [
+        {
+          id: 10,
+          categoryId: 3,
+          url: 'https://existing.example.com',
+          urlNormalized: 'https://existing.example.com/',
+          visibility: 'public',
+          pinned: false,
+          pinnedOrder: null,
+        },
+        {
+          id: 20,
+          categoryId: 2,
+          url: 'https://existing.example.com/',
+          urlNormalized: 'https://existing.example.com/',
+          visibility: 'public',
+          pinned: false,
+          pinnedOrder: null,
+        },
+      ],
+      bookmarkMaxOrders: [{ categoryId: null, maxOrder: 4 }],
     });
 
     const plan = planTransferImport(
@@ -229,25 +241,43 @@ describe('planTransferImport', () => {
         exportedAt: '2026-01-01T00:00:00Z',
         categories: [
           {
-            name: '常用',
-            slug: 'common',
+            name: '快捷入口',
+            slug: 'pinned-old',
             parentSlug: null,
-            visibility: 'public',
-            systemKey: 'common',
+            visibility: 'private',
+            viewMode: 'compact',
+            legacyCommon: true,
           },
           { name: 'Backend', slug: 'backend', parentSlug: null, visibility: 'public' },
           { name: 'Tools', slug: 'tools', parentSlug: 'backend', visibility: 'public' },
         ],
         bookmarks: [
+          // Legacy common bookmarks with explicit sortOrder
           {
-            title: 'Fav',
-            url: 'https://fav.example.com',
-            categorySlug: 'common',
+            title: 'Only In Common Public',
+            url: 'https://only-common.example.com',
+            categorySlug: 'pinned-old',
             visibility: 'public',
+            sortOrder: 0,
           },
           {
-            title: 'BE Tool',
+            title: 'Existing Dup Copy',
+            url: 'https://existing.example.com',
+            categorySlug: 'pinned-old',
+            visibility: 'public',
+            sortOrder: 1,
+          },
+          {
+            title: 'BE Tool Copy',
             url: 'https://be-tool.example.com',
+            categorySlug: 'pinned-old',
+            visibility: 'public',
+            sortOrder: 2,
+          },
+          // Regular bookmark in backup
+          {
+            title: 'BE Tool',
+            url: 'https://be-tool.example.com/',
             categorySlug: 'tools',
             visibility: 'public',
           },
@@ -257,21 +287,36 @@ describe('planTransferImport', () => {
     );
 
     const created = plan.categoryWaves.flat();
-    // Should NOT recreate 'common', should create 'backend' and 'backend/Tools' with non-colliding slug
+    // Must NOT create the legacy common category; must create 'Backend' and 'Backend/Tools'
     expect(created.map((c) => c.name)).toEqual(['Backend', 'Tools']);
     const beTools = created.find((c) => c.name === 'Tools')!;
     expect(beTools.parentRef).toEqual({ kind: 'new', slug: 'backend' });
     expect(beTools.slug).not.toBe('tools');
     expect(beTools.nameKey).toBe('tools');
 
-    expect(plan.bookmarkInserts.find((b) => b.title === 'Fav')?.categoryRef).toEqual({
-      kind: 'existing',
-      id: 1,
+    // Backfilled commonViewMode into settingsUpdate when settings did not declare it
+    expect(plan.settingsUpdate).toEqual({ commonViewMode: 'compact' });
+    expect(plan.summary.settingsUpdated).toBe(true);
+
+    // 1. Common-only item moved to uncategorized with solidified privacy and non-colliding sortOrder (max=4 -> 5)
+    expect(plan.bookmarkInserts.find((b) => b.title === 'Only In Common Public')).toMatchObject({
+      categoryRef: null,
+      visibility: 'private',
+      sortOrder: 5,
+      pinned: true,
+      pinnedOrder: 0,
     });
-    expect(plan.bookmarkInserts.find((b) => b.title === 'BE Tool')?.categoryRef).toEqual({
-      kind: 'new',
-      slug: beTools.slug,
+
+    // 2. Existing URL matched earliest existing bookmark (id=10, not id=20)
+    expect(plan.bookmarkPinUpdates).toEqual([{ id: 10, pinned: true, pinnedOrder: 1 }]);
+
+    // 3. New regular bookmark matched and pinned in place with order 2 (no duplicate created in uncategorized)
+    expect(plan.bookmarkInserts.find((b) => b.title === 'BE Tool')).toMatchObject({
+      categoryRef: { kind: 'new', slug: beTools.slug },
+      pinned: true,
+      pinnedOrder: 2,
     });
+    expect(plan.bookmarkInserts).toHaveLength(2);
   });
 
   it('solidifies bookmark privacy when a deep category under a DB-only private parent flattens into an existing public sibling', () => {
@@ -360,25 +405,11 @@ describe('planTransferImport', () => {
     expect(plan.categoryWaves[1][0].parentRef).toEqual({ kind: 'new', slug: 'orphan-root' });
   });
 
-  it('promotes legacy backup children under common to root with solidified privacy and restores common viewMode', () => {
-    const snapshot = emptySnapshot({
-      categories: [
-        {
-          id: 1,
-          slug: 'common',
-          nameKey: '常用',
-          systemKey: 'common',
-          parentId: null,
-          visibility: 'private',
-          sortOrder: 0,
-        },
-      ],
-    });
-
+  it('promotes legacy backup children under top-level slug=common to root with solidified privacy and backfills commonViewMode without overriding explicit settings', () => {
     const plan = planTransferImport(
-      snapshot,
+      emptySnapshot(),
       {
-        version: 2,
+        version: 1,
         sourceFormat: 'json',
         exportedAt: '2026-01-01T00:00:00Z',
         categories: [
@@ -386,9 +417,8 @@ describe('planTransferImport', () => {
             name: '常用',
             slug: 'common',
             parentSlug: null,
-            visibility: 'public',
+            visibility: 'private',
             viewMode: 'compact',
-            systemKey: 'common',
           },
           {
             name: 'AI',
@@ -403,35 +433,50 @@ describe('planTransferImport', () => {
       'skip',
     );
 
-    expect(plan.categoryViewModeUpdates).toEqual([{ id: 1, viewMode: 'compact' }]);
+    expect(plan.settingsUpdate).toEqual({ commonViewMode: 'compact' });
     expect(plan.summary.categoriesFlattened).toBe(1);
-    const createdAi = plan.categoryWaves.flat().find((c) => c.slug === 'ai');
-    expect(createdAi).toMatchObject({
+    expect(plan.categoryWaves.flat().map((c) => c.slug)).toEqual(['ai']);
+    expect(plan.categoryWaves.flat()[0]).toMatchObject({
       parentRef: null,
       visibility: 'private',
       viewMode: 'compact',
     });
+
+    // Explicit settings.commonViewMode is NOT overwritten by legacy common category's viewMode
+    const explicitSettingsPlan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        settings: { commonViewMode: 'comfortable' },
+        categories: [
+          {
+            name: '常用',
+            slug: 'common',
+            parentSlug: null,
+            visibility: 'public',
+            viewMode: 'compact',
+            legacyCommon: true,
+          },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+    expect(explicitSettingsPlan.settingsUpdate).toEqual({ commonViewMode: 'comfortable' });
   });
 
   it('solidifies bookmark privacy and preserves existing root viewMode when a legacy child under private common merges into an existing public root', () => {
     const snapshot = emptySnapshot({
       categories: [
         {
-          id: 1,
-          slug: 'common',
-          nameKey: '常用',
-          systemKey: 'common',
-          parentId: null,
-          visibility: 'private',
-          sortOrder: 0,
-        },
-        {
           id: 2,
           slug: 'ai',
           nameKey: 'ai',
           parentId: null,
           visibility: 'public',
-          sortOrder: 1,
+          sortOrder: 0,
         },
       ],
     });
@@ -447,8 +492,8 @@ describe('planTransferImport', () => {
             name: '常用',
             slug: 'common',
             parentSlug: null,
-            visibility: 'public',
-            systemKey: 'common',
+            visibility: 'private',
+            legacyCommon: true,
           },
           {
             name: 'AI',
@@ -474,6 +519,188 @@ describe('planTransferImport', () => {
     expect(plan.bookmarkInserts[0]).toMatchObject({
       categoryRef: { kind: 'existing', id: 2 },
       visibility: 'private',
+    });
+  });
+
+  it('restores v3 pinned state and pinnedOrder on create and update, and appends after existing maxPinnedOrder', () => {
+    // 1. Empty DB v3 restore keeps explicit pinnedOrder
+    const freshPlan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 3,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        settings: { commonViewMode: 'compact' },
+        categories: [{ name: 'Dev', slug: 'dev', parentSlug: null, visibility: 'public' }],
+        bookmarks: [
+          {
+            title: 'Second Pinned',
+            url: 'https://second.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 2,
+          },
+          {
+            title: 'First Pinned',
+            url: 'https://first.example.com',
+            categorySlug: null,
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 0,
+          },
+          {
+            title: 'Normal',
+            url: 'https://normal.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+          },
+        ],
+      },
+      'skip',
+    );
+
+    expect(freshPlan.settingsUpdate).toEqual({ commonViewMode: 'compact' });
+    expect(freshPlan.bookmarkInserts.find((b) => b.title === 'First Pinned')).toMatchObject({
+      pinned: true,
+      pinnedOrder: 0,
+    });
+    expect(freshPlan.bookmarkInserts.find((b) => b.title === 'Second Pinned')).toMatchObject({
+      pinned: true,
+      pinnedOrder: 2,
+    });
+    expect(freshPlan.bookmarkInserts.find((b) => b.title === 'Normal')).toMatchObject({
+      pinned: false,
+      pinnedOrder: null,
+    });
+
+    // 2. Non-empty DB with maxPinnedOrder=5 appends new pinned items preserving relative order, and update strategy syncs explicit pinned while keeping omitted pinned unchanged
+    const existingPlan = planTransferImport(
+      emptySnapshot({
+        categories: [
+          {
+            id: 1,
+            slug: 'dev',
+            nameKey: 'dev',
+            parentId: null,
+            visibility: 'public',
+            sortOrder: 0,
+          },
+        ],
+        matchedBookmarks: [
+          {
+            id: 100,
+            categoryId: 1,
+            url: 'https://keep.example.com',
+            urlNormalized: 'https://keep.example.com/',
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 1,
+          },
+          {
+            id: 101,
+            categoryId: 1,
+            url: 'https://unpin.example.com',
+            urlNormalized: 'https://unpin.example.com/',
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 5,
+          },
+        ],
+        maxPinnedOrder: 5,
+      }),
+      {
+        version: 3,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [{ name: 'Dev', slug: 'dev', parentSlug: null, visibility: 'public' }],
+        bookmarks: [
+          {
+            title: 'Keep Pinned Omitted',
+            url: 'https://keep.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+          },
+          {
+            title: 'Explicitly Unpinned',
+            url: 'https://unpin.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+            pinned: false,
+          },
+          {
+            title: 'New Pinned B',
+            url: 'https://new-b.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 10,
+          },
+          {
+            title: 'New Pinned A',
+            url: 'https://new-a.example.com',
+            categorySlug: 'dev',
+            visibility: 'public',
+            pinned: true,
+            pinnedOrder: 3,
+          },
+        ],
+      },
+      'update',
+    );
+
+    const keepUpdate = existingPlan.bookmarkUpdates.find((u) => u.id === 100)!;
+    expect(keepUpdate.pinned).toBeUndefined();
+    expect(keepUpdate.pinnedOrder).toBeUndefined();
+
+    const unpinUpdate = existingPlan.bookmarkUpdates.find((u) => u.id === 101)!;
+    expect(unpinUpdate.pinned).toBe(false);
+    expect(unpinUpdate.pinnedOrder).toBeNull();
+
+    expect(existingPlan.bookmarkInserts.find((b) => b.title === 'New Pinned A')).toMatchObject({
+      pinned: true,
+      pinnedOrder: 6,
+    });
+    expect(existingPlan.bookmarkInserts.find((b) => b.title === 'New Pinned B')).toMatchObject({
+      pinned: true,
+      pinnedOrder: 7,
+    });
+  });
+
+  it('treats HTML folder named 常用 as a regular root category and never allocates reserved slug common', () => {
+    const plan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 1,
+        sourceFormat: 'html',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          { name: '常用', slug: '常用', parentSlug: null },
+          { name: 'common', slug: 'common', parentSlug: null },
+        ],
+        bookmarks: [
+          { title: 'Daily', url: 'https://daily.example.com', categorySlug: '常用' },
+          { title: 'CommonFolder', url: 'https://cf.example.com', categorySlug: 'common' },
+        ],
+      },
+      'skip',
+    );
+
+    const created = plan.categoryWaves.flat();
+    expect(created).toHaveLength(2);
+    expect(created.find((c) => c.name === '常用')).toMatchObject({
+      slug: '常用',
+      parentRef: null,
+    });
+    const commonFolder = created.find((c) => c.name === 'common')!;
+    expect(commonFolder.slug).not.toBe('common');
+    expect(plan.bookmarkInserts).toHaveLength(2);
+    expect(plan.bookmarkInserts.every((b) => b.pinned === false && b.pinnedOrder === null)).toBe(
+      true,
+    );
+    expect(plan.bookmarkInserts.find((b) => b.title === 'Daily')?.categoryRef).toEqual({
+      kind: 'new',
+      slug: '常用',
     });
   });
 });

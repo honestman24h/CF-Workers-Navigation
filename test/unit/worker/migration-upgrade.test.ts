@@ -15,6 +15,7 @@ const upgrade0002Sql = readFileSync(
 );
 const upgrade0003Path = resolve(process.cwd(), 'migrations/0003_api_tokens.sql');
 const upgrade0004Path = resolve(process.cwd(), 'migrations/0004_bookmark_pinned.sql');
+const upgrade0005Path = resolve(process.cwd(), 'migrations/0005_contract_pinned_common.sql');
 
 function execStatements(db: DatabaseSync, sqlText: string) {
   for (const statement of sqlText.split('--> statement-breakpoint')) {
@@ -248,6 +249,262 @@ describe('0001 migration upgrade safety on pre-existing databases', () => {
     expect(() => db.exec(`DELETE FROM categories WHERE id = ${common!.id}`)).toThrow(
       'system_category_delete_protected',
     );
+
+    db.close();
+  });
+
+  it('0005 migrates legacy common bookmarks losslessly with deduplication, privacy solidification, view_mode backfill and schema cleanup', () => {
+    const db = new DatabaseSync(':memory:');
+    execStatements(db, initSql);
+    execStatements(db, upgradeSql);
+    execStatements(db, upgrade0002Sql);
+    execStatements(db, readFileSync(upgrade0003Path, 'utf8'));
+    execStatements(db, readFileSync(upgrade0004Path, 'utf8'));
+
+    // Private legacy common category with custom view_mode = 'compact'
+    db.exec(
+      "UPDATE categories SET visibility = 'private', view_mode = 'compact' WHERE system_key = 'common'",
+    );
+    const commonId = (
+      db.prepare("SELECT id FROM categories WHERE system_key = 'common'").get() as { id: number }
+    ).id;
+
+    // Create two regular categories
+    db.exec(
+      "INSERT INTO categories (name, slug, name_key, parent_id, sort_order, visibility) VALUES ('Frontend', 'frontend', 'frontend', NULL, 1, 'public')",
+    );
+    db.exec(
+      "INSERT INTO categories (name, slug, name_key, parent_id, sort_order, visibility) VALUES ('Backend', 'backend', 'backend', NULL, 2, 'public')",
+    );
+    const feId = (
+      db.prepare("SELECT id FROM categories WHERE slug = 'frontend'").get() as { id: number }
+    ).id;
+    const beId = (
+      db.prepare("SELECT id FROM categories WHERE slug = 'backend'").get() as { id: number }
+    ).id;
+
+    // Pre-existing bookmarks outside common:
+    // - GitHub exists in both Frontend (earlier id) and Backend (later id)
+    // - LooseExisting exists in uncategorized with sort_order = 5
+    db.exec(`
+      INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order)
+      VALUES
+        (${feId}, 'GitHub FE', 'https://github.com', 'https://github.com/', 'public', 0),
+        (${beId}, 'GitHub BE', 'https://github.com/', 'https://github.com/', 'public', 0),
+        (NULL, 'Loose Existing', 'https://loose.example.com', 'https://loose.example.com/', 'public', 5),
+        (NULL, 'Other Loose', 'https://other-loose.example.com', 'https://other-loose.example.com/', 'public', 2);
+    `);
+
+    // Legacy common bookmarks with interleaved order:
+    // sort=0: only in common (explicit public under private common -> solidified private in uncategorized)
+    // sort=1: duplicate of GitHub (must pin earlier Frontend id, delete copy)
+    // sort=2: only in common (explicit private -> stays private in uncategorized)
+    // sort=3: duplicate of Loose Existing (must pin existing uncategorized row, delete copy)
+    db.exec(`
+      INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order)
+      VALUES
+        (${commonId}, 'Only Common Public', 'https://only-pub.example.com', 'https://only-pub.example.com/', 'public', 0),
+        (${commonId}, 'GitHub Copy', 'https://github.com', 'https://github.com/', 'public', 1),
+        (${commonId}, 'Only Common Private', 'https://only-priv.example.com', 'https://only-priv.example.com/', 'private', 2),
+        (${commonId}, 'Loose Copy', 'https://loose.example.com', 'https://loose.example.com/', 'public', 3);
+    `);
+
+    execStatements(db, readFileSync(upgrade0005Path, 'utf8'));
+
+    // 1. common_view_mode backfilled from legacy common category
+    const commonViewMode = db
+      .prepare("SELECT value FROM settings WHERE key = 'common_view_mode'")
+      .get() as { value: string } | undefined;
+    expect(commonViewMode?.value).toBe('compact');
+
+    // 2. Legacy common category deleted and system_key column removed
+    const catCols = (
+      db.prepare('PRAGMA table_info(categories)').all() as Array<{ name: string }>
+    ).map((c) => c.name);
+    expect(catCols).not.toContain('system_key');
+    const remainingCategories = db
+      .prepare('SELECT slug FROM categories ORDER BY id')
+      .all() as Array<{ slug: string }>;
+    expect(remainingCategories.map((c) => c.slug)).toEqual(['frontend', 'backend']);
+
+    // 3. Old triggers and system_key index removed, depth triggers preserved
+    const triggers = (
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger' ORDER BY name")
+        .all() as Array<{
+        name: string;
+      }>
+    ).map((t) => t.name);
+    expect(triggers).toEqual(['categories_depth_insert', 'categories_depth_update']);
+    const indexes = (
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name")
+        .all() as Array<{
+        name: string;
+      }>
+    ).map((i) => i.name);
+    expect(indexes).not.toContain('categories_system_key_idx');
+
+    // 4. Pinned bookmarks preserve exact legacy order with contiguous 0..N-1 pinned_order
+    const pinned = db
+      .prepare(
+        'SELECT title, category_id, visibility, sort_order, pinned, pinned_order FROM bookmarks WHERE pinned = 1 ORDER BY pinned_order ASC, id ASC',
+      )
+      .all() as Array<{
+      title: string;
+      category_id: number | null;
+      visibility: string;
+      sort_order: number;
+      pinned: number;
+      pinned_order: number;
+    }>;
+    expect(pinned).toEqual([
+      {
+        title: 'Only Common Public',
+        category_id: null,
+        visibility: 'private',
+        sort_order: 6,
+        pinned: 1,
+        pinned_order: 0,
+      },
+      {
+        title: 'GitHub FE',
+        category_id: feId,
+        visibility: 'public',
+        sort_order: 0,
+        pinned: 1,
+        pinned_order: 1,
+      },
+      {
+        title: 'Only Common Private',
+        category_id: null,
+        visibility: 'private',
+        sort_order: 7,
+        pinned: 1,
+        pinned_order: 2,
+      },
+      {
+        title: 'Loose Existing',
+        category_id: null,
+        visibility: 'public',
+        sort_order: 5,
+        pinned: 1,
+        pinned_order: 3,
+      },
+    ]);
+
+    // 5. Later duplicate (GitHub BE) and unrelated loose bookmark stay unpinned; redundant copies removed
+    const unpinned = db
+      .prepare('SELECT title, pinned, pinned_order FROM bookmarks WHERE pinned = 0 ORDER BY id')
+      .all() as Array<{ title: string; pinned: number; pinned_order: number | null }>;
+    expect(unpinned).toEqual([
+      { title: 'GitHub BE', pinned: 0, pinned_order: null },
+      { title: 'Other Loose', pinned: 0, pinned_order: null },
+    ]);
+
+    db.close();
+  });
+
+  it('0005 preserves existing common_view_mode, normalizes mixed pinned orders, keeps public common-only visibility and disambiguates slug=common on regular categories', () => {
+    const db = new DatabaseSync(':memory:');
+    execStatements(db, initSql);
+
+    // Pre-0001 state: seeded slug='common' was moved under a regular root so 0001 creates a separate system common
+    db.exec(
+      "INSERT INTO categories (name, slug, icon, parent_id, sort_order, visibility) VALUES ('研发', 'dev', 'Code', NULL, 0, 'public')",
+    );
+    db.exec(
+      "INSERT INTO categories (name, slug, icon, parent_id, sort_order, visibility) VALUES ('Common Category', 'common-category', 'Folder', NULL, 1, 'public')",
+    );
+    db.exec("UPDATE categories SET parent_id = 2, name = '常用历史' WHERE slug = 'common'");
+
+    execStatements(db, upgradeSql);
+    execStatements(db, upgrade0002Sql);
+    execStatements(db, readFileSync(upgrade0003Path, 'utf8'));
+    execStatements(db, readFileSync(upgrade0004Path, 'utf8'));
+
+    const commonId = (
+      db.prepare("SELECT id FROM categories WHERE system_key = 'common'").get() as { id: number }
+    ).id;
+    const devId = (
+      db.prepare("SELECT id FROM categories WHERE slug = 'dev'").get() as { id: number }
+    ).id;
+
+    // Admin already configured common_view_mode = 'comfortable' while legacy common had 'compact'
+    db.exec(
+      "UPDATE categories SET view_mode = 'compact', visibility = 'public' WHERE id = " + commonId,
+    );
+    db.exec("INSERT INTO settings (key, value) VALUES ('common_view_mode', 'comfortable')");
+
+    // Two bookmarks were already pinned during 0004 expand phase with inverted id vs pinned_order (sparse)
+    db.exec(`
+      INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order, pinned, pinned_order)
+      VALUES
+        (${devId}, 'Already Pinned Second', 'https://already-2.example.com', 'https://already-2.example.com/', 'public', 0, 1, 20),
+        (${devId}, 'Already Pinned First', 'https://already-1.example.com', 'https://already-1.example.com/', 'public', 1, 1, 5);
+    `);
+    // Public-only bookmarks inside public legacy common with inverted id vs sort_order
+    db.exec(`
+      INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order)
+      VALUES
+        (${commonId}, 'Public Common Later', 'https://pub-later.example.com', 'https://pub-later.example.com/', 'public', 10),
+        (${commonId}, 'Public Common Earlier', 'https://pub-earlier.example.com', 'https://pub-earlier.example.com/', 'public', 2);
+    `);
+
+    execStatements(db, readFileSync(upgrade0005Path, 'utf8'));
+
+    // Existing common_view_mode setting is NOT overwritten
+    const setting = db
+      .prepare("SELECT value FROM settings WHERE key = 'common_view_mode'")
+      .get() as { value: string };
+    expect(setting.value).toBe('comfortable');
+
+    // Regular category that held slug='common' is disambiguated without colliding with 'common-category', keeping name intact
+    const movedCommon = db
+      .prepare("SELECT name, slug, name_key FROM categories WHERE name = '常用历史'")
+      .get() as { name: string; slug: string; name_key: string };
+    expect(movedCommon.name).toBe('常用历史');
+    expect(movedCommon.slug).not.toBe('common');
+    expect(movedCommon.slug).not.toBe('common-category');
+    expect(db.prepare("SELECT id FROM categories WHERE slug = 'common'").get()).toBeUndefined();
+
+    // Pinned bookmarks have contiguous 0-based pinned_order preserving inverted id vs order, and public visibility is preserved
+    const pinned = db
+      .prepare(
+        'SELECT title, category_id, visibility, pinned_order FROM bookmarks WHERE pinned = 1 ORDER BY pinned_order ASC, id ASC',
+      )
+      .all() as Array<{
+      title: string;
+      category_id: number | null;
+      visibility: string;
+      pinned_order: number;
+    }>;
+    expect(pinned).toEqual([
+      {
+        title: 'Already Pinned First',
+        category_id: devId,
+        visibility: 'public',
+        pinned_order: 0,
+      },
+      {
+        title: 'Already Pinned Second',
+        category_id: devId,
+        visibility: 'public',
+        pinned_order: 1,
+      },
+      {
+        title: 'Public Common Earlier',
+        category_id: null,
+        visibility: 'public',
+        pinned_order: 2,
+      },
+      {
+        title: 'Public Common Later',
+        category_id: null,
+        visibility: 'public',
+        pinned_order: 3,
+      },
+    ]);
 
     db.close();
   });

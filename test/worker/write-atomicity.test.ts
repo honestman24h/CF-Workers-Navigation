@@ -20,6 +20,7 @@ afterEach(async () => {
 it('rolls back category reorder atomically if a statement fails mid-batch', async () => {
   const first = await createCategory({ name: 'First', visibility: 'public' });
   const second = await createCategory({ name: 'Second', visibility: 'public' });
+  const third = await createCategory({ name: 'Third', visibility: 'public' });
   const before = (await getSnapshot(adminHeaders)).categories
     .filter((c) => c.parentId === null)
     .map((c) => ({ id: c.id, sortOrder: c.sortOrder }));
@@ -30,11 +31,10 @@ it('rolls back category reorder atomically if a statement fails mid-batch', asyn
      BEGIN SELECT RAISE(ABORT, 'injected write failure'); END`,
   ).run();
 
-  const common = before.find((c) => c.id !== first.id && c.id !== second.id)!;
   const failed = await apiFetch('/categories/reorder', {
     method: 'POST',
     headers: adminHeaders,
-    body: JSON.stringify({ ids: [second.id, first.id, common.id] }),
+    body: JSON.stringify({ ids: [second.id, first.id, third.id] }),
   });
   expect(failed.status).toBe(500);
 

@@ -86,7 +86,7 @@ describe('health, snapshot and removed legacy endpoints', () => {
     });
     expect(guest.settings).not.toHaveProperty('defaultCategoryVisibility');
     expect(guest.settings).not.toHaveProperty('faviconProxyEnabled');
-    expect(guest.categories.map((c) => c.slug)).toEqual(['common', 'public-root']);
+    expect(guest.categories.map((c) => c.slug)).toEqual(['public-root']);
     expect(guest.categories.find((c) => c.id === pubRoot.id)?.bookmarkCount).toBe(1);
     expect(guest.bookmarks.map((b) => b.id).sort()).toEqual([pubBm.id, uncatPub.id].sort());
     expect(guest.bookmarks.every((b) => b.effectiveVisibility === 'public')).toBe(true);
@@ -100,7 +100,8 @@ describe('health, snapshot and removed legacy endpoints', () => {
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'public',
     });
-    expect(admin.categories).toHaveLength(4);
+    expect(admin.categories).toHaveLength(3);
+    expect(admin.categories.every((c) => !('systemKey' in c))).toBe(true);
     expect(admin.bookmarks).toHaveLength(4);
     expect(admin.bookmarks.find((b) => b.title === 'Inherited Private')?.effectiveVisibility).toBe(
       'private',
@@ -110,43 +111,17 @@ describe('health, snapshot and removed legacy endpoints', () => {
     );
   });
 
-  it('allows renaming the seeded 常用 category while keeping its systemKey anchor and preventing deletion or downgrade', async () => {
+  it('returns only real categories without any legacy system common row or systemKey field', async () => {
     const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.systemKey === 'common')!;
-    expect(common).toBeDefined();
+    expect(initial.categories).toEqual([]);
 
-    const otherRoot = await createCategory({ name: 'Other Root', visibility: 'public' });
-    const downgraded = await apiFetch(`/categories/${common.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: '日常', parentId: otherRoot.id }),
-    });
-    expect(downgraded.status).toBe(400);
-
-    const renamed = await apiJson(`/categories/${common.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: '日常', visibility: 'private' }),
-    });
-    expect(renamed).toMatchObject({
-      id: common.id,
-      name: '日常',
-      visibility: 'private',
-      systemKey: 'common',
-      parentId: null,
-    });
-
-    const deleted = await apiFetch(`/categories/${common.id}`, {
-      method: 'DELETE',
-      headers: adminHeaders,
-    });
-    expect(deleted.status).toBe(400);
+    const created = await createCategory({ name: '研发', visibility: 'public' });
+    expect('systemKey' in created).toBe(false);
 
     const after = await getSnapshot(adminHeaders);
-    expect(after.categories.find((c) => c.id === common.id)).toMatchObject({
-      name: '日常',
-      systemKey: 'common',
-    });
+    expect(after.categories).toHaveLength(1);
+    expect(after.categories[0]).toMatchObject({ id: created.id, name: '研发', slug: '研发' });
+    expect('systemKey' in after.categories[0]).toBe(false);
   });
 
   it('syncs updated site card and default appearance to guests via GET /api/v1/snapshot', async () => {

@@ -1,21 +1,11 @@
-import type {
-  Category as CategoryDto,
-  CategoryInput,
-  CategorySystemKey,
-  Visibility,
-} from '../../shared/api/types';
+import type { Category as CategoryDto, CategoryInput, Visibility } from '../../shared/api/types';
 import type { ViewDensity } from '../../shared/theme';
 import type { Db } from '../types';
 
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 
-import { COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '../../shared/api/types';
-import {
-  CATEGORY_DEPTH_MESSAGE,
-  COMMON_CATEGORY_DELETE_MESSAGE,
-  COMMON_CATEGORY_NO_CHILDREN_MESSAGE,
-  COMMON_CATEGORY_PARENT_MESSAGE,
-} from '../../shared/category-rules';
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '../../shared/api/types';
+import { CATEGORY_DEPTH_MESSAGE } from '../../shared/category-rules';
 import { normalizeViewDensity } from '../../shared/theme';
 import { categories } from '../schema';
 import { getDefaultVisibility } from '../settings';
@@ -41,7 +31,6 @@ type CategoryRow = {
   icon: string | null;
   view_mode: ViewDensity;
   sort_order: number;
-  system_key: CategorySystemKey | null;
   bookmark_count: number;
 };
 
@@ -56,7 +45,6 @@ function toDto(row: CategoryRow): CategoryDto {
     icon: row.icon,
     viewMode: normalizeViewDensity(row.view_mode),
     sortOrder: row.sort_order,
-    systemKey: row.system_key ?? null,
     bookmarkCount: Number(row.bookmark_count),
   };
 }
@@ -69,8 +57,12 @@ export type CategoryWrite = {
   viewMode?: ViewDensity;
 };
 
+function isReservedCategorySlug(slug: string): boolean {
+  return slug === UNCATEGORIZED_SLUG || slug === COMMON_SLUG;
+}
+
 function assertReservedSlug(slug: string): void {
-  if (slug === UNCATEGORIZED_SLUG) {
+  if (isReservedCategorySlug(slug)) {
     throw new ServiceError(400, 'validation_error', '该名称已被保留，无法使用');
   }
 }
@@ -97,7 +89,7 @@ export function categorySelect(authed = true) {
   return sql`
     SELECT c.id, c.visibility,
       ${joinedCategoryEffectiveVisibility({ category: 'c', parent: 'cp' })} AS effective_visibility,
-      c.parent_id, c.name, c.slug, c.icon, c.view_mode, c.sort_order, c.system_key,
+      c.parent_id, c.name, c.slug, c.icon, c.view_mode, c.sort_order,
       COUNT(CASE WHEN b.id IS NOT NULL ${authed ? sql`` : sql`AND ${publicCountCondition}`} THEN 1 END) AS bookmark_count
     FROM categories c
     LEFT JOIN categories cp ON cp.id = c.parent_id
@@ -148,13 +140,10 @@ export async function getCategoryEffectiveVisibility(db: Db, id: number): Promis
 
 async function assertRootParent(db: Db, parentId: number, movingId?: number): Promise<void> {
   const [parent] = await db
-    .select({ parentId: categories.parentId, systemKey: categories.systemKey })
+    .select({ parentId: categories.parentId })
     .from(categories)
     .where(eq(categories.id, parentId));
   if (!parent) throw new ServiceError(404, 'not_found', '分类不存在');
-  if (parent.systemKey === COMMON_SYSTEM_KEY) {
-    throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_NO_CHILDREN_MESSAGE);
-  }
   if (movingId !== undefined && parent.parentId === movingId) {
     throw new ServiceError(400, 'validation_error', '不能移动到自己的子分类内部');
   }
@@ -255,14 +244,14 @@ async function allocateUniqueSlug(
   }
 
   const candidate = sliceCodePoints(baseSlug, MAX_SLUG_LENGTH);
-  if (candidate && candidate !== UNCATEGORIZED_SLUG && !used.has(candidate)) {
+  if (candidate && !isReservedCategorySlug(candidate) && !used.has(candidate)) {
     return candidate;
   }
 
   const prefixed = parentSlug
     ? sliceCodePoints(`${parentSlug}-${candidate}`, MAX_SLUG_LENGTH)
     : candidate;
-  if (prefixed && prefixed !== UNCATEGORIZED_SLUG && !used.has(prefixed)) {
+  if (prefixed && !isReservedCategorySlug(prefixed) && !used.has(prefixed)) {
     return prefixed;
   }
 
@@ -270,7 +259,7 @@ async function allocateUniqueSlug(
   for (let suffix = 2; ; suffix += 1) {
     const ending = `-${suffix}`;
     const next = `${sliceCodePoints(stem, MAX_SLUG_LENGTH - ending.length)}${ending}`;
-    if (next !== UNCATEGORIZED_SLUG && !used.has(next)) {
+    if (!isReservedCategorySlug(next) && !used.has(next)) {
       return next;
     }
   }
@@ -352,12 +341,11 @@ export async function updateCategory(
     id: number;
     slug: string;
     name_key: string;
-    system_key: CategorySystemKey | null;
     parent_id: number | null;
     visibility: Visibility;
     effective_visibility: Visibility;
   }>(sql`
-    SELECT c.id, c.slug, c.name_key, c.system_key, c.parent_id, c.visibility,
+    SELECT c.id, c.slug, c.name_key, c.parent_id, c.visibility,
       ${joinedCategoryEffectiveVisibility({ category: 'c', parent: 'cp' })} AS effective_visibility
     FROM categories c
     LEFT JOIN categories cp ON cp.id = c.parent_id
@@ -370,9 +358,6 @@ export async function updateCategory(
   const targetParent = input.parentId !== undefined ? input.parentId : current.parent_id;
 
   if (input.parentId !== undefined) {
-    if (current.system_key === COMMON_SYSTEM_KEY && targetParent !== null) {
-      throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_PARENT_MESSAGE);
-    }
     if (targetParent !== null) {
       if (targetParent === id) {
         throw new ServiceError(400, 'validation_error', '不能移动到自身内部');
@@ -468,13 +453,10 @@ async function readCategoryChildAndBookmarkCounts(
 
 export async function deleteCategory(db: Db, id: number): Promise<void> {
   const [current] = await db
-    .select({ id: categories.id, systemKey: categories.systemKey })
+    .select({ id: categories.id })
     .from(categories)
     .where(eq(categories.id, id));
   if (!current) throw new ServiceError(404, 'not_found', '分类不存在');
-  if (current.systemKey === COMMON_SYSTEM_KEY) {
-    throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
-  }
 
   const { childCount, bookmarkCount } = await readCategoryChildAndBookmarkCounts(db, id);
   if (childCount > 0 || bookmarkCount > 0) {
@@ -485,13 +467,12 @@ export async function deleteCategory(db: Db, id: number): Promise<void> {
     );
   }
 
-  // 条件删除：即使存在并发写入，也不会删除系统保留分类或刚写入内容的分类。
+  // 条件删除：即使存在并发写入，也不会删除刚写入内容的分类。
   const deleted = await db
     .delete(categories)
     .where(
       and(
         eq(categories.id, id),
-        isNull(categories.systemKey),
         sql`NOT EXISTS (SELECT 1 FROM categories c WHERE c.parent_id = ${categories.id})`,
         sql`NOT EXISTS (SELECT 1 FROM bookmarks b WHERE b.category_id = ${categories.id})`,
       ),
@@ -500,13 +481,10 @@ export async function deleteCategory(db: Db, id: number): Promise<void> {
 
   if (deleted.length === 0) {
     const [latest] = await db
-      .select({ id: categories.id, systemKey: categories.systemKey })
+      .select({ id: categories.id })
       .from(categories)
       .where(eq(categories.id, id));
     if (!latest) throw new ServiceError(404, 'not_found', '分类不存在');
-    if (latest.systemKey === COMMON_SYSTEM_KEY) {
-      throw new ServiceError(400, 'validation_error', COMMON_CATEGORY_DELETE_MESSAGE);
-    }
     const latestCounts = await readCategoryChildAndBookmarkCounts(db, id);
     throw new ServiceError(
       409,
