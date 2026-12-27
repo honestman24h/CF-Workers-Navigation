@@ -24,6 +24,18 @@ import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 import { CategoryCardMenu } from './CategoryCardMenu';
 import { FrontButton } from './controls';
 
+export type CommonNavState = {
+  visible: boolean;
+  count: number;
+  active: boolean;
+};
+
+const DEFAULT_COMMON_NAV: CommonNavState = {
+  visible: false,
+  count: 0,
+  active: false,
+};
+
 /**
  * 桌面侧栏（支持展开态两级树与折叠态紧凑图标栏）与移动端左侧抽屉共用的分类导航。
  * 计数使用真实 DOM 节点紧邻按钮呈现（非 CSS content 伪元素，符合 WCAG F87），
@@ -32,9 +44,7 @@ import { FrontButton } from './controls';
 export const CategoryNavTree = memo(function CategoryNavTree({
   roots,
   totals,
-  showCommon = false,
-  commonCount = 0,
-  commonActive = false,
+  commonNav = DEFAULT_COMMON_NAV,
   uncategorizedActive = false,
   activeRoot,
   defaultLandingSlug,
@@ -47,9 +57,7 @@ export const CategoryNavTree = memo(function CategoryNavTree({
 }: {
   roots: CategoryNode[];
   totals: Map<number, number>;
-  showCommon?: boolean;
-  commonCount?: number;
-  commonActive?: boolean;
+  commonNav?: CommonNavState;
   uncategorizedActive?: boolean;
   activeRoot?: string;
   defaultLandingSlug?: string;
@@ -60,6 +68,7 @@ export const CategoryNavTree = memo(function CategoryNavTree({
   authed?: boolean;
   categoryActions?: CategoryManageActions;
 }) {
+  const { visible: showCommon, count: commonCount, active: commonActive } = commonNav;
   const activeRootNode = roots.find((item) => item.slug === activeRoot);
   const [sortMode, setSortMode] = useState(false);
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<number>>(() =>

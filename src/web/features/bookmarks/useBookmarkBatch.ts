@@ -11,22 +11,16 @@ import type {
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isStaleStateError, isUnauthorizedError } from '@/api/errors';
 import { BOOKMARK_BATCH_MAX_IDS } from '@shared/api/types';
 
 export type BookmarkBatchOptions = {
   onContentChange: () => void;
+  onStaleState?: () => void;
   onError: (message: string) => void;
   onUnauthorized?: () => void;
 };
-
-function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
-}
-
-function isUnauthorizedError(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401;
-}
 
 /**
  * 书签批量操作协调 Hook（零 UI 外观依赖）：
@@ -82,6 +76,9 @@ export function useBookmarkBatch(options: BookmarkBatchOptions) {
           return null;
         }
         if (mountedRef.current) {
+          if (isStaleStateError(error)) {
+            optionsRef.current.onStaleState?.();
+          }
           optionsRef.current.onError(error instanceof Error ? error.message : fallbackError);
         }
         return null;

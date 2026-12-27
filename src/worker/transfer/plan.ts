@@ -4,7 +4,7 @@ import type { ViewDensity } from '../../shared/theme';
 import type { ImportStrategy, ImportSummary, TransferBookmark, TransferData } from './types';
 
 import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '../../shared/api/types';
-import { MAX_CATEGORY_DEPTH } from '../../shared/category-rules';
+import { isReservedCategorySlug, MAX_CATEGORY_DEPTH } from '../../shared/category-rules';
 import { DEFAULT_VIEW_DENSITY, isViewDensity } from '../../shared/theme';
 import { ServiceError } from '../services/errors';
 import { sliceCodePoints, slugify } from '../slug';
@@ -19,10 +19,6 @@ import {
 } from '../visibility-rules';
 
 const MAX_SLUG_LENGTH = 64;
-
-function isReservedSlug(slug: string): boolean {
-  return slug === UNCATEGORIZED_SLUG || slug === COMMON_SLUG;
-}
 
 export type ExistingImportCategory = {
   id: number;
@@ -129,6 +125,19 @@ type NormalizedBackupCategory = {
   legacyCommon?: boolean;
 };
 
+type RawInsertEntry = {
+  bookmark: TransferBookmark;
+  urlNormalized: string;
+  categoryRef: CategoryRef | null;
+  pinned: boolean;
+  pinnedOrder: number | null;
+  explicitPinnedOrder?: number;
+};
+
+type ExistingResolvedBookmark = ExistingImportBookmarkMatch & {
+  resolvedEffectiveVisibility: Visibility;
+};
+
 function normalizeBackupCategories(data: TransferData): Map<string, NormalizedBackupCategory> {
   const bySlug = new Map<string, NormalizedBackupCategory>();
   for (const raw of data.categories ?? []) {
@@ -200,14 +209,14 @@ function allocatePlannedSlug(
   usedSlugs: Set<string>,
 ): string {
   const candidate = sliceCodePoints(preferredSlug, MAX_SLUG_LENGTH);
-  if (candidate && !isReservedSlug(candidate) && !usedSlugs.has(candidate)) {
+  if (candidate && !isReservedCategorySlug(candidate) && !usedSlugs.has(candidate)) {
     usedSlugs.add(candidate);
     return candidate;
   }
   const prefixed = parentSlug
     ? sliceCodePoints(`${parentSlug}-${nameKey}`, MAX_SLUG_LENGTH)
     : sliceCodePoints(nameKey, MAX_SLUG_LENGTH);
-  if (prefixed && !isReservedSlug(prefixed) && !usedSlugs.has(prefixed)) {
+  if (prefixed && !isReservedCategorySlug(prefixed) && !usedSlugs.has(prefixed)) {
     usedSlugs.add(prefixed);
     return prefixed;
   }
@@ -215,103 +224,42 @@ function allocatePlannedSlug(
   for (let suffix = 2; ; suffix += 1) {
     const ending = `-${suffix}`;
     const next = `${sliceCodePoints(stem, MAX_SLUG_LENGTH - ending.length)}${ending}`;
-    if (!isReservedSlug(next) && !usedSlugs.has(next)) {
+    if (!isReservedCategorySlug(next) && !usedSlugs.has(next)) {
       usedSlugs.add(next);
       return next;
     }
   }
 }
 
-/**
- * 零数据库 I/O 的纯内存备份导入规划器：
- * 输入目标库最小快照、解析后的备份数据与冲突策略，
- * 输出确定性的分波分类新增、书签新增/更新/置顶批次与统计摘要。
- */
-export function planTransferImport(
-  snapshot: ImportDbSnapshot,
-  data: TransferData,
-  strategy: ImportStrategy,
-): TransferImportPlan {
-  const isHtmlImport = data.sourceFormat === 'html';
-  const isLegacyJsonBackup = !isHtmlImport && data.version < 3;
-  let settingsUpdate: Partial<Settings> | null =
-    data.sourceFormat === 'json' && data.settings && Object.keys(data.settings).length > 0
-      ? { ...data.settings }
-      : null;
-  const summary: ImportSummary = {
-    categoriesFlattened: 0,
-    bookmarksCreated: 0,
-    bookmarksSkipped: 0,
-    bookmarksUpdated: 0,
-    settingsUpdated: settingsUpdate !== null,
-    errors: [],
-  };
-
-  const existingCategoryEffectiveBefore = resolveCategoryEffectiveVisibilities(
-    snapshot.categories.map((row) => ({
-      key: row.id,
-      parentKey: row.parentId,
-      visibility: row.visibility,
-    })),
+/** 仅旧版 JSON v1 / v2 识别旧系统「常用分类」（显式 systemKey='common' 或顶层 slug='common'）。 */
+function findLegacyCommonCategory(
+  bySlug: Map<string, NormalizedBackupCategory>,
+  isLegacyJsonBackup: boolean,
+): NormalizedBackupCategory | null {
+  if (!isLegacyJsonBackup) return null;
+  const explicitCommon = [...bySlug.values()].find(
+    (entry) => entry.legacyCommon && entry.parentSlug === null,
   );
-  const existingById = new Map<
-    number,
-    ExistingImportBookmarkMatch & { resolvedEffectiveVisibility: Visibility }
-  >();
-  const existingLive = new Map<string, number>();
-  const existingEarliestIdByUrl = new Map<string, number>();
+  if (explicitCommon) return explicitCommon;
+  return (
+    [...bySlug.values()].find((entry) => entry.parentSlug === null && entry.slug === COMMON_SLUG) ??
+    null
+  );
+}
 
-  for (const row of snapshot.matchedBookmarks) {
-    const resolvedEffectiveVisibility =
-      row.effectiveVisibility ??
-      computeBookmarkEffectiveVisibility(
-        row.visibility,
-        row.categoryId !== null ? existingCategoryEffectiveBefore.get(row.categoryId) : 'public',
-      );
-    existingById.set(row.id, { ...row, resolvedEffectiveVisibility });
-    const normalized = row.urlNormalized || normalizeUrl(row.url);
-    const ref: CategoryRef | null =
-      row.categoryId !== null ? { kind: 'existing', id: row.categoryId } : null;
-    existingLive.set(liveKey(ref, normalized), row.id);
-    const earliest = existingEarliestIdByUrl.get(normalized);
-    if (earliest === undefined || row.id < earliest) {
-      existingEarliestIdByUrl.set(normalized, row.id);
-    }
-  }
-
-  // 1. 分类规划：引用校验、双树环检测、超两层拍平、旧 v1/v2 系统「常用」转换与同父级名称复用
-  const bySlug = normalizeBackupCategories(data);
-  const existingSlugs = new Set(snapshot.categories.map((row) => row.slug));
-  const existingBySlug = new Map(snapshot.categories.map((row) => [row.slug, row]));
-  const idToSlug = new Map(snapshot.categories.map((row) => [row.id, row.slug]));
-
-  // 仅旧版 JSON v1 / v2 识别旧系统「常用分类」（显式 systemKey='common' 或顶层 slug='common'）
-  let legacyCommonEntry: NormalizedBackupCategory | null = null;
-  if (isLegacyJsonBackup) {
-    const explicitCommon = [...bySlug.values()].find(
-      (entry) => entry.legacyCommon && entry.parentSlug === null,
-    );
-    const legacySlugCommon = !explicitCommon
-      ? [...bySlug.values()].find(
-          (entry) => entry.parentSlug === null && entry.slug === COMMON_SLUG,
-        )
-      : undefined;
-    legacyCommonEntry = explicitCommon ?? legacySlugCommon ?? null;
-  }
-  const legacyCommonSlug = legacyCommonEntry?.slug ?? null;
-
-  // 若旧常用分类携带 viewMode 且备份设置未显式指定 commonViewMode，则回填至站点设置
-  if (legacyCommonEntry?.viewMode && settingsUpdate?.commonViewMode === undefined) {
-    settingsUpdate = { ...settingsUpdate, commonViewMode: legacyCommonEntry.viewMode };
-    summary.settingsUpdated = true;
-  }
-
-  // 构建合并父级图用于引用校验、环检测与深度判定（优先使用备份树内父级，备份外回退已有库）
+/** 校验 v2+ 备份分类引用完整性并对备份树与合并树执行环检测。 */
+function validateBackupCategoryGraph(
+  data: TransferData,
+  bySlug: Map<string, NormalizedBackupCategory>,
+  snapshotCategories: ReadonlyArray<ExistingImportCategory>,
+  idToSlug: Map<number, string>,
+): void {
+  const existingSlugs = new Set(snapshotCategories.map((row) => row.slug));
   const backupParents = new Map<string, string | null>(
     [...bySlug.values()].map((entry) => [entry.slug, entry.parentSlug]),
   );
   const mergedParents = new Map<string, string | null>(
-    snapshot.categories.map((row) => [
+    snapshotCategories.map((row) => [
       row.slug,
       row.parentId === null ? null : (idToSlug.get(row.parentId) ?? null),
     ]),
@@ -348,18 +296,20 @@ export function planTransferImport(
 
   assertNoCycles(backupParents);
   assertNoCycles(mergedParents);
+}
 
-  const backupEffectiveVisibility = resolveCategoryEffectiveVisibilities(
-    [...bySlug.values()].map((entry) => ({
-      key: entry.slug,
-      parentKey: entry.parentSlug,
-      visibility: entry.visibility,
-    })),
-  );
-
-  // 为备份内每个条目构建用于深度计算的节点图（若父级仅存在于 DB，引入该 DB 祖先链）
+/** 构建含 DB 祖先链的深度图，将备份中超过两层的分类拍平并固化私有权限。 */
+function flattenDeepBackupCategories(params: {
+  bySlug: Map<string, NormalizedBackupCategory>;
+  snapshotCategories: ReadonlyArray<ExistingImportCategory>;
+  idToSlug: Map<number, string>;
+  existingBySlug: Map<string, ExistingImportCategory>;
+  backupEffectiveVisibility: Map<string, Visibility>;
+}) {
+  const { bySlug, snapshotCategories, idToSlug, existingBySlug, backupEffectiveVisibility } =
+    params;
   const depthNodesMap = new Map<string, CategoryVisibilityNode<string>>();
-  for (const row of snapshot.categories) {
+  for (const row of snapshotCategories) {
     depthNodesMap.set(`existing:${row.slug}`, {
       key: `existing:${row.slug}`,
       parentKey:
@@ -385,7 +335,6 @@ export function planTransferImport(
   }
   const backupDepthHierarchy = resolveCategoryHierarchy([...depthNodesMap.values()]);
 
-  // 拍平备份中超过两层的分类
   let categoriesFlattened = 0;
   const promoted = new Set<string>();
   const flattenedBackupEntries = new Map<string, NormalizedBackupCategory>();
@@ -414,16 +363,42 @@ export function planTransferImport(
     }
     flattenedBackupEntries.set(entry.slug, entry);
   }
-  summary.categoriesFlattened = categoriesFlattened;
 
-  // 初始化已有分类查找表：支持按 (parentRef, nameKey) 复用与按已占 slug 去重
-  const usedSlugs = new Set<string>(snapshot.categories.map((row) => row.slug));
+  return { backupDepthHierarchy, flattenedBackupEntries, promoted, categoriesFlattened };
+}
+
+/** 按父先子后拓扑波次解析分类创建与复用，同时处理旧系统「常用分类」下残留子分类提升。 */
+function planCategoryWaves(params: {
+  snapshotCategories: ReadonlyArray<ExistingImportCategory>;
+  existingCategoryEffectiveBefore: Map<number, Visibility>;
+  existingBySlug: Map<string, ExistingImportCategory>;
+  flattenedBackupEntries: Map<string, NormalizedBackupCategory>;
+  promoted: Set<string>;
+  legacyCommonEntry: NormalizedBackupCategory | null;
+  backupDepthHierarchy: ReturnType<typeof resolveCategoryHierarchy<string>>;
+  backupEffectiveVisibility: Map<string, Visibility>;
+  summary: ImportSummary;
+}) {
+  const {
+    snapshotCategories,
+    existingCategoryEffectiveBefore,
+    existingBySlug,
+    flattenedBackupEntries,
+    promoted,
+    legacyCommonEntry,
+    backupDepthHierarchy,
+    backupEffectiveVisibility,
+    summary,
+  } = params;
+  const legacyCommonSlug = legacyCommonEntry?.slug ?? null;
+
+  const usedSlugs = new Set<string>(snapshotCategories.map((row) => row.slug));
   const refToSlug = new Map<string, string>();
   const refToEffectiveVisibility = new Map<string, Visibility>();
   const existingBySiblingKey = new Map<string, ExistingImportCategory>();
   const slugToRef = new Map<string, CategoryRef>();
 
-  for (const row of snapshot.categories) {
+  for (const row of snapshotCategories) {
     const ref: CategoryRef = { kind: 'existing', id: row.id };
     const refKey = categoryRefKey(ref);
     const parentRef: CategoryRef | null =
@@ -440,7 +415,7 @@ export function planTransferImport(
 
   const existingCategoryParents = new Set<string>();
   const nextOrderByParent = new Map<string, number>();
-  for (const row of snapshot.categories) {
+  for (const row of snapshotCategories) {
     const parentKey = categoryRefKey(
       row.parentId !== null ? { kind: 'existing', id: row.parentId } : null,
     );
@@ -462,7 +437,6 @@ export function planTransferImport(
     return currentNext;
   };
 
-  // 按波次（父先子后，且同层保持 sortOrder 与非提升项优先）解析每个备份分类的目标 Ref
   const orderedEntries = [...flattenedBackupEntries.values()].sort((a, b) => {
     const promotedDiff = Number(promoted.has(a.slug)) - Number(promoted.has(b.slug));
     if (promotedDiff !== 0) return promotedDiff;
@@ -475,7 +449,6 @@ export function planTransferImport(
   const promotedPrivateBackupSlugs = new Set<string>();
   const resolvedBackupSlugs = new Set<string>();
 
-  // 旧系统「常用分类」不再创建，但标记为已解析，使其下残留子分类进入首波次拍平提升
   if (legacyCommonSlug !== null) {
     resolvedBackupSlugs.add(legacyCommonSlug);
   }
@@ -500,7 +473,7 @@ export function planTransferImport(
       waveEntries = ready;
       nextRemaining = deferred;
     } else {
-      // v1 备份可能含悬空 parentSlug 及其多层后代：仅将悬空根节点放入本波次并按根处理，后代留待下一波次，避免与新建父级同波次写入。
+      // v1 备份可能含悬空 parentSlug 及其多层后代：仅将悬空根节点放入本波次并按根处理，后代留待下一波次。
       const remainingSlugs = new Set(remaining.map((entry) => entry.slug));
       const orphanRoots = remaining.filter(
         (entry) => !entry.parentSlug || !remainingSlugs.has(entry.parentSlug),
@@ -524,7 +497,9 @@ export function planTransferImport(
         // 旧版备份中挂载在旧系统「常用分类」下的残留子分类拍平提升为一级分类并固化权限
         parentRef = null;
         promotedOutOfCommon = true;
-        summary.categoriesFlattened += 1;
+        if (!promoted.has(entry.slug)) {
+          summary.categoriesFlattened += 1;
+        }
         if (legacyCommonEntry.visibility === 'private') {
           promotedPrivateBackupSlugs.add(entry.slug);
         }
@@ -597,6 +572,299 @@ export function planTransferImport(
     remaining = nextRemaining;
   }
 
+  return {
+    categoryWaves,
+    categoryViewModeUpdates,
+    slugToRef,
+    refToEffectiveVisibility,
+    promotedPrivateBackupSlugs,
+  };
+}
+
+/** 为 v3（或显式置顶）的新建普通书签按 (explicitPinnedOrder, index) 分配 pinnedOrder。 */
+function assignPinnedOrdersForNormalInserts(
+  rawInserts: RawInsertEntry[],
+  hasExistingPinned: boolean,
+  initialNextPinnedOrder: number,
+): number {
+  let nextPinnedOrder = initialNextPinnedOrder;
+  const pinnedNormalInserts = rawInserts
+    .map((entry, index) => ({ entry, index }))
+    .filter(({ entry }) => entry.pinned)
+    .sort(
+      (a, b) =>
+        (a.entry.explicitPinnedOrder ?? Number.POSITIVE_INFINITY) -
+          (b.entry.explicitPinnedOrder ?? Number.POSITIVE_INFINITY) || a.index - b.index,
+    );
+  for (const { entry } of pinnedNormalInserts) {
+    if (!hasExistingPinned && entry.explicitPinnedOrder !== undefined) {
+      entry.pinnedOrder = entry.explicitPinnedOrder;
+      nextPinnedOrder = Math.max(nextPinnedOrder, entry.explicitPinnedOrder + 1);
+    } else {
+      entry.pinnedOrder = nextPinnedOrder;
+      nextPinnedOrder += 1;
+    }
+  }
+  return nextPinnedOrder;
+}
+
+/** 转换旧版 v1 / v2 系统「常用分类」下的书签：无损去重关联或私有固化迁入未分类并置顶。 */
+function migrateLegacyCommonBookmarks(params: {
+  legacyCommonEntry: NormalizedBackupCategory | null;
+  legacyCommonBookmarks: Array<{ bookmark: TransferBookmark; index: number }>;
+  existingEarliestIdByUrl: Map<string, number>;
+  existingById: Map<number, ExistingResolvedBookmark>;
+  bookmarkUpdateById: Map<number, PlannedBookmarkUpdate>;
+  firstInsertByUrl: Map<string, RawInsertEntry>;
+  existingLive: Map<string, number>;
+  rawInserts: RawInsertEntry[];
+  nextPinnedOrder: number;
+  summary: ImportSummary;
+}): PlannedBookmarkPinUpdate[] {
+  const {
+    legacyCommonEntry,
+    legacyCommonBookmarks,
+    existingEarliestIdByUrl,
+    existingById,
+    bookmarkUpdateById,
+    firstInsertByUrl,
+    existingLive,
+    rawInserts,
+    summary,
+  } = params;
+  let nextPinnedOrder = params.nextPinnedOrder;
+  const bookmarkPinUpdates: PlannedBookmarkPinUpdate[] = [];
+  const pinnedExistingIds = new Set<number>();
+
+  if (!legacyCommonEntry || legacyCommonBookmarks.length === 0) {
+    return bookmarkPinUpdates;
+  }
+
+  legacyCommonBookmarks.sort(
+    (a, b) =>
+      (a.bookmark.sortOrder ?? Number.POSITIVE_INFINITY) -
+        (b.bookmark.sortOrder ?? Number.POSITIVE_INFINITY) || a.index - b.index,
+  );
+
+  const legacyCommonVisibility = legacyCommonEntry.visibility;
+  for (const { bookmark: legacyItem } of legacyCommonBookmarks) {
+    const normalized = normalizeUrl(legacyItem.url);
+    const existingId = existingEarliestIdByUrl.get(normalized);
+    if (existingId !== undefined) {
+      const existingRow = existingById.get(existingId)!;
+      const plannedUpdate = bookmarkUpdateById.get(existingId);
+      if (plannedUpdate) {
+        if (plannedUpdate.pinned !== true) {
+          plannedUpdate.pinned = true;
+          plannedUpdate.pinnedOrder =
+            existingRow.pinned && typeof existingRow.pinnedOrder === 'number'
+              ? existingRow.pinnedOrder
+              : nextPinnedOrder++;
+        }
+        summary.bookmarksSkipped += 1;
+      } else if (!existingRow.pinned && !pinnedExistingIds.has(existingId)) {
+        bookmarkPinUpdates.push({
+          id: existingId,
+          pinned: true,
+          pinnedOrder: nextPinnedOrder++,
+        });
+        pinnedExistingIds.add(existingId);
+        summary.bookmarksUpdated += 1;
+      } else {
+        summary.bookmarksSkipped += 1;
+      }
+      continue;
+    }
+
+    const matchedInsert = firstInsertByUrl.get(normalized);
+    if (matchedInsert) {
+      if (!matchedInsert.pinned) {
+        matchedInsert.pinned = true;
+        matchedInsert.pinnedOrder = nextPinnedOrder++;
+      }
+      summary.bookmarksSkipped += 1;
+      continue;
+    }
+
+    const uncatKey = liveKey(null, normalized);
+    if (existingLive.get(uncatKey) !== undefined) {
+      summary.bookmarksSkipped += 1;
+      continue;
+    }
+    const solidifiedVisibility = solidifyVisibility({
+      currentVisibility: legacyItem.visibility ?? 'private',
+      sourceEffectiveVisibility:
+        legacyItem.visibility === 'private' || legacyCommonVisibility === 'private'
+          ? 'private'
+          : 'public',
+      targetParentEffectiveVisibility: 'public',
+    });
+    const migratedEntry: RawInsertEntry = {
+      bookmark: {
+        ...legacyItem,
+        visibility: solidifiedVisibility,
+        categorySlug: null,
+        // 迁入未分类时丢弃旧常用 sortOrder，交由未分类顺序分配器避免冲突
+        sortOrder: undefined,
+      },
+      urlNormalized: normalized,
+      categoryRef: null,
+      pinned: true,
+      pinnedOrder: nextPinnedOrder++,
+    };
+    rawInserts.push(migratedEntry);
+    firstInsertByUrl.set(normalized, migratedEntry);
+    existingLive.set(uncatKey, -1);
+    summary.bookmarksCreated += 1;
+  }
+
+  return bookmarkPinUpdates;
+}
+
+/** 按目标分类当前最大 sortOrder 为待插入书签分配确定性排序序号。 */
+function finalizeBookmarkInserts(
+  rawInserts: ReadonlyArray<RawInsertEntry>,
+  bookmarkMaxOrders: ReadonlyArray<ImportCategoryMaxOrder>,
+): PlannedBookmarkInsert[] {
+  const existingBookmarkCategories = new Set<string>();
+  const nextOrderByCategory = new Map<string, number>();
+  for (const row of bookmarkMaxOrders) {
+    const key = categoryRefKey(
+      row.categoryId !== null ? { kind: 'existing', id: row.categoryId } : null,
+    );
+    existingBookmarkCategories.add(key);
+    nextOrderByCategory.set(key, Number(row.maxOrder ?? -1) + 1);
+  }
+
+  const allocateSortOrder = (ref: CategoryRef | null, explicit?: number): number => {
+    const key = categoryRefKey(ref);
+    const currentNext = nextOrderByCategory.get(key) ?? 0;
+    if (!existingBookmarkCategories.has(key) && explicit !== undefined) {
+      nextOrderByCategory.set(key, Math.max(currentNext, explicit + 1));
+      return explicit;
+    }
+    nextOrderByCategory.set(key, currentNext + 1);
+    return currentNext;
+  };
+
+  return rawInserts.map(({ bookmark, urlNormalized, categoryRef, pinned, pinnedOrder }) => ({
+    title: bookmark.title,
+    url: bookmark.url,
+    urlNormalized,
+    description: bookmark.description ?? null,
+    iconUrl: bookmark.iconUrl ?? null,
+    sortOrder: allocateSortOrder(categoryRef, bookmark.sortOrder),
+    categoryRef,
+    visibility: bookmark.visibility ?? 'private',
+    addedAt: bookmark.addedAt ?? undefined,
+    pinned,
+    pinnedOrder,
+  }));
+}
+
+/**
+ * 零数据库 I/O 的纯内存备份导入规划器：
+ * 输入目标库最小快照、解析后的备份数据与冲突策略，
+ * 输出确定性的分波分类新增、书签新增/更新/置顶批次与统计摘要。
+ */
+export function planTransferImport(
+  snapshot: ImportDbSnapshot,
+  data: TransferData,
+  strategy: ImportStrategy,
+): TransferImportPlan {
+  const isHtmlImport = data.sourceFormat === 'html';
+  const isLegacyJsonBackup = !isHtmlImport && data.version < 3;
+  let settingsUpdate: Partial<Settings> | null =
+    data.sourceFormat === 'json' && data.settings && Object.keys(data.settings).length > 0
+      ? { ...data.settings }
+      : null;
+  const summary: ImportSummary = {
+    categoriesFlattened: 0,
+    bookmarksCreated: 0,
+    bookmarksSkipped: 0,
+    bookmarksUpdated: 0,
+    settingsUpdated: settingsUpdate !== null,
+    errors: [],
+  };
+
+  const existingCategoryEffectiveBefore = resolveCategoryEffectiveVisibilities(
+    snapshot.categories.map((row) => ({
+      key: row.id,
+      parentKey: row.parentId,
+      visibility: row.visibility,
+    })),
+  );
+  const existingById = new Map<number, ExistingResolvedBookmark>();
+  const existingLive = new Map<string, number>();
+  const existingEarliestIdByUrl = new Map<string, number>();
+
+  for (const row of snapshot.matchedBookmarks) {
+    const resolvedEffectiveVisibility =
+      row.effectiveVisibility ??
+      computeBookmarkEffectiveVisibility(
+        row.visibility,
+        row.categoryId !== null ? existingCategoryEffectiveBefore.get(row.categoryId) : 'public',
+      );
+    existingById.set(row.id, { ...row, resolvedEffectiveVisibility });
+    const normalized = row.urlNormalized || normalizeUrl(row.url);
+    const ref: CategoryRef | null =
+      row.categoryId !== null ? { kind: 'existing', id: row.categoryId } : null;
+    existingLive.set(liveKey(ref, normalized), row.id);
+    const earliest = existingEarliestIdByUrl.get(normalized);
+    if (earliest === undefined || row.id < earliest) {
+      existingEarliestIdByUrl.set(normalized, row.id);
+    }
+  }
+
+  // 1. 分类规划：引用校验、双树环检测、超两层拍平、旧 v1/v2 系统「常用」转换与分波生成
+  const bySlug = normalizeBackupCategories(data);
+  const existingBySlug = new Map(snapshot.categories.map((row) => [row.slug, row]));
+  const idToSlug = new Map(snapshot.categories.map((row) => [row.id, row.slug]));
+
+  const legacyCommonEntry = findLegacyCommonCategory(bySlug, isLegacyJsonBackup);
+  const legacyCommonSlug = legacyCommonEntry?.slug ?? null;
+  if (legacyCommonEntry?.viewMode && settingsUpdate?.commonViewMode === undefined) {
+    settingsUpdate = { ...settingsUpdate, commonViewMode: legacyCommonEntry.viewMode };
+    summary.settingsUpdated = true;
+  }
+
+  validateBackupCategoryGraph(data, bySlug, snapshot.categories, idToSlug);
+
+  const backupEffectiveVisibility = resolveCategoryEffectiveVisibilities(
+    [...bySlug.values()].map((entry) => ({
+      key: entry.slug,
+      parentKey: entry.parentSlug,
+      visibility: entry.visibility,
+    })),
+  );
+  const { backupDepthHierarchy, flattenedBackupEntries, promoted, categoriesFlattened } =
+    flattenDeepBackupCategories({
+      bySlug,
+      snapshotCategories: snapshot.categories,
+      idToSlug,
+      existingBySlug,
+      backupEffectiveVisibility,
+    });
+  summary.categoriesFlattened = categoriesFlattened;
+
+  const {
+    categoryWaves,
+    categoryViewModeUpdates,
+    slugToRef,
+    refToEffectiveVisibility,
+    promotedPrivateBackupSlugs,
+  } = planCategoryWaves({
+    snapshotCategories: snapshot.categories,
+    existingCategoryEffectiveBefore,
+    existingBySlug,
+    flattenedBackupEntries,
+    promoted,
+    legacyCommonEntry,
+    backupDepthHierarchy,
+    backupEffectiveVisibility,
+    summary,
+  });
+
   // 2. 书签目标分类解析、权限固化与冲突裁决（分离普通书签与旧版 v1/v2 常用书签）
   const normalizeBookmarkCategorySlug = (bookmark: TransferBookmark): string =>
     bookmark.categorySlug ? sliceCodePoints(slugify(bookmark.categorySlug), MAX_SLUG_LENGTH) : '';
@@ -634,22 +902,13 @@ export function planTransferImport(
   const normalBookmarks: TransferBookmark[] = [];
   const legacyCommonBookmarks: Array<{ bookmark: TransferBookmark; index: number }> = [];
   for (let index = 0; index < data.bookmarks.length; index += 1) {
-    const item = data.bookmarks[index];
+    const item = data.bookmarks[index]!;
     if (legacyCommonSlug !== null && normalizeBookmarkCategorySlug(item) === legacyCommonSlug) {
       legacyCommonBookmarks.push({ bookmark: item, index });
     } else {
       normalBookmarks.push(item);
     }
   }
-
-  type RawInsertEntry = {
-    bookmark: TransferBookmark;
-    urlNormalized: string;
-    categoryRef: CategoryRef | null;
-    pinned: boolean;
-    pinnedOrder: number | null;
-    explicitPinnedOrder?: number;
-  };
 
   const rawInserts: RawInsertEntry[] = [];
   const bookmarkUpdates: PlannedBookmarkUpdate[] = [];
@@ -747,147 +1006,27 @@ export function planTransferImport(
     summary.bookmarksCreated += 1;
   }
 
-  // 为 v3（或显式置顶）的新建普通书签按 (explicitPinnedOrder, index) 分配 pinnedOrder
-  const pinnedNormalInserts = rawInserts
-    .map((entry, index) => ({ entry, index }))
-    .filter(({ entry }) => entry.pinned)
-    .sort(
-      (a, b) =>
-        (a.entry.explicitPinnedOrder ?? Number.POSITIVE_INFINITY) -
-          (b.entry.explicitPinnedOrder ?? Number.POSITIVE_INFINITY) || a.index - b.index,
-    );
-  for (const { entry } of pinnedNormalInserts) {
-    if (!hasExistingPinned && entry.explicitPinnedOrder !== undefined) {
-      entry.pinnedOrder = entry.explicitPinnedOrder;
-      nextPinnedOrder = Math.max(nextPinnedOrder, entry.explicitPinnedOrder + 1);
-    } else {
-      entry.pinnedOrder = nextPinnedOrder;
-      nextPinnedOrder += 1;
-    }
-  }
+  nextPinnedOrder = assignPinnedOrdersForNormalInserts(
+    rawInserts,
+    hasExistingPinned,
+    nextPinnedOrder,
+  );
 
-  // 2b. 转换旧版 v1 / v2 系统「常用分类」下的书签：无损去重关联或私有固化迁入未分类并置顶
-  const bookmarkPinUpdates: PlannedBookmarkPinUpdate[] = [];
-  const pinnedExistingIds = new Set<number>();
-
-  if (legacyCommonEntry && legacyCommonBookmarks.length > 0) {
-    legacyCommonBookmarks.sort(
-      (a, b) =>
-        (a.bookmark.sortOrder ?? Number.POSITIVE_INFINITY) -
-          (b.bookmark.sortOrder ?? Number.POSITIVE_INFINITY) || a.index - b.index,
-    );
-
-    const legacyCommonVisibility = legacyCommonEntry.visibility;
-    for (const { bookmark: legacyItem } of legacyCommonBookmarks) {
-      const normalized = normalizeUrl(legacyItem.url);
-      const existingId = existingEarliestIdByUrl.get(normalized);
-      if (existingId !== undefined) {
-        const existingRow = existingById.get(existingId)!;
-        const plannedUpdate = bookmarkUpdateById.get(existingId);
-        if (plannedUpdate) {
-          if (plannedUpdate.pinned !== true) {
-            plannedUpdate.pinned = true;
-            plannedUpdate.pinnedOrder =
-              existingRow.pinned && typeof existingRow.pinnedOrder === 'number'
-                ? existingRow.pinnedOrder
-                : nextPinnedOrder++;
-          }
-          summary.bookmarksSkipped += 1;
-        } else if (!existingRow.pinned && !pinnedExistingIds.has(existingId)) {
-          bookmarkPinUpdates.push({
-            id: existingId,
-            pinned: true,
-            pinnedOrder: nextPinnedOrder++,
-          });
-          pinnedExistingIds.add(existingId);
-          summary.bookmarksUpdated += 1;
-        } else {
-          summary.bookmarksSkipped += 1;
-        }
-        continue;
-      }
-
-      const matchedInsert = firstInsertByUrl.get(normalized);
-      if (matchedInsert) {
-        if (!matchedInsert.pinned) {
-          matchedInsert.pinned = true;
-          matchedInsert.pinnedOrder = nextPinnedOrder++;
-        }
-        summary.bookmarksSkipped += 1;
-        continue;
-      }
-
-      // 仅存在于旧常用分类：按私有固化规则落入未分类并置顶
-      const uncatKey = liveKey(null, normalized);
-      if (existingLive.get(uncatKey) !== undefined) {
-        summary.bookmarksSkipped += 1;
-        continue;
-      }
-      const solidifiedVisibility = solidifyVisibility({
-        currentVisibility: legacyItem.visibility ?? 'private',
-        sourceEffectiveVisibility:
-          legacyItem.visibility === 'private' || legacyCommonVisibility === 'private'
-            ? 'private'
-            : 'public',
-        targetParentEffectiveVisibility: 'public',
-      });
-      const migratedEntry: RawInsertEntry = {
-        bookmark: {
-          ...legacyItem,
-          visibility: solidifiedVisibility,
-          categorySlug: null,
-          // 迁入未分类时丢弃旧常用 sortOrder，交由未分类顺序分配器避免冲突
-          sortOrder: undefined,
-        },
-        urlNormalized: normalized,
-        categoryRef: null,
-        pinned: true,
-        pinnedOrder: nextPinnedOrder++,
-      };
-      rawInserts.push(migratedEntry);
-      firstInsertByUrl.set(normalized, migratedEntry);
-      existingLive.set(uncatKey, -1);
-      summary.bookmarksCreated += 1;
-    }
-  }
+  const bookmarkPinUpdates = migrateLegacyCommonBookmarks({
+    legacyCommonEntry,
+    legacyCommonBookmarks,
+    existingEarliestIdByUrl,
+    existingById,
+    bookmarkUpdateById,
+    firstInsertByUrl,
+    existingLive,
+    rawInserts,
+    nextPinnedOrder,
+    summary,
+  });
 
   // 3. 确定性排序序号分配
-  const existingBookmarkCategories = new Set<string>();
-  const nextOrderByCategory = new Map<string, number>();
-  for (const row of snapshot.bookmarkMaxOrders) {
-    const key = categoryRefKey(
-      row.categoryId !== null ? { kind: 'existing', id: row.categoryId } : null,
-    );
-    existingBookmarkCategories.add(key);
-    nextOrderByCategory.set(key, Number(row.maxOrder ?? -1) + 1);
-  }
-
-  const allocateSortOrder = (ref: CategoryRef | null, explicit?: number): number => {
-    const key = categoryRefKey(ref);
-    const currentNext = nextOrderByCategory.get(key) ?? 0;
-    if (!existingBookmarkCategories.has(key) && explicit !== undefined) {
-      nextOrderByCategory.set(key, Math.max(currentNext, explicit + 1));
-      return explicit;
-    }
-    nextOrderByCategory.set(key, currentNext + 1);
-    return currentNext;
-  };
-
-  const bookmarkInserts: PlannedBookmarkInsert[] = rawInserts.map(
-    ({ bookmark, urlNormalized, categoryRef, pinned, pinnedOrder }) => ({
-      title: bookmark.title,
-      url: bookmark.url,
-      urlNormalized,
-      description: bookmark.description ?? null,
-      iconUrl: bookmark.iconUrl ?? null,
-      sortOrder: allocateSortOrder(categoryRef, bookmark.sortOrder),
-      categoryRef,
-      visibility: bookmark.visibility ?? 'private',
-      addedAt: bookmark.addedAt ?? undefined,
-      pinned,
-      pinnedOrder,
-    }),
-  );
+  const bookmarkInserts = finalizeBookmarkInserts(rawInserts, snapshot.bookmarkMaxOrders);
 
   return {
     categoryWaves,

@@ -2,7 +2,8 @@ import type { Bookmark, BookmarkInput, Visibility } from '@shared/api/types';
 
 import { useEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isAbortError, isUnauthorizedError } from '@/api/errors';
 
 export type BookmarkChange =
   | { kind: 'created' | 'updated'; bookmark: Bookmark }
@@ -16,14 +17,6 @@ type BookmarkMutationEffects = {
   onError: (message: string) => void;
   onUnauthorized?: () => void;
 };
-
-function isAbortError(error: unknown): boolean {
-  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
-}
-
-function isUnauthorized(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401;
-}
 
 /** 前后台共用书签写入与硬删除 Hook，提交成功后统一通知刷新整站快照。 */
 export function useBookmarkMutations(options: BookmarkMutationEffects) {
@@ -51,7 +44,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
 
   function handleMutationError(error: unknown, fallbackMessage: string) {
     if (isAbortError(error)) return;
-    if (isUnauthorized(error)) {
+    if (isUnauthorizedError(error)) {
       effects.current.onUnauthorized?.();
       return;
     }
@@ -76,7 +69,7 @@ export function useBookmarkMutations(options: BookmarkMutationEffects) {
       }
       return change;
     } catch (error) {
-      if (isUnauthorized(error)) {
+      if (isUnauthorizedError(error)) {
         effects.current.onUnauthorized?.();
       }
       throw error;

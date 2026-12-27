@@ -6,8 +6,11 @@ import type {
   BookmarkBatchVisibilityResponse,
 } from '../../src/shared/api/types';
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { env } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { getDb } from '../../src/worker/db';
+import { batchBookmarks } from '../../src/worker/services/bookmark-batch';
 import {
   adminHeaders,
   apiFetch,
@@ -20,6 +23,13 @@ import {
 } from './_helpers';
 
 beforeEach(() => resetDatabase());
+
+afterEach(async () => {
+  await env.DB.prepare('DROP TRIGGER IF EXISTS inject_move_unique_conflict').run();
+  await env.DB.prepare('DROP TRIGGER IF EXISTS inject_concurrent_move_delete').run();
+  await env.DB.prepare('DROP TRIGGER IF EXISTS inject_concurrent_pin_race').run();
+  await env.DB.prepare('DROP TRIGGER IF EXISTS inject_concurrent_unpin_race').run();
+});
 
 describe('POST /api/v1/bookmarks/batch auth, CSRF, and validation', () => {
   it('requires authentication and enforces same-origin CSRF', async () => {
@@ -630,5 +640,172 @@ describe('POST /api/v1/bookmarks/batch pin and unpin actions', () => {
 
     const afterUnpin = await getSnapshot(adminHeaders);
     expect(afterUnpin.bookmarks.every((b) => !b.pinned && b.pinnedOrder === null)).toBe(true);
+  });
+});
+
+describe('POST /api/v1/bookmarks/batch concurrency guards and returning counts', () => {
+  it('retries once when a concurrent insert triggers UNIQUE constraint failed during batch move', async () => {
+    const target = await createCategory({ name: 'Race Target', visibility: 'public' });
+    const conflictBm = await createBookmark({
+      title: 'Will Conflict',
+      url: 'https://race-conflict.example.com',
+      categoryId: null,
+    });
+    const okBm = await createBookmark({
+      title: 'Will Succeed',
+      url: 'https://race-ok.example.com',
+      categoryId: null,
+    });
+
+    const realDb = getDb(env);
+    let injected = false;
+    const dbWithRace = new Proxy(realDb, {
+      get(obj, prop, receiver) {
+        if (prop === 'batch') {
+          return async (...args: Parameters<typeof realDb.batch>) => {
+            if (!injected) {
+              injected = true;
+              await env.DB.prepare(
+                `INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order, pinned, pinned_order)
+                 VALUES (?, ?, ?, ?, 'public', 0, 0, NULL)`,
+              )
+                .bind(
+                  target.id,
+                  'Concurrent Target Item',
+                  'https://race-conflict.example.com',
+                  'https://race-conflict.example.com/',
+                )
+                .run();
+            }
+            return realDb.batch(...args);
+          };
+        }
+        const value = Reflect.get(obj, prop, receiver);
+        return typeof value === 'function' ? value.bind(obj) : value;
+      },
+    });
+
+    const result = await batchBookmarks(dbWithRace, {
+      action: 'move',
+      categoryId: target.id,
+      ids: [conflictBm.id, okBm.id],
+    });
+
+    expect(result).toEqual({ affected: 1, skippedConflicts: 1, skippedMissing: 0 });
+    const snapshot = await getSnapshot(adminHeaders);
+    const byId = new Map(snapshot.bookmarks.map((b) => [b.id, b]));
+    expect(byId.get(okBm.id)?.categoryId).toBe(target.id);
+    expect(byId.get(conflictBm.id)?.categoryId).toBeNull();
+  });
+
+  it('converts persistent UNIQUE constraint conflict during batch move into Chinese 409 business error', async () => {
+    const target = await createCategory({ name: 'Persistent Race Target', visibility: 'public' });
+    const bm = await createBookmark({
+      title: 'Move Blocked',
+      url: 'https://persistent-conflict.example.com',
+      categoryId: null,
+    });
+
+    await env.DB.prepare(
+      `CREATE TRIGGER inject_move_unique_conflict BEFORE UPDATE OF category_id ON bookmarks
+       WHEN NEW.id = ${bm.id} AND NEW.category_id = ${target.id}
+       BEGIN
+         INSERT INTO bookmarks (category_id, title, url, url_normalized, visibility, sort_order, pinned, pinned_order)
+         VALUES (${target.id}, 'Injected Conflict', 'https://persistent-conflict.example.com', 'https://persistent-conflict.example.com/', 'public', 99, 0, NULL);
+       END`,
+    ).run();
+
+    const res = await apiFetch('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'move', categoryId: target.id, ids: [bm.id] }),
+    });
+    expect(res.status).toBe(409);
+    const body = (await res.json()) as { error?: { code?: string; message?: string } };
+    expect(body.error?.code).toBe('conflict');
+    expect(body.error?.message).not.toMatch(/Unique constraint failed/i);
+    expect(body.error?.message).toMatch(/[\u4e00-\u9fff]/);
+  });
+
+  it('reports actual RETURNING affected and skipped counts when concurrent writes mutate later chunks', async () => {
+    // 1. batch move: 22 items (2 chunks of 18 + 4); chunk 1 deletes 1 item from chunk 2
+    const target = await createCategory({ name: 'Returning Target', visibility: 'public' });
+    const moveIds: number[] = [];
+    for (let i = 1; i <= 22; i += 1) {
+      const bm = await createBookmark({
+        title: `Ret Move ${i}`,
+        url: `https://ret-move-${i}.example.com`,
+        categoryId: null,
+      });
+      moveIds.push(bm.id);
+    }
+    await env.DB.prepare(
+      `CREATE TRIGGER inject_concurrent_move_delete AFTER UPDATE OF category_id ON bookmarks
+       WHEN NEW.id = ${moveIds[0]!}
+       BEGIN
+         DELETE FROM bookmarks WHERE id = ${moveIds[20]!};
+       END`,
+    ).run();
+
+    const moveRes = await apiJson<BookmarkBatchMoveResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'move', categoryId: target.id, ids: moveIds }),
+    });
+    expect(moveRes).toEqual({ affected: 21, skippedConflicts: 0, skippedMissing: 1 });
+    await env.DB.prepare('DROP TRIGGER IF EXISTS inject_concurrent_move_delete').run();
+
+    // 2. batch pin: 35 items (2 chunks of 30 + 5); chunk 1 deletes 1 & pins 1 in chunk 2
+    const pinIds: number[] = [];
+    for (let i = 1; i <= 35; i += 1) {
+      const bm = await createBookmark({
+        title: `Ret Pin ${i}`,
+        url: `https://ret-pin-${i}.example.com`,
+        pinned: false,
+      });
+      pinIds.push(bm.id);
+    }
+    await env.DB.prepare(
+      `CREATE TRIGGER inject_concurrent_pin_race AFTER UPDATE OF pinned ON bookmarks
+       WHEN NEW.id = ${pinIds[0]!} AND NEW.pinned = 1
+       BEGIN
+         DELETE FROM bookmarks WHERE id = ${pinIds[32]!};
+         UPDATE bookmarks SET pinned = 1, pinned_order = 999 WHERE id = ${pinIds[33]!};
+       END`,
+    ).run();
+
+    const pinRes = await apiJson<BookmarkBatchPinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'pin', ids: pinIds }),
+    });
+    expect(pinRes).toEqual({ affected: 33, skippedAlreadyPinned: 1, skippedMissing: 1 });
+    await env.DB.prepare('DROP TRIGGER IF EXISTS inject_concurrent_pin_race').run();
+
+    // 3. batch unpin: 95 pinned items (2 chunks of 90 + 5); chunk 1 deletes 1 & unpins 1 in chunk 2
+    const unpinIds: number[] = [];
+    for (let i = 1; i <= 95; i += 1) {
+      const bm = await createBookmark({
+        title: `Ret Unpin ${i}`,
+        url: `https://ret-unpin-${i}.example.com`,
+        pinned: true,
+      });
+      unpinIds.push(bm.id);
+    }
+    await env.DB.prepare(
+      `CREATE TRIGGER inject_concurrent_unpin_race AFTER UPDATE OF pinned ON bookmarks
+       WHEN NEW.id = ${unpinIds[0]!} AND NEW.pinned = 0
+       BEGIN
+         DELETE FROM bookmarks WHERE id = ${unpinIds[92]!};
+         UPDATE bookmarks SET pinned = 0, pinned_order = NULL WHERE id = ${unpinIds[93]!};
+       END`,
+    ).run();
+
+    const unpinRes = await apiJson<BookmarkBatchUnpinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'unpin', ids: unpinIds }),
+    });
+    expect(unpinRes).toEqual({ affected: 93, skippedNotPinned: 1, skippedMissing: 1 });
   });
 });

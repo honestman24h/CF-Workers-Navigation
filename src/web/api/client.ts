@@ -5,6 +5,7 @@ import { createApiClient, ApiError } from '@shared/api/client';
 import { ENDPOINTS, buildQuery } from '@shared/api/endpoints';
 
 export { ApiError } from '@shared/api/client';
+export { isAbortError, isStaleStateError, isUnauthorizedError } from './errors';
 
 const pendingRequests = new Set<AbortController>();
 export function invalidateApiRequests() {

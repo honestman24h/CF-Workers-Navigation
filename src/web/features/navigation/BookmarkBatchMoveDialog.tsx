@@ -40,6 +40,14 @@ export function BookmarkBatchMoveDialog({
     [categories, targetCategoryId],
   );
 
+  // 目标分类在实时快照中消失时自动回退重置为未分类，避免提交已删除的过期分类 ID。
+  const effectiveTargetCategoryId = targetCategory ? targetCategory.id : null;
+  useEffect(() => {
+    if (targetCategoryId !== null && !targetCategory) {
+      setTargetCategoryId(null);
+    }
+  }, [targetCategoryId, targetCategory]);
+
   const willSolidifyPrivate = useMemo(() => {
     const targetIsPrivate = targetCategory?.effectiveVisibility === 'private';
     if (targetIsPrivate) return false;
@@ -47,9 +55,9 @@ export function BookmarkBatchMoveDialog({
       (item) =>
         item.effectiveVisibility === 'private' &&
         item.visibility === 'public' &&
-        item.categoryId !== targetCategoryId,
+        item.categoryId !== effectiveTargetCategoryId,
     );
-  }, [selectedBookmarks, targetCategory, targetCategoryId]);
+  }, [selectedBookmarks, targetCategory, effectiveTargetCategoryId]);
 
   const selectedCount = selectedBookmarks.length;
   const overLimit = selectedCount > BOOKMARK_BATCH_MAX_IDS;
@@ -67,7 +75,7 @@ export function BookmarkBatchMoveDialog({
         onSubmit={(event) => {
           event.preventDefault();
           if (busy || selectedCount === 0 || overLimit) return;
-          void onSubmit(targetCategoryId);
+          void onSubmit(effectiveTargetCategoryId);
         }}
       >
         <div className="min-w-0">
@@ -77,8 +85,8 @@ export function BookmarkBatchMoveDialog({
             disabled={busy}
             categories={categories}
             selected={
-              targetCategoryId !== null
-                ? { kind: 'categoryId', id: targetCategoryId }
+              effectiveTargetCategoryId !== null
+                ? { kind: 'categoryId', id: effectiveTargetCategoryId }
                 : { kind: 'virtual', id: UNCATEGORIZED_SLUG }
             }
             virtualItems={UNCATEGORIZED_ITEM}

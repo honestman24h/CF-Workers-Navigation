@@ -4,7 +4,8 @@ import type { CategoryFormPayload } from './CategoryFormDialog';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 
-import { api, ApiError } from '@/api/client';
+import { api } from '@/api/client';
+import { isUnauthorizedError } from '@/api/errors';
 
 type CategoryMutationEffects = {
   onRefresh: () => void;
@@ -12,10 +13,6 @@ type CategoryMutationEffects = {
   onError?: (message: string) => void;
   onUnauthorized?: () => void;
 };
-
-function isUnauthorized(error: unknown): boolean {
-  return error instanceof ApiError && error.status === 401;
-}
 
 /** 首页原地分类管理变更 Hook：创建、编辑、权限切换、硬删除与原子排序。 */
 export function useCategoryMutations(effects: CategoryMutationEffects) {
@@ -52,7 +49,7 @@ export function useCategoryMutations(effects: CategoryMutationEffects) {
         if (aliveRef.current) effectsRef.current.onSuccess?.(successMessage);
         return result;
       } catch (caught) {
-        if (isUnauthorized(caught)) {
+        if (isUnauthorizedError(caught)) {
           effectsRef.current.onUnauthorized?.();
         }
         throw caught;
@@ -84,7 +81,7 @@ export function useCategoryMutations(effects: CategoryMutationEffects) {
           next === 'private' ? '已设为私有分类' : '已设为公开分类',
         );
       } catch (caught) {
-        if (!isUnauthorized(caught) && aliveRef.current) {
+        if (!isUnauthorizedError(caught) && aliveRef.current) {
           effectsRef.current.onError?.(caught instanceof Error ? caught.message : '切换权限失败');
         }
       }
@@ -98,7 +95,7 @@ export function useCategoryMutations(effects: CategoryMutationEffects) {
         await run(`del:${category.id}`, () => api.deleteCategory(category.id), '分类已删除');
         return true;
       } catch (caught) {
-        if (!isUnauthorized(caught) && aliveRef.current) {
+        if (!isUnauthorizedError(caught) && aliveRef.current) {
           effectsRef.current.onError?.(caught instanceof Error ? caught.message : '删除分类失败');
         }
         return false;
@@ -123,7 +120,7 @@ export function useCategoryMutations(effects: CategoryMutationEffects) {
         if (aliveRef.current) effectsRef.current.onSuccess?.('分类排序已保存');
         return true;
       } catch (caught) {
-        if (isUnauthorized(caught)) {
+        if (isUnauthorizedError(caught)) {
           effectsRef.current.onUnauthorized?.();
           return false;
         }

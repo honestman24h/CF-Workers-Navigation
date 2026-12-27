@@ -703,4 +703,36 @@ describe('planTransferImport', () => {
       slug: '常用',
     });
   });
+
+  it('does not double-count categoriesFlattened for 3+ level descendants under legacy common category', () => {
+    const plan = planTransferImport(
+      emptySnapshot(),
+      {
+        version: 2,
+        sourceFormat: 'json',
+        exportedAt: '2026-01-01T00:00:00Z',
+        categories: [
+          {
+            name: '常用',
+            slug: 'common',
+            parentSlug: null,
+            visibility: 'private',
+            legacyCommon: true,
+          },
+          { name: 'Mid', slug: 'mid', parentSlug: 'common', visibility: 'public' },
+          { name: 'Leaf', slug: 'leaf', parentSlug: 'mid', visibility: 'public' },
+        ],
+        bookmarks: [],
+      },
+      'skip',
+    );
+
+    expect(plan.summary.categoriesFlattened).toBe(2);
+    const created = plan.categoryWaves.flat();
+    expect(created.map((c) => c.slug).sort()).toEqual(['leaf', 'mid']);
+    for (const item of created) {
+      expect(item.parentRef).toBeNull();
+      expect(item.visibility).toBe('private');
+    }
+  });
 });

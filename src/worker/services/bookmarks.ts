@@ -22,7 +22,7 @@ import {
 } from '../visibility';
 import { assertCategoryExists, getCategoryEffectiveVisibility } from './categories';
 import { ServiceError } from './errors';
-import { batchUpdatePinnedOrders, batchUpdateSortOrders } from './reorder';
+import { batchUpdatePinnedOrders, batchUpdateSortOrders, planReorderUpdates } from './reorder';
 
 type BookmarkRow = {
   id: number;
@@ -386,40 +386,27 @@ export async function reorderBookmarks(db: Db, ids: number[]): Promise<void> {
   const categoryId = rows[0].categoryId ?? null;
   const scopeGuard =
     categoryId === null ? isNull(bookmarks.categoryId) : eq(bookmarks.categoryId, categoryId);
-  const existingSorted = [...rows].sort((a, b) => a.sortOrder - b.sortOrder || a.id - b.id);
-  const slots = existingSorted.map((row) => row.sortOrder);
-  const strictlyIncreasing = slots.every((value, index) => index === 0 || value > slots[index - 1]);
+  const planned = await planReorderUpdates({
+    orderedIds: unique,
+    selectedRows: rows.map((row) => ({ id: row.id, order: row.sortOrder })),
+    loadAllInScope: async () => {
+      const allInScope = await db
+        .select({ id: bookmarks.id, sortOrder: bookmarks.sortOrder })
+        .from(bookmarks)
+        .where(scopeGuard)
+        .orderBy(bookmarks.sortOrder, bookmarks.id);
+      return allInScope.map((row) => ({ id: row.id, order: row.sortOrder }));
+    },
+  });
 
-  const updates: Array<{ id: number; sortOrder: number }> = [];
-  if (strictlyIncreasing) {
-    const currentById = new Map(rows.map((row) => [row.id, row.sortOrder]));
-    for (let index = 0; index < unique.length; index += 1) {
-      const id = unique[index];
-      const nextOrder = slots[index];
-      if (currentById.get(id) !== nextOrder) {
-        updates.push({ id, sortOrder: nextOrder });
-      }
-    }
-  } else {
-    const allInScope = await db
-      .select({ id: bookmarks.id, sortOrder: bookmarks.sortOrder })
-      .from(bookmarks)
-      .where(scopeGuard)
-      .orderBy(bookmarks.sortOrder, bookmarks.id);
-
-    const targetSet = new Set(unique);
-    const currentById = new Map(allInScope.map((row) => [row.id, row.sortOrder]));
-    let cursor = 0;
-    for (let index = 0; index < allInScope.length; index += 1) {
-      const nextId = targetSet.has(allInScope[index].id) ? unique[cursor++] : allInScope[index].id;
-      if (currentById.get(nextId) !== index) {
-        updates.push({ id: nextId, sortOrder: index });
-      }
-    }
-  }
-
-  if (updates.length > 0) {
-    await batchUpdateSortOrders(db, bookmarks, bookmarks.id, updates, scopeGuard);
+  if (planned.length > 0) {
+    await batchUpdateSortOrders(
+      db,
+      bookmarks,
+      bookmarks.id,
+      planned.map((item) => ({ id: item.id, sortOrder: item.order })),
+      scopeGuard,
+    );
   }
 }
 
@@ -457,46 +444,24 @@ export async function reorderPinnedBookmarks(db: Db, ids: number[]): Promise<voi
     throw new ServiceError(400, 'validation_error', '只能对已加入常用的书签排序');
   }
 
-  const existingSorted = [...rows].sort((a, b) => {
-    const orderA = a.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
-    const orderB = b.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
-    return orderA - orderB || a.id - b.id;
+  const planned = await planReorderUpdates({
+    orderedIds: unique,
+    selectedRows: rows.map((row) => ({ id: row.id, order: row.pinnedOrder })),
+    requireNonNegative: true,
+    loadAllInScope: async () => {
+      const allPinned = await db
+        .select({ id: bookmarks.id, pinnedOrder: bookmarks.pinnedOrder })
+        .from(bookmarks)
+        .where(eq(bookmarks.pinned, true))
+        .orderBy(sql`${bookmarks.pinnedOrder} IS NULL ASC`, bookmarks.pinnedOrder, bookmarks.id);
+      return allPinned.map((row) => ({ id: row.id, order: row.pinnedOrder }));
+    },
   });
-  const slots = existingSorted.map((row) => row.pinnedOrder);
-  const strictlyIncreasing = slots.every(
-    (value, index): value is number =>
-      value !== null && value >= 0 && (index === 0 || value > (slots[index - 1] ?? -1)),
-  );
 
-  const updates: Array<{ id: number; pinnedOrder: number }> = [];
-  if (strictlyIncreasing) {
-    const currentById = new Map(rows.map((row) => [row.id, row.pinnedOrder]));
-    for (let index = 0; index < unique.length; index += 1) {
-      const id = unique[index];
-      const nextOrder = slots[index]!;
-      if (currentById.get(id) !== nextOrder) {
-        updates.push({ id, pinnedOrder: nextOrder });
-      }
-    }
-  } else {
-    const allPinned = await db
-      .select({ id: bookmarks.id, pinnedOrder: bookmarks.pinnedOrder })
-      .from(bookmarks)
-      .where(eq(bookmarks.pinned, true))
-      .orderBy(sql`${bookmarks.pinnedOrder} IS NULL ASC`, bookmarks.pinnedOrder, bookmarks.id);
-
-    const targetSet = new Set(unique);
-    const currentById = new Map(allPinned.map((row) => [row.id, row.pinnedOrder]));
-    let cursor = 0;
-    for (let index = 0; index < allPinned.length; index += 1) {
-      const nextId = targetSet.has(allPinned[index].id) ? unique[cursor++] : allPinned[index].id;
-      if (currentById.get(nextId) !== index) {
-        updates.push({ id: nextId, pinnedOrder: index });
-      }
-    }
-  }
-
-  if (updates.length > 0) {
-    await batchUpdatePinnedOrders(db, updates);
+  if (planned.length > 0) {
+    await batchUpdatePinnedOrders(
+      db,
+      planned.map((item) => ({ id: item.id, pinnedOrder: item.order })),
+    );
   }
 }

@@ -11,6 +11,7 @@ export * from './api/types';
 export * from './api/endpoints';
 export * from './api/client';
 export * from './bookmarks';
+export * from './category-rules';
 export * from './errors';
 export * from './extension-config';
 export * from './navigation';

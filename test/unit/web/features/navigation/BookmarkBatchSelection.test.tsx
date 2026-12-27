@@ -517,7 +517,7 @@ async function mountNavApp(
   await waitFor(() =>
     readyCheck
       ? readyCheck(mounted.container)
-      : Boolean(mounted.container.querySelector('main li.bookmark-card')),
+      : Boolean(mounted.container.querySelector('main a[target="_blank"][href]')),
   );
   await act(async () => {
     await router.load();
@@ -633,11 +633,11 @@ it('toggles selection in both card and icon views without external links or card
   await click(buttonWithText(main, '选择'));
 
   // No external bookmark links and no single-card action menus in selection mode
-  expect(main.querySelectorAll('li.bookmark-card a[href]').length).toBe(0);
+  expect(main.querySelectorAll('a[target="_blank"][href]').length).toBe(0);
   expect(main.querySelectorAll('button[aria-label^="更多操作"]').length).toBe(0);
 
   // Shift range selection across GitHub (index 0) -> Vite Guide (index 3)
-  const cardButtons = [...main.querySelectorAll<HTMLButtonElement>('li.bookmark-card button')];
+  const cardButtons = [...main.querySelectorAll<HTMLButtonElement>('button[aria-label^="选择 "]')];
   expect(cardButtons.length).toBe(4);
   await click(cardButtons[0]!);
   expect(cardButtons[0]!.getAttribute('aria-pressed')).toBe('true');
@@ -650,9 +650,9 @@ it('toggles selection in both card and icon views without external links or card
   // Switch to icon view while staying in selection mode -> cards still selectable without links/menus
   await click(main.querySelector<HTMLButtonElement>('button[aria-label="图标视图"]')!);
   await flush();
-  expect(main.querySelectorAll('li.bookmark-card a[href]').length).toBe(0);
+  expect(main.querySelectorAll('a[target="_blank"][href]').length).toBe(0);
   expect(main.querySelectorAll('button[aria-label^="更多操作"]').length).toBe(0);
-  const iconButtons = [...main.querySelectorAll<HTMLButtonElement>('li.bookmark-card button')];
+  const iconButtons = [...main.querySelectorAll<HTMLButtonElement>('button[aria-label^="选择 "]')];
   expect(iconButtons.length).toBe(4);
   expect(iconButtons[0]!.getAttribute('aria-pressed')).toBe('true');
   await click(iconButtons[0]!);
@@ -661,7 +661,7 @@ it('toggles selection in both card and icon views without external links or card
   // Press Esc with no dialog open -> exits selection mode and clears selection
   await pressKey(window, 'Escape');
   expect(buttonWithText(main, '选择').getAttribute('aria-pressed')).toBe('false');
-  expect(main.querySelectorAll('li.bookmark-card a[href]').length).toBe(4);
+  expect(main.querySelectorAll('a[target="_blank"][href]').length).toBe(4);
 });
 
 it('supports page-level and non-empty group-level select-all in root category view and page-level in flat views', async () => {
@@ -701,7 +701,7 @@ it('supports page-level and non-empty group-level select-all in root category vi
   await click(buttonWithText(main, '全选本页'));
   expect(buttonWithText(main, '取消全选')).toBeDefined();
   expect(
-    [...main.querySelectorAll<HTMLButtonElement>('li.bookmark-card button')].every(
+    [...main.querySelectorAll<HTMLButtonElement>('button[aria-label^="选择 "]')].every(
       (b) => b.getAttribute('aria-pressed') === 'true',
     ),
   ).toBe(true);
@@ -709,7 +709,7 @@ it('supports page-level and non-empty group-level select-all in root category vi
   // Deselect all page
   await click(buttonWithText(main, '取消全选'));
   expect(
-    [...main.querySelectorAll<HTMLButtonElement>('li.bookmark-card button')].every(
+    [...main.querySelectorAll<HTMLButtonElement>('button[aria-label^="选择 "]')].every(
       (b) => b.getAttribute('aria-pressed') === 'false',
     ),
   ).toBe(true);
@@ -721,7 +721,7 @@ it('supports page-level and non-empty group-level select-all in root category vi
   await click(buttonWithText(main, '全选本页'));
   expect(buttonWithText(main, '取消全选')).toBeDefined();
   expect(
-    [...main.querySelectorAll<HTMLButtonElement>('li.bookmark-card button')].every(
+    [...main.querySelectorAll<HTMLButtonElement>('button[aria-label^="选择 "]')].every(
       (b) => b.getAttribute('aria-pressed') === 'true',
     ),
   ).toBe(true);
@@ -887,7 +887,7 @@ it('hides 删除 in 常用 view, supports batch hard delete with confirmation in
 
   expect(server.state.batchRequests).toEqual([{ action: 'delete', ids: [106, 107] }]);
   expect(document.body.textContent).toContain('已删除 2 条书签');
-  expect(main.querySelectorAll('li.bookmark-card').length).toBe(0);
+  expect(main.querySelectorAll('button[aria-label^="选择 "]').length).toBe(0);
   expect(document.querySelector('[role="toolbar"][aria-label="书签批量操作"]')).toBeNull();
 });
 
@@ -1101,4 +1101,157 @@ it('shows only 移出常用 (no 加入常用 and no 删除) in 常用 view and u
   await click(buttonWithText(sidebar, '开发'));
   await flush();
   expect(main.textContent).toContain('GitHub');
+});
+
+it('prunes stale selection when search query changes so hidden items never ghost-revive', async () => {
+  const server = createFakeServer();
+  server.state.bookmarks.push(
+    {
+      id: 201,
+      title: 'Alpha Docs',
+      url: 'https://alpha.example.com',
+      description: 'Alpha item',
+      iconUrl: null,
+      categoryId: 1,
+      categorySlug: 'dev',
+      categoryName: '开发',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 2,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-08 00:00:00',
+      updatedAt: '2026-01-08 00:00:00',
+    },
+    {
+      id: 202,
+      title: 'Beta Guide',
+      url: 'https://beta.example.com',
+      description: 'Beta item',
+      iconUrl: null,
+      categoryId: 1,
+      categorySlug: 'dev',
+      categoryName: '开发',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 3,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-09 00:00:00',
+      updatedAt: '2026-01-09 00:00:00',
+    },
+  );
+
+  const { container } = await mountNavApp(server, '/');
+  const main = container.querySelector('main')!;
+  const searchInput = container.querySelector<HTMLInputElement>('input[name="q"]')!;
+
+  // 1. Search "Alpha", enter selection mode and select Alpha Docs
+  await fill(searchInput, 'Alpha');
+  await flush();
+  await click(buttonWithText(main, '选择'));
+  const alphaBtn = main.querySelector<HTMLButtonElement>('button[aria-label*="Alpha Docs"]')!;
+  await click(alphaBtn);
+  expect(alphaBtn.getAttribute('aria-pressed')).toBe('true');
+
+  // 2. Change query to "Beta" (Alpha Docs becomes hidden)
+  await fill(searchInput, 'Beta');
+  await flush();
+  expect(main.querySelector('button[aria-label*="Alpha Docs"]')).toBeNull();
+  expect(document.querySelector('[role="toolbar"][aria-label="书签批量操作"]')).toBeNull();
+
+  // 3. Change query to "a" (matches both Alpha Docs and Beta Guide) -> Alpha Docs must NOT revive
+  await fill(searchInput, 'a');
+  await flush();
+  const alphaAgain = main.querySelector<HTMLButtonElement>('button[aria-label*="Alpha Docs"]')!;
+  expect(alphaAgain.getAttribute('aria-pressed')).toBe('false');
+  expect(document.querySelector('[role="toolbar"][aria-label="书签批量操作"]')).toBeNull();
+});
+
+it('renders valid phrasing markup inside selection buttons, folds visible category badge into aria-label, and avoids title on pointer-events-none compact private badges', async () => {
+  const server = createFakeServer();
+  server.state.bookmarks.find((b) => b.id === 101)!.visibility = 'private';
+  server.state.bookmarks.find((b) => b.id === 103)!.pinned = true;
+  server.state.bookmarks.find((b) => b.id === 103)!.pinnedOrder = 2;
+
+  const { container } = await mountNavApp(server, '/');
+  const main = container.querySelector('main')!;
+
+  // In 常用 view (card view), enter selection mode
+  await click(buttonWithText(main, '选择'));
+  const reactSelectBtn = main.querySelector<HTMLButtonElement>('button[aria-label*="React Docs"]')!;
+  // Valid HTML button content model: no block-level <div> descendants inside <button>
+  expect(reactSelectBtn.querySelector('div')).toBeNull();
+  // Visible category badge ("开发 / 前端") must be included in button's accessible name
+  expect(reactSelectBtn.getAttribute('aria-label')).toContain('开发 / 前端');
+  // No redundant title attributes on inner nodes masked by button aria-label
+  expect(reactSelectBtn.querySelectorAll('[title]').length).toBe(0);
+
+  // Exit selection mode, switch to icon view and enter sort mode -> compact branch renders private badge without title
+  await click(buttonWithText(main, '完成选择'));
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label="图标视图"]')!);
+  await flush();
+  await click(buttonWithText(main, '排序'));
+  const hiddenBadgesWithTitle = main.querySelectorAll('[aria-hidden="true"][title]');
+  expect(hiddenBadgesWithTitle.length).toBe(0);
+});
+
+it('resets disappeared target category on 404 refresh and closes move dialog via live gating when selected bookmarks disappear on 409 refresh', async () => {
+  const server = createFakeServer();
+  const { container } = await mountNavApp(server, '/?category=dev');
+  const main = container.querySelector('main')!;
+
+  await click(buttonWithText(main, '选择'));
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!);
+
+  const toolbar = document.querySelector<HTMLElement>(
+    '[role="toolbar"][aria-label="书签批量操作"]',
+  )!;
+  await click(buttonWithText(toolbar, '移动分类'));
+  await waitFor(() => Boolean(document.querySelector('[role="dialog"]')));
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+
+  // Select target category 设计 (id: 4)
+  const trigger = dialog.querySelector<HTMLButtonElement>('#batch-move-category')!;
+  await click(trigger);
+  await waitFor(() => Boolean(document.querySelector('[role="tree"]')));
+  const designItem = [...document.querySelectorAll<HTMLElement>('[role="treeitem"]')].find((item) =>
+    item.textContent?.includes('设计'),
+  )!;
+  await click(designItem);
+  await flush();
+  expect(trigger.textContent).toContain('设计');
+
+  // Simulate another device deleting 设计 (id: 4) before submit -> server returns 404
+  server.state.categories = server.state.categories.filter((c) => c.id !== 4);
+  const before404Refresh = server.state.snapshotRequests;
+  await click(buttonWithText(dialog, '确认移动'));
+  await waitFor(() => server.state.snapshotRequests > before404Refresh);
+  await flush();
+
+  const findMoveDialog = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="dialog"]')].find((el) =>
+      el.textContent?.includes('移动书签到分类'),
+    );
+
+  // Dialog remains open because GitHub is still selected, and targetCategoryId auto-resets to 未分类
+  expect(findMoveDialog()).toBeDefined();
+  expect(document.querySelector<HTMLButtonElement>('#batch-move-category')?.textContent).toContain(
+    '未分类',
+  );
+
+  // Next, simulate 409 conflict where selected bookmark was concurrently deleted on server -> snapshot refresh empties selectedIds -> dialog auto-closes
+  server.state.batchHandler = async () => {
+    server.state.bookmarks = server.state.bookmarks.filter((b) => b.id !== 101);
+    return jsonResponse(
+      { error: { code: 'conflict', message: '目标分类中存在并发新增的重复网址，请刷新后重试' } },
+      409,
+    );
+  };
+  const before409Refresh = server.state.snapshotRequests;
+  await click(buttonWithText(findMoveDialog()!, '确认移动'));
+  await waitFor(() => server.state.snapshotRequests > before409Refresh);
+  await flush();
+
+  expect(findMoveDialog()).toBeUndefined();
 });
