@@ -10,6 +10,7 @@ export const ENDPOINTS = {
   bookmarks: `${API_V1_PREFIX}/bookmarks`,
   bookmarksReorder: `${API_V1_PREFIX}/bookmarks/reorder`,
   bookmarksPinnedReorder: `${API_V1_PREFIX}/bookmarks/pinned/reorder`,
+  bookmarksBatch: `${API_V1_PREFIX}/bookmarks/batch`,
   bookmarksMetadata: `${API_V1_PREFIX}/bookmarks/metadata`,
   bookmarksFavicon: `${API_V1_PREFIX}/bookmarks/favicon`,
   iconProxy: `${API_V1_PREFIX}/icons/proxy`,

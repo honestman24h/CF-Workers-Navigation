@@ -3,14 +3,20 @@ import type { CSSProperties } from 'react';
 import type { CategoryNode } from '@/features/categories/tree';
 import type { Bookmark, Category } from '@shared/api/types';
 
-import type { BookmarkActions } from './BookmarkSection';
+import type { BookmarkActions, BookmarkSelectionControl } from './BookmarkSection';
 
 import { LockKeyhole } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 
 import { categoryIcon } from '@/features/categories/icons';
 
-import { CategoryAddButton, FeedContent, SortModeToggle } from './BookmarkSection';
+import {
+  CategoryAddButton,
+  FeedContent,
+  SelectAllToggle,
+  SelectModeToggle,
+  SortModeToggle,
+} from './BookmarkSection';
 import { categorySectionId } from './categoryBrowse';
 import { CategoryCardMenu } from './CategoryCardMenu';
 
@@ -30,12 +36,18 @@ export const CategoryGroups = memo(function CategoryGroups({
   selectedSlug,
   actions,
   categoryActions,
+  openSortScopes,
+  onToggleSortScope,
+  selection,
 }: {
   root: CategoryNode;
   bookmarks: Bookmark[];
   selectedSlug?: string;
   actions: BookmarkActions;
   categoryActions?: CategoryManageActions;
+  openSortScopes?: ReadonlySet<string>;
+  onToggleSortScope?: (scopeKey: string) => void;
+  selection?: BookmarkSelectionControl;
 }) {
   const Icon = categoryIcon(root.icon);
   const byCategoryId = useMemo(() => {
@@ -48,6 +60,20 @@ export const CategoryGroups = memo(function CategoryGroups({
     }
     return map;
   }, [bookmarks]);
+
+  const orderedCategories = useMemo(() => [root, ...root.children], [root]);
+  const pageBookmarkIds = useMemo(
+    () =>
+      orderedCategories.flatMap((category) =>
+        (byCategoryId.get(category.id) ?? []).map((item) => item.id),
+      ),
+    [orderedCategories, byCategoryId],
+  );
+  const selectionActive = Boolean(actions.authed && selection?.active);
+  const allPageSelected =
+    selectionActive &&
+    pageBookmarkIds.length > 0 &&
+    pageBookmarkIds.every((id) => selection?.selectedIds.has(id) ?? false);
 
   return (
     <section
@@ -69,7 +95,16 @@ export const CategoryGroups = memo(function CategoryGroups({
           ) : null}
         </div>
         {actions.authed ? (
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {selectionActive && pageBookmarkIds.length > 0 ? (
+              <SelectAllToggle
+                label={allPageSelected ? '取消全选' : '全选本页'}
+                onToggle={() => selection?.onToggleScope(pageBookmarkIds)}
+              />
+            ) : null}
+            {selection && (pageBookmarkIds.length > 0 || selection.active) ? (
+              <SelectModeToggle active={selection.active} onToggle={selection.onToggleMode} />
+            ) : null}
             {actions.onCreate ? (
               <CategoryAddButton
                 label={`添加书签到「${root.name}」`}
@@ -92,7 +127,7 @@ export const CategoryGroups = memo(function CategoryGroups({
         ) : null}
       </div>
       <div className="space-y-7 sm:space-y-8">
-        {[root, ...root.children].map((category, index) => (
+        {orderedCategories.map((category, index) => (
           <CategoryGroup
             key={category.id}
             category={category}
@@ -104,6 +139,11 @@ export const CategoryGroups = memo(function CategoryGroups({
             selected={selectedSlug === category.slug && category.id !== root.id}
             actions={actions}
             categoryActions={categoryActions}
+            sortActive={openSortScopes?.has(`cat:${category.id}`)}
+            onToggleSort={
+              onToggleSortScope ? () => onToggleSortScope(`cat:${category.id}`) : undefined
+            }
+            selection={selection}
           />
         ))}
       </div>
@@ -121,6 +161,9 @@ const CategoryGroup = memo(function CategoryGroup({
   selected,
   actions,
   categoryActions,
+  sortActive,
+  onToggleSort,
+  selection,
 }: {
   category: CategoryNode;
   items: Bookmark[];
@@ -131,10 +174,21 @@ const CategoryGroup = memo(function CategoryGroup({
   selected: boolean;
   actions: BookmarkActions;
   categoryActions?: CategoryManageActions;
+  sortActive?: boolean;
+  onToggleSort?: () => void;
+  selection?: BookmarkSelectionControl;
 }) {
-  const [sortMode, setSortMode] = useState(false);
+  const [localSortMode, setLocalSortMode] = useState(false);
+  const sortMode = sortActive !== undefined ? sortActive : localSortMode;
+  const toggleSort = onToggleSort ?? (() => setLocalSortMode((prev) => !prev));
   const title = direct ? '直属书签' : category.name;
   const canReorder = actions.authed && items.length > 1;
+  const groupIds = useMemo(() => items.map((item) => item.id), [items]);
+  const selectionActive = Boolean(actions.authed && selection?.active);
+  const allGroupSelected =
+    selectionActive &&
+    groupIds.length > 0 &&
+    groupIds.every((id) => selection?.selectedIds.has(id) ?? false);
   if (hideEmpty && items.length === 0) return null;
 
   const intrinsicHeightRem =
@@ -166,7 +220,14 @@ const CategoryGroup = memo(function CategoryGroup({
             </span>
           ) : null}
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          {selectionActive && groupIds.length > 0 ? (
+            <SelectAllToggle
+              label={allGroupSelected ? '取消本组' : '全选本组'}
+              ariaLabel={allGroupSelected ? `取消本组：${title}` : `全选本组：${title}`}
+              onToggle={() => selection?.onToggleScope(groupIds)}
+            />
+          ) : null}
           {!direct && actions.authed && actions.onCreate ? (
             <CategoryAddButton
               label={`添加书签到「${category.name}」`}
@@ -184,9 +245,7 @@ const CategoryGroup = memo(function CategoryGroup({
               onDelete={categoryActions.onDelete}
             />
           ) : null}
-          {canReorder ? (
-            <SortModeToggle active={sortMode} onToggle={() => setSortMode((prev) => !prev)} />
-          ) : null}
+          {canReorder ? <SortModeToggle active={sortMode} onToggle={toggleSort} /> : null}
           <span className="shrink-0 rounded-md bg-secondary/80 px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
             {items.length} 项
           </span>
@@ -200,7 +259,8 @@ const CategoryGroup = memo(function CategoryGroup({
         showCategoryBadge={false}
         eagerIcons={eagerIcons}
         reorderable
-        sortMode={sortMode && canReorder}
+        sortMode={sortMode && canReorder && !selectionActive}
+        selection={selection}
         emptyMessage="这个分类还没有网站。"
         emptyAction={
           actions.authed && actions.onCreate

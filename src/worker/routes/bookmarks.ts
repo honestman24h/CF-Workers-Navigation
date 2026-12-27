@@ -3,7 +3,9 @@ import type { AppEnv } from '../types';
 import { Hono } from 'hono';
 import { z } from 'zod';
 
+import { BOOKMARK_BATCH_MAX_IDS } from '../../shared/api/types';
 import { handleServiceError, idParamSchema, parseJson } from '../http';
+import { batchBookmarks } from '../services/bookmark-batch';
 import {
   createBookmark,
   deleteBookmark,
@@ -38,6 +40,20 @@ const reorderSchema = z.object({
 const pinnedReorderSchema = z.object({
   ids: z.array(z.number().int().positive()).min(1).max(500),
 });
+
+const batchIdsSchema = z.array(z.number().int().positive()).min(1).max(BOOKMARK_BATCH_MAX_IDS);
+
+const bookmarkBatchSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('move'),
+    ids: batchIdsSchema,
+    categoryId: z.number().int().positive().nullable(),
+  }),
+  z.object({
+    action: z.literal('delete'),
+    ids: batchIdsSchema,
+  }),
+]);
 
 const bookmarksRoutes = new Hono<AppEnv>();
 
@@ -81,6 +97,17 @@ bookmarksRoutes.post('/pinned/reorder', async (c) => {
     const input = pinnedReorderSchema.parse(body.body);
     await reorderPinnedBookmarks(c.get('db'), input.ids);
     return c.body(null, 204);
+  } catch (error) {
+    return handleServiceError(c, error);
+  }
+});
+
+bookmarksRoutes.post('/batch', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) return body.response;
+  try {
+    const input = bookmarkBatchSchema.parse(body.body);
+    return c.json(await batchBookmarks(c.get('db'), input));
   } catch (error) {
     return handleServiceError(c, error);
   }

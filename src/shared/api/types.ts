@@ -42,6 +42,41 @@ export type BookmarkInput = {
   pinned?: boolean;
 };
 
+/** 单次书签批量操作最多支持的书签 ID 数量。 */
+export const BOOKMARK_BATCH_MAX_IDS = 500;
+
+export type BookmarkBatchMoveRequest = {
+  action: 'move';
+  ids: number[];
+  categoryId: number | null;
+};
+
+export type BookmarkBatchDeleteRequest = {
+  action: 'delete';
+  ids: number[];
+};
+
+export type BookmarkBatchRequest = BookmarkBatchMoveRequest | BookmarkBatchDeleteRequest;
+
+export type BookmarkBatchMoveResponse = {
+  affected: number;
+  skippedConflicts: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchDeleteResponse = {
+  affected: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchResponseMap = {
+  move: BookmarkBatchMoveResponse;
+  delete: BookmarkBatchDeleteResponse;
+};
+
+export type BookmarkBatchResponse<T extends BookmarkBatchRequest = BookmarkBatchRequest> =
+  BookmarkBatchResponseMap[T['action']];
+
 export type Category = {
   id: number;
   visibility: Visibility;

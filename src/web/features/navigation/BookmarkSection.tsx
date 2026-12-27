@@ -8,6 +8,8 @@ import type { CategoryManageActions } from './CategoryGroups';
 
 import {
   ArrowUpDown,
+  Check,
+  CheckSquare,
   ChevronLeft,
   ChevronRight,
   Folder,
@@ -18,7 +20,7 @@ import {
   Star,
   X,
 } from 'lucide-react';
-import { memo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 
 import { api } from '@/api/client';
 import { ImageWithFallback } from '@/components/ImageWithFallback';
@@ -84,6 +86,49 @@ export function CategoryAddButton({
   );
 }
 
+export type BookmarkSelectionControl = {
+  active: boolean;
+  selectedIds: ReadonlySet<number>;
+  onToggleMode: () => void;
+  onToggleItem: (id: number, shiftKey: boolean) => void;
+  onToggleScope: (ids: readonly number[]) => void;
+};
+
+export function SelectModeToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
+  return (
+    <FrontButton
+      tone={active ? 'primary' : 'subtle'}
+      aria-pressed={active}
+      onClick={onToggle}
+      className="min-h-8 gap-1.5 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
+    >
+      <CheckSquare aria-hidden="true" className="size-3.5" />
+      <span>{active ? '完成选择' : '选择'}</span>
+    </FrontButton>
+  );
+}
+
+export function SelectAllToggle({
+  label,
+  ariaLabel,
+  onToggle,
+}: {
+  label: string;
+  ariaLabel?: string;
+  onToggle: () => void;
+}) {
+  return (
+    <FrontButton
+      tone="subtle"
+      aria-label={ariaLabel}
+      onClick={onToggle}
+      className="min-h-8 rounded-lg px-2.5 text-xs pointer-coarse:min-h-11"
+    >
+      {label}
+    </FrontButton>
+  );
+}
+
 export function SortModeToggle({ active, onToggle }: { active: boolean; onToggle: () => void }) {
   return (
     <FrontButton
@@ -124,6 +169,9 @@ const BookmarkCard = memo(function BookmarkCard({
   showCategoryBadge,
   isCommonView,
   showPinnedBadge,
+  selectionActive,
+  selected,
+  onToggleSelect,
   pending,
   authed,
   onPreloadEditor,
@@ -159,6 +207,9 @@ const BookmarkCard = memo(function BookmarkCard({
   showCategoryBadge: boolean;
   isCommonView: boolean;
   showPinnedBadge: boolean;
+  selectionActive: boolean;
+  selected: boolean;
+  onToggleSelect?: (id: number, shiftKey: boolean) => void;
   pending: boolean;
   authed: boolean;
   onPreloadEditor?: () => void;
@@ -184,12 +235,64 @@ const BookmarkCard = memo(function BookmarkCard({
     statusLabels.length > 0
       ? `打开 ${bookmark.title}（${statusLabels.join('，')}）`
       : `打开 ${bookmark.title}`;
+  const selectAriaLabel =
+    statusLabels.length > 0
+      ? `选择 ${bookmark.title}（${statusLabels.join('，')}）`
+      : `选择 ${bookmark.title}`;
   const cardDeleteHandler = isCommonView ? undefined : onDelete;
+
+  const metaRowContent = hasMetaRow ? (
+    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+      {isPrivate ? (
+        <span
+          title={
+            bookmark.visibility === 'private'
+              ? '私有书签，仅管理员可见'
+              : '受上级私有分类限制，仅管理员可见'
+          }
+          className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-accent px-1.5 py-0.5 text-[11px] font-medium text-primary"
+        >
+          <LockKeyhole aria-hidden="true" className="size-3 shrink-0" />
+          {privateLabel}
+        </span>
+      ) : null}
+      {categoryBadgeLabel ? (
+        !selectionActive && showCategoryBadge && categoryBadgeSlug && onSelectCategory ? (
+          <button
+            type="button"
+            onClick={() => onSelectCategory(categoryBadgeSlug)}
+            title={isUncategorizedBadge ? '查看未分类' : `查看分类：${categoryBadgeLabel}`}
+            className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:outline-none"
+          >
+            {isUncategorizedBadge ? (
+              <Inbox aria-hidden="true" className="size-3 shrink-0" />
+            ) : (
+              <Folder aria-hidden="true" className="size-3 shrink-0" />
+            )}
+            <span className="truncate">{categoryBadgeLabel}</span>
+          </button>
+        ) : (
+          <span
+            title={categoryBadgeLabel}
+            className="inline-flex max-w-48 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+          >
+            {isUncategorizedBadge ? (
+              <Inbox aria-hidden="true" className="size-3 shrink-0" />
+            ) : (
+              <Folder aria-hidden="true" className="size-3 shrink-0" />
+            )}
+            <span className="truncate">{categoryBadgeLabel}</span>
+          </span>
+        )
+      ) : null}
+    </div>
+  ) : null;
 
   return (
     <li
       {...itemProps}
       data-density={compact ? 'compact' : 'comfortable'}
+      data-selected={selectionActive && selected ? 'true' : undefined}
       style={staggerEnter ? ({ '--sibling-index': index + 1 } as CSSProperties) : undefined}
       className={cn(
         'bookmark-card group relative flex min-w-0 flex-col rounded-2xl border border-border/80 bg-background/62 shadow-2xs hover:border-primary/40 hover:bg-card hover:shadow-sm dark:bg-secondary/45 dark:hover:bg-card',
@@ -202,6 +305,9 @@ const BookmarkCard = memo(function BookmarkCard({
             ? 'justify-between gap-2 overflow-hidden p-2.5'
             : 'justify-between gap-3 overflow-hidden p-4',
         isHighlighted && 'border-primary bg-accent ring-2 ring-primary/25 dark:bg-accent',
+        selectionActive &&
+          selected &&
+          'border-primary bg-accent/70 ring-2 ring-primary/30 dark:bg-accent/70',
       )}
     >
       {iconOnly ? (
@@ -214,32 +320,73 @@ const BookmarkCard = memo(function BookmarkCard({
             className="max-w-[min(16rem,calc(100vw-1.5rem))] text-center wrap-break-word"
             content={bookmark.title}
           >
-            <a
-              href={bookmark.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={linkAriaLabel}
-              className="flex size-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            >
-              <span
-                aria-hidden="true"
-                className="bookmark-card-icon grid size-10 place-items-center"
+            {selectionActive ? (
+              <button
+                type="button"
+                aria-pressed={selected}
+                aria-label={selectAriaLabel}
+                onClick={(event) => onToggleSelect?.(bookmark.id, event.shiftKey)}
+                className="flex size-full cursor-pointer items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
               >
-                <ImageWithFallback
-                  src={bookmarkIconSrc(bookmark)}
-                  loading={eagerIcon ? 'eager' : 'lazy'}
-                  width={32}
-                  height={32}
-                  className="size-8 rounded-lg object-contain"
-                  fallback={
-                    <span className="text-lg font-semibold text-primary">
-                      {firstGlyph(bookmark.title)}
-                    </span>
-                  }
-                />
-              </span>
-            </a>
+                <span
+                  aria-hidden="true"
+                  className="bookmark-card-icon grid size-10 place-items-center"
+                >
+                  <ImageWithFallback
+                    src={bookmarkIconSrc(bookmark)}
+                    loading={eagerIcon ? 'eager' : 'lazy'}
+                    width={32}
+                    height={32}
+                    className="size-8 rounded-lg object-contain"
+                    fallback={
+                      <span className="text-lg font-semibold text-primary">
+                        {firstGlyph(bookmark.title)}
+                      </span>
+                    }
+                  />
+                </span>
+              </button>
+            ) : (
+              <a
+                href={bookmark.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={linkAriaLabel}
+                className="flex size-full items-center justify-center rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+              >
+                <span
+                  aria-hidden="true"
+                  className="bookmark-card-icon grid size-10 place-items-center"
+                >
+                  <ImageWithFallback
+                    src={bookmarkIconSrc(bookmark)}
+                    loading={eagerIcon ? 'eager' : 'lazy'}
+                    width={32}
+                    height={32}
+                    className="size-8 rounded-lg object-contain"
+                    fallback={
+                      <span className="text-lg font-semibold text-primary">
+                        {firstGlyph(bookmark.title)}
+                      </span>
+                    }
+                  />
+                </span>
+              </a>
+            )}
           </TooltipHint>
+          {selectionActive ? (
+            <span
+              aria-hidden="true"
+              className={cn(
+                'pointer-events-none absolute top-1.5 right-1.5 grid size-4.5 place-items-center rounded-md border transition-colors',
+                selected
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border-strong bg-background/85 text-transparent',
+              )}
+            >
+              <Check className="size-3 stroke-[2.5]" />
+            </span>
+          ) : null}
           {showPinnedBadge ? (
             <span
               aria-hidden="true"
@@ -256,7 +403,7 @@ const BookmarkCard = memo(function BookmarkCard({
               <LockKeyhole className="size-2.5" />
             </span>
           ) : null}
-          {authed ? (
+          {authed && !selectionActive ? (
             <BookmarkCardMenu
               bookmark={bookmark}
               disabled={pending}
@@ -272,37 +419,71 @@ const BookmarkCard = memo(function BookmarkCard({
         </>
       ) : compact ? (
         <div className="relative min-w-0">
-          <a
-            href={bookmark.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={linkAriaLabel}
-            className="flex flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
-          >
-            <span
-              aria-hidden="true"
-              className="bookmark-card-icon grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60"
+          {selectionActive ? (
+            <button
+              type="button"
+              aria-pressed={selected}
+              aria-label={selectAriaLabel}
+              onClick={(event) => onToggleSelect?.(bookmark.id, event.shiftKey)}
+              className="flex w-full cursor-pointer flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
             >
-              <ImageWithFallback
-                src={bookmarkIconSrc(bookmark)}
-                loading={eagerIcon ? 'eager' : 'lazy'}
-                width={24}
-                height={24}
-                className="size-6 rounded-md object-contain"
-                fallback={
-                  <span className="text-sm font-semibold text-primary">
-                    {firstGlyph(bookmark.title)}
-                  </span>
-                }
-              />
-            </span>
-            <span
-              className="w-full truncate text-xs leading-4 font-medium text-foreground transition-colors group-hover:text-primary"
-              title={bookmark.title}
+              <span
+                aria-hidden="true"
+                className="bookmark-card-icon grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60"
+              >
+                <ImageWithFallback
+                  src={bookmarkIconSrc(bookmark)}
+                  loading={eagerIcon ? 'eager' : 'lazy'}
+                  width={24}
+                  height={24}
+                  className="size-6 rounded-md object-contain"
+                  fallback={
+                    <span className="text-sm font-semibold text-primary">
+                      {firstGlyph(bookmark.title)}
+                    </span>
+                  }
+                />
+              </span>
+              <span
+                className="w-full truncate text-xs leading-4 font-medium text-foreground transition-colors group-hover:text-primary"
+                title={bookmark.title}
+              >
+                {bookmark.title}
+              </span>
+            </button>
+          ) : (
+            <a
+              href={bookmark.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label={linkAriaLabel}
+              className="flex flex-col items-center gap-1.5 rounded-xl px-1 py-0.5 text-center outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
             >
-              {bookmark.title}
-            </span>
-          </a>
+              <span
+                aria-hidden="true"
+                className="bookmark-card-icon grid size-9 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60"
+              >
+                <ImageWithFallback
+                  src={bookmarkIconSrc(bookmark)}
+                  loading={eagerIcon ? 'eager' : 'lazy'}
+                  width={24}
+                  height={24}
+                  className="size-6 rounded-md object-contain"
+                  fallback={
+                    <span className="text-sm font-semibold text-primary">
+                      {firstGlyph(bookmark.title)}
+                    </span>
+                  }
+                />
+              </span>
+              <span
+                className="w-full truncate text-xs leading-4 font-medium text-foreground transition-colors group-hover:text-primary"
+                title={bookmark.title}
+              >
+                {bookmark.title}
+              </span>
+            </a>
+          )}
           {isPrivate ? (
             <span
               aria-hidden="true"
@@ -317,6 +498,68 @@ const BookmarkCard = memo(function BookmarkCard({
             </span>
           ) : null}
         </div>
+      ) : selectionActive ? (
+        <button
+          type="button"
+          aria-pressed={selected}
+          aria-label={selectAriaLabel}
+          onClick={(event) => onToggleSelect?.(bookmark.id, event.shiftKey)}
+          className="flex w-full min-w-0 flex-1 cursor-pointer flex-col justify-between gap-3 rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/45"
+        >
+          <div className="flex w-full min-w-0 items-start gap-2.5">
+            <span className="bookmark-card-icon grid size-11 shrink-0 place-items-center rounded-xl border border-border bg-secondary/80 group-hover:border-primary/25 dark:bg-background/60">
+              <ImageWithFallback
+                src={bookmarkIconSrc(bookmark)}
+                loading={eagerIcon ? 'eager' : 'lazy'}
+                width={24}
+                height={24}
+                className="size-6 rounded-md object-contain"
+                fallback={
+                  <span className="text-base font-semibold text-primary">
+                    {firstGlyph(bookmark.title)}
+                  </span>
+                }
+              />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex min-w-0 items-center gap-1.5">
+                <span
+                  className="truncate text-[15px] leading-5 font-semibold text-foreground transition-colors group-hover:text-primary"
+                  title={bookmark.title}
+                >
+                  {bookmark.title}
+                </span>
+                {showPinnedBadge ? (
+                  <span
+                    aria-hidden="true"
+                    title="已加入常用"
+                    className="inline-flex shrink-0 items-center text-primary"
+                  >
+                    <Star className="size-3.5 fill-current" />
+                  </span>
+                ) : null}
+              </span>
+              <span
+                className="mt-1 block truncate text-xs leading-4 text-muted-foreground"
+                title={bookmark.description ?? bookmark.url}
+              >
+                {secondaryText}
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className={cn(
+                'mt-0.5 grid size-5 shrink-0 place-items-center rounded-md border transition-colors',
+                selected
+                  ? 'border-primary bg-primary text-primary-foreground'
+                  : 'border-border-strong bg-background/85 text-transparent',
+              )}
+            >
+              <Check className="size-3.5 stroke-[2.5]" />
+            </span>
+          </div>
+          {metaRowContent}
+        </button>
       ) : (
         <>
           <div className="flex min-w-0 items-start gap-1.5">
@@ -382,48 +625,7 @@ const BookmarkCard = memo(function BookmarkCard({
             ) : null}
           </div>
 
-          {hasMetaRow ? (
-            <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              {isPrivate ? (
-                <span
-                  title={
-                    bookmark.visibility === 'private'
-                      ? '私有书签，仅管理员可见'
-                      : '受上级私有分类限制，仅管理员可见'
-                  }
-                  className="inline-flex items-center gap-1 rounded-md border border-primary/25 bg-accent px-1.5 py-0.5 text-[11px] font-medium text-primary"
-                >
-                  <LockKeyhole aria-hidden="true" className="size-3 shrink-0" />
-                  {privateLabel}
-                </span>
-              ) : null}
-              {categoryBadgeLabel ? (
-                showCategoryBadge && categoryBadgeSlug && onSelectCategory ? (
-                  <button
-                    type="button"
-                    onClick={() => onSelectCategory(categoryBadgeSlug)}
-                    title={isUncategorizedBadge ? '查看未分类' : `查看分类：${categoryBadgeLabel}`}
-                    className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:outline-none"
-                  >
-                    {isUncategorizedBadge ? (
-                      <Inbox aria-hidden="true" className="size-3 shrink-0" />
-                    ) : (
-                      <Folder aria-hidden="true" className="size-3 shrink-0" />
-                    )}
-                    <span className="truncate">{categoryBadgeLabel}</span>
-                  </button>
-                ) : (
-                  <span
-                    title={categoryBadgeLabel}
-                    className="inline-flex max-w-48 items-center gap-1 rounded-md bg-secondary/75 px-1.5 py-0.5 text-[11px] text-muted-foreground"
-                  >
-                    <Folder aria-hidden="true" className="size-3 shrink-0" />
-                    <span className="truncate">{categoryBadgeLabel}</span>
-                  </span>
-                )
-              ) : null}
-            </div>
-          ) : null}
+          {metaRowContent}
         </>
       )}
 
@@ -495,6 +697,7 @@ export function FeedContent({
   stagger = true,
   reorderable = false,
   sortMode = false,
+  selection,
   emptyMessage = '这里还没有网站',
   emptyAction,
 }: {
@@ -509,12 +712,14 @@ export function FeedContent({
   stagger?: boolean;
   reorderable?: boolean;
   sortMode?: boolean;
+  selection?: BookmarkSelectionControl;
   emptyMessage?: string;
   emptyAction?: { label: string; onClick: () => void; onPreload?: () => void };
 }) {
   const compact = actions.density === 'compact';
+  const selectionActive = Boolean(actions.authed && selection?.active);
   const canReorder = Boolean(reorderable && actions.authed && items.length > 1);
-  const sortingActive = Boolean(canReorder && sortMode);
+  const sortingActive = Boolean(canReorder && sortMode && !selectionActive);
   const iconOnly = compact && !sortingActive;
   const gridClass = iconOnly
     ? cn(
@@ -674,6 +879,9 @@ export function FeedContent({
                   showCategoryBadge={showCategoryBadge}
                   isCommonView={isCommonView}
                   showPinnedBadge={showPinnedBadge}
+                  selectionActive={selectionActive}
+                  selected={Boolean(selectionActive && selection?.selectedIds.has(bookmark.id))}
+                  onToggleSelect={selectionActive ? selection?.onToggleItem : undefined}
                   pending={actions.pendingIds.has(bookmark.id)}
                   authed={actions.authed}
                   onPreloadEditor={actions.onPreloadEditor}
@@ -727,6 +935,9 @@ export function BookmarkSection({
   categoryActions,
   searching = false,
   reorderable = false,
+  sortActive,
+  onToggleSort,
+  selection,
   highlighted,
   activeQuery,
   onRemoveQuery,
@@ -741,14 +952,25 @@ export function BookmarkSection({
   categoryActions?: CategoryManageActions;
   searching?: boolean;
   reorderable?: boolean;
+  sortActive?: boolean;
+  onToggleSort?: () => void;
+  selection?: BookmarkSelectionControl;
   highlighted?: number;
   activeQuery?: string;
   onRemoveQuery?: () => void;
   onRemoveCategory?: () => void;
   onClear: () => void;
 }) {
-  const [sortMode, setSortMode] = useState(false);
+  const [localSortMode, setLocalSortMode] = useState(false);
+  const sortMode = sortActive !== undefined ? sortActive : localSortMode;
+  const toggleSort = onToggleSort ?? (() => setLocalSortMode((prev) => !prev));
   const canReorder = reorderable && actions.authed && items.length > 1;
+  const itemIds = useMemo(() => items.map((item) => item.id), [items]);
+  const selectionActive = Boolean(actions.authed && selection?.active);
+  const allSelected =
+    selectionActive &&
+    itemIds.length > 0 &&
+    itemIds.every((id) => selection?.selectedIds.has(id) ?? false);
   const isUncategorized = !common && !root && selectedSlug === UNCATEGORIZED_SLUG;
   const title = searching
     ? '站内搜索结果'
@@ -819,9 +1041,16 @@ export function BookmarkSection({
               onDelete={categoryActions.onDelete}
             />
           ) : null}
-          {canReorder ? (
-            <SortModeToggle active={sortMode} onToggle={() => setSortMode((prev) => !prev)} />
+          {selectionActive && itemIds.length > 0 ? (
+            <SelectAllToggle
+              label={allSelected ? '取消全选' : '全选本页'}
+              onToggle={() => selection?.onToggleScope(itemIds)}
+            />
           ) : null}
+          {actions.authed && selection && (itemIds.length > 0 || selection.active) ? (
+            <SelectModeToggle active={selection.active} onToggle={selection.onToggleMode} />
+          ) : null}
+          {canReorder ? <SortModeToggle active={sortMode} onToggle={toggleSort} /> : null}
         </div>
       </div>
 
@@ -868,7 +1097,8 @@ export function BookmarkSection({
         isCommonView={!searching && common}
         stagger={!searching}
         reorderable={reorderable}
-        sortMode={sortMode && canReorder}
+        sortMode={sortMode && canReorder && !selectionActive}
+        selection={selection}
         emptyMessage={
           searching
             ? '没有找到匹配的书签'
