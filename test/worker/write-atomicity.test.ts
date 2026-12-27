@@ -117,3 +117,63 @@ it('skips updating pinned_order for a bookmark concurrently unpinned between val
     .first<{ pinned: number; pinned_order: number | null }>();
   expect(row).toEqual({ pinned: 0, pinned_order: null });
 });
+
+it('rolls back batch bookmark move atomically across chunks if a later chunk fails mid-batch', async () => {
+  const target = await createCategory({ name: 'Atomic Move Target', visibility: 'public' });
+  const ids: number[] = [];
+  for (let i = 1; i <= 25; i += 1) {
+    const bm = await createBookmark({
+      title: `Atomic Move ${i}`,
+      url: `https://atomic-move-${i}.example.com`,
+      categoryId: null,
+    });
+    ids.push(bm.id);
+  }
+  const secondChunkTargetId = ids[22]!;
+
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE UPDATE OF category_id ON bookmarks
+     WHEN NEW.id = ${secondChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected batch move failure'); END`,
+  ).run();
+
+  const failed = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'move', categoryId: target.id, ids }),
+  });
+  expect(failed.status).toBe(500);
+
+  const after = await getSnapshot(adminHeaders);
+  expect(after.bookmarks.filter((b) => b.categoryId === target.id)).toHaveLength(0);
+  expect(after.bookmarks.filter((b) => b.categoryId === null)).toHaveLength(25);
+});
+
+it('rolls back batch bookmark delete atomically across chunks if a later chunk fails mid-batch', async () => {
+  const ids: number[] = [];
+  for (let i = 1; i <= 100; i += 1) {
+    const bm = await createBookmark({
+      title: `Atomic Del ${i}`,
+      url: `https://atomic-del-${i}.example.com`,
+      categoryId: null,
+    });
+    ids.push(bm.id);
+  }
+  const secondChunkTargetId = ids[95]!;
+
+  await env.DB.prepare(
+    `CREATE TRIGGER fail_write BEFORE DELETE ON bookmarks
+     WHEN OLD.id = ${secondChunkTargetId}
+     BEGIN SELECT RAISE(ABORT, 'injected batch delete failure'); END`,
+  ).run();
+
+  const failed = await apiFetch('/bookmarks/batch', {
+    method: 'POST',
+    headers: adminHeaders,
+    body: JSON.stringify({ action: 'delete', ids }),
+  });
+  expect(failed.status).toBe(500);
+
+  const after = await getSnapshot(adminHeaders);
+  expect(after.bookmarks).toHaveLength(100);
+});
