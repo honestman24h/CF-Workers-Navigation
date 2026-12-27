@@ -58,6 +58,7 @@ export const settingsFieldsSchema = z.object({
   bgBlur: z.number().int().min(MIN_BG_BLUR).max(MAX_BG_BLUR).optional(),
   bgOverlayOpacity: z.number().min(MIN_BG_OVERLAY_OPACITY).max(MAX_BG_OVERLAY_OPACITY).optional(),
   glassStrength: z.enum(['clear', 'balanced', 'frosted']).optional(),
+  commonViewMode: z.enum(['comfortable', 'compact']).optional(),
   uncategorizedViewMode: z.enum(['comfortable', 'compact']).optional(),
   defaultCategoryVisibility: z.enum(['public', 'private']).optional(),
   defaultBookmarkVisibility: z.enum(['public', 'private']).optional(),
@@ -77,6 +78,7 @@ const DEFAULTS = {
   bg_blur: String(DEFAULT_SETTINGS.bgBlur),
   bg_overlay_opacity: String(DEFAULT_SETTINGS.bgOverlayOpacity),
   glass_strength: DEFAULT_SETTINGS.glassStrength,
+  common_view_mode: DEFAULT_SETTINGS.commonViewMode,
   uncategorized_view_mode: DEFAULT_SETTINGS.uncategorizedViewMode,
   default_category_visibility: DEFAULT_SETTINGS.defaultCategoryVisibility,
   default_bookmark_visibility: DEFAULT_SETTINGS.defaultBookmarkVisibility,
@@ -97,6 +99,7 @@ const KEY_MAP: Record<keyof SettingsConfig, SettingKey> = {
   bgBlur: 'bg_blur',
   bgOverlayOpacity: 'bg_overlay_opacity',
   glassStrength: 'glass_strength',
+  commonViewMode: 'common_view_mode',
   uncategorizedViewMode: 'uncategorized_view_mode',
   defaultCategoryVisibility: 'default_category_visibility',
   defaultBookmarkVisibility: 'default_bookmark_visibility',
@@ -113,6 +116,7 @@ const REVERSE_MAP: Record<SettingKey, keyof SettingsConfig> = {
   bg_blur: 'bgBlur',
   bg_overlay_opacity: 'bgOverlayOpacity',
   glass_strength: 'glassStrength',
+  common_view_mode: 'commonViewMode',
   uncategorized_view_mode: 'uncategorizedViewMode',
   default_category_visibility: 'defaultCategoryVisibility',
   default_bookmark_visibility: 'defaultBookmarkVisibility',
@@ -142,6 +146,9 @@ function parseValue(key: SettingKey, raw: string): SettingValue {
   }
   if (key === 'glass_strength') {
     return isGlassStrength(raw) ? raw : DEFAULT_SETTINGS.glassStrength;
+  }
+  if (key === 'common_view_mode') {
+    return normalizeViewDensity(raw, DEFAULT_SETTINGS.commonViewMode);
   }
   if (key === 'uncategorized_view_mode') {
     return normalizeViewDensity(raw, DEFAULT_SETTINGS.uncategorizedViewMode);

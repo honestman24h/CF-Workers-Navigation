@@ -18,6 +18,7 @@ describe('transfer export api', () => {
       bgBlur: 20,
       bgOverlayOpacity: 0.6,
       glassStrength: 'frosted',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'private',

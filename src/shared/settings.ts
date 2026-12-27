@@ -23,6 +23,7 @@ export const DEFAULT_PUBLIC_SETTINGS: PublicSettings = {
   bgBlur: DEFAULT_BG_BLUR,
   bgOverlayOpacity: DEFAULT_BG_OVERLAY_OPACITY,
   glassStrength: DEFAULT_GLASS_STRENGTH,
+  commonViewMode: 'comfortable',
   uncategorizedViewMode: 'comfortable',
 };
 
@@ -45,6 +46,7 @@ export function toPublicSettings(settings: Pick<Settings, keyof PublicSettings>)
     bgBlur: settings.bgBlur,
     bgOverlayOpacity: settings.bgOverlayOpacity,
     glassStrength: settings.glassStrength,
+    commonViewMode: settings.commonViewMode,
     uncategorizedViewMode: settings.uncategorizedViewMode,
   };
 }

@@ -8,10 +8,12 @@ import { adminHeaders, apiFetch, apiJson, resetDatabase } from './_helpers';
 describe('settings api', () => {
   beforeEach(() => resetDatabase());
 
-  it('returns all 12 default settings without obsolete faviconProxyUrl', async () => {
+  it('returns all 14 default settings without obsolete faviconProxyUrl', async () => {
     const json = await apiJson<Settings>('/settings', { headers: adminHeaders });
 
     expect(json).toEqual(DEFAULT_SETTINGS);
+    expect(Object.keys(json)).toHaveLength(14);
+    expect(json.commonViewMode).toBe('comfortable');
     expect(json).not.toHaveProperty('faviconProxyUrl');
   });
 
@@ -29,6 +31,7 @@ describe('settings api', () => {
         bgBlur: 20,
         bgOverlayOpacity: 0.62,
         glassStrength: 'frosted',
+        commonViewMode: 'compact',
         uncategorizedViewMode: 'compact',
         defaultCategoryVisibility: 'private',
         defaultBookmarkVisibility: 'private',
@@ -46,6 +49,7 @@ describe('settings api', () => {
       bgBlur: 20,
       bgOverlayOpacity: 0.62,
       glassStrength: 'frosted',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'private',
       defaultBookmarkVisibility: 'private',
@@ -97,6 +101,8 @@ describe('settings api', () => {
       { bgOverlayOpacity: 0.1 },
       { bgOverlayOpacity: 0.99 },
       { glassStrength: 'opaque' },
+      { commonViewMode: 'grid' },
+      { uncategorizedViewMode: 'grid' },
       { backgroundImageUrl: 'not-a-url' },
       { backgroundImageUrl: 'ftp://example.com/wallpaper.jpg' },
     ];

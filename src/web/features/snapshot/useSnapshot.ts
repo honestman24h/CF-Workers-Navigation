@@ -8,6 +8,7 @@ import {
   applySnapshotBookmarksOrder,
   applySnapshotCategoriesOrder,
   applySnapshotCategoryViewMode,
+  applySnapshotCommonViewMode,
   applySnapshotUncategorizedViewMode,
   loadSnapshot,
   useSnapshotStoreState,
@@ -32,6 +33,7 @@ export type SnapshotState = {
   applyBookmarksOrder: (categoryId: number | null, orderedIds: number[]) => void;
   applyCategoriesOrder: (parentId: number | null, orderedIds: number[]) => void;
   applyCategoryViewMode: (categoryId: number, viewMode: ViewDensity) => void;
+  applyCommonViewMode: (viewMode: ViewDensity) => void;
   applyUncategorizedViewMode: (viewMode: ViewDensity) => void;
 };
 
@@ -108,6 +110,10 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     applySnapshotCategoryViewMode(categoryId, viewMode);
   }, []);
 
+  const applyCommonViewMode = useCallback((viewMode: ViewDensity) => {
+    applySnapshotCommonViewMode(viewMode);
+  }, []);
+
   const applyUncategorizedViewMode = useCallback((viewMode: ViewDensity) => {
     applySnapshotUncategorizedViewMode(viewMode);
   }, []);
@@ -125,6 +131,7 @@ export function useSnapshot(options: UseSnapshotOptions = {}): SnapshotState {
     applyBookmarksOrder,
     applyCategoriesOrder,
     applyCategoryViewMode,
+    applyCommonViewMode,
     applyUncategorizedViewMode,
   };
 }

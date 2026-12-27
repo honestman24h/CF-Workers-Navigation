@@ -25,6 +25,7 @@ describe('transfer import api', () => {
       bgBlur: 16,
       bgOverlayOpacity: 0.55,
       glassStrength: 'clear',
+      commonViewMode: 'compact',
       uncategorizedViewMode: 'compact',
       defaultCategoryVisibility: 'public',
       defaultBookmarkVisibility: 'private',

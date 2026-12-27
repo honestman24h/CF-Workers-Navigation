@@ -493,6 +493,8 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
       categoryId: null,
       visibility: 'public',
       effectiveVisibility: 'public',
+      pinned: false,
+      pinnedOrder: null,
     });
     expect(created.iconProxyUrl).toBeTruthy();
 

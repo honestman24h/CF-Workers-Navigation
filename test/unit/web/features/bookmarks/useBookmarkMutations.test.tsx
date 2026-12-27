@@ -26,6 +26,8 @@ const bookmark: Bookmark = {
   title: '网站',
   url: 'https://example.com',
   sortOrder: 0,
+  pinned: false,
+  pinnedOrder: null,
   iconUrl: 'https://example.com/icon.png',
   description: null,
   categoryId: null,

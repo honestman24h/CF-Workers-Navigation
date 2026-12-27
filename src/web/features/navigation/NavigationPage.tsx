@@ -51,8 +51,12 @@ import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/use
 import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
-import { COMMON_SYSTEM_KEY } from '@shared/api/types';
-import { createBookmarkSearchIndex, filterIndexedBookmarks } from '@shared/bookmarks';
+import { COMMON_SLUG, COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '@shared/api/types';
+import {
+  createBookmarkSearchIndex,
+  filterIndexedBookmarks,
+  listPinnedBookmarks,
+} from '@shared/bookmarks';
 
 import { BookmarkSection, type BookmarkActions } from './BookmarkSection';
 import { CategoryGroups, type CategoryManageActions } from './CategoryGroups';
@@ -76,7 +80,7 @@ const FrontCategoryDrawer = lazy(() =>
 const openLink = (url: string) => window.open(url, '_blank', 'noopener,noreferrer');
 
 type EditorState =
-  | { kind: 'new'; categoryId: number | null }
+  | { kind: 'new'; categoryId: number | null; pinned?: boolean }
   | { kind: 'edit'; bookmark: Bookmark }
   | null;
 
@@ -164,36 +168,35 @@ function NavigationSurface() {
     allowPrivateFallback: Boolean(auth.offline),
     onUnauthorized: unauthorized,
   });
-  const roots = useMemo(() => buildCategoryTree(snapshot.categories), [snapshot.categories]);
-  const totals = useMemo(() => descendantTotals(snapshot.categories), [snapshot.categories]);
+  const visibleCategories = useMemo(
+    () => snapshot.categories.filter((item) => item.systemKey !== COMMON_SYSTEM_KEY),
+    [snapshot.categories],
+  );
+  const roots = useMemo(() => buildCategoryTree(visibleCategories), [visibleCategories]);
+  const totals = useMemo(() => descendantTotals(visibleCategories), [visibleCategories]);
   const bookmarkIndex = useMemo(
     () => createBookmarkSearchIndex(snapshot.bookmarks),
     [snapshot.bookmarks],
   );
-  const commonCategory = useMemo(
-    () => snapshot.categories.find((item) => item.systemKey === COMMON_SYSTEM_KEY) ?? null,
-    [snapshot.categories],
+  const pinnedBookmarks = useMemo(
+    () => listPinnedBookmarks(snapshot.bookmarks),
+    [snapshot.bookmarks],
   );
-  const commonBookmarksByUrl = useMemo(() => {
-    const map = new Map<string, Bookmark>();
-    if (!auth.authed || !commonCategory) return map;
-    for (const entry of bookmarkIndex.entries) {
-      if (entry.bookmark.categoryId === commonCategory.id) {
-        map.set(entry.normalizedUrl, entry.bookmark);
-      }
-    }
-    return map;
-  }, [auth.authed, commonCategory, bookmarkIndex]);
+  const hasPinnedBookmarks = pinnedBookmarks.length > 0;
+  const commonVisible = auth.authed || hasPinnedBookmarks;
   const categoryPathById = useMemo(() => {
-    const byId = new Map(snapshot.categories.map((item) => [item.id, item]));
+    const byId = new Map(visibleCategories.map((item) => [item.id, item]));
     const paths = new Map<number, string>();
-    for (const item of snapshot.categories) {
+    for (const item of visibleCategories) {
       const parent = item.parentId !== null ? byId.get(item.parentId) : undefined;
       paths.set(item.id, parent ? `${parent.name} / ${item.name}` : item.name);
     }
     return paths;
-  }, [snapshot.categories]);
-  const browse = useCategoryBrowse(roots, snapshot.data !== null);
+  }, [visibleCategories]);
+  const browse = useCategoryBrowse(roots, snapshot.data !== null, {
+    commonVisible,
+    hasPinnedBookmarks,
+  });
   const { search, update, fallbackUncategorized, selectCategory: browseSelectCategory } = browse;
 
   const [draft, setDraft] = useState(search.q ?? '');
@@ -202,19 +205,24 @@ function NavigationSurface() {
   const activeQuery = draft.trim() || undefined;
   const deferredQuery = useDeferredValue(activeQuery);
   const searching = Boolean(deferredQuery);
-  const isCommonRoot = Boolean(!searching && browse.root?.systemKey === COMMON_SYSTEM_KEY);
+  const isCommonView = Boolean(!searching && browse.common);
+  const isUncategorizedView = Boolean(
+    !searching &&
+    !isCommonView &&
+    (search.category === UNCATEGORIZED_SLUG || fallbackUncategorized),
+  );
+  const defaultLandingSlug =
+    commonVisible && hasPinnedBookmarks ? COMMON_SLUG : browse.defaultRoot?.slug;
 
   // 在预计算索引上执行零 URL 解析、零临时字符串分配的本地过滤（结合 useDeferredValue 保持键入 0ms 响应）
   const filteredBookmarks = useMemo(() => {
     if (searching) {
       return filterIndexedBookmarks(bookmarkIndex, { query: deferredQuery });
     }
-    if (isCommonRoot && browse.root) {
-      return filterIndexedBookmarks(bookmarkIndex, {
-        categoryIds: new Set([browse.root.id]),
-      });
+    if (isCommonView) {
+      return pinnedBookmarks;
     }
-    if (search.category === 'uncategorized' || fallbackUncategorized) {
+    if (isUncategorizedView) {
       return filterIndexedBookmarks(bookmarkIndex, { uncategorized: true });
     }
     return snapshot.bookmarks;
@@ -223,27 +231,29 @@ function NavigationSurface() {
     snapshot.bookmarks,
     searching,
     deferredQuery,
-    isCommonRoot,
-    browse.root,
-    search.category,
-    fallbackUncategorized,
+    isCommonView,
+    pinnedBookmarks,
+    isUncategorizedView,
   ]);
 
-  // 当前展示作用域与按分类记忆同步的视图模式（管理员切换即落库，访客本地临时覆盖不改库）
+  // 当前展示作用域与按区域记忆同步的视图模式（管理员切换即落库，访客本地临时覆盖不改库）
   const viewScope = useMemo(() => {
     if (searching) return { kind: 'search' as const, key: 'search' };
+    if (isCommonView) return { kind: 'common' as const, key: COMMON_SLUG };
     if (browse.root) {
       return { kind: 'category' as const, key: `cat:${browse.root.id}`, category: browse.root };
     }
-    return { kind: 'uncategorized' as const, key: 'uncategorized' };
-  }, [searching, browse.root]);
+    return { kind: 'uncategorized' as const, key: UNCATEGORIZED_SLUG };
+  }, [searching, isCommonView, browse.root]);
 
   const serverDensity: ViewDensity =
     viewScope.kind === 'category'
       ? (viewScope.category.viewMode ?? 'comfortable')
-      : viewScope.kind === 'uncategorized'
-        ? (snapshot.settings?.uncategorizedViewMode ?? 'comfortable')
-        : density;
+      : viewScope.kind === 'common'
+        ? (snapshot.settings?.commonViewMode ?? 'comfortable')
+        : viewScope.kind === 'uncategorized'
+          ? (snapshot.settings?.uncategorizedViewMode ?? 'comfortable')
+          : density;
 
   const activeDensity: ViewDensity =
     viewScope.kind === 'search'
@@ -252,7 +262,12 @@ function NavigationSurface() {
         ? serverDensity
         : (guestDensityByScope[viewScope.key] ?? serverDensity);
 
-  const { applyCategoryViewMode, applyUncategorizedViewMode, refresh: refreshSnapshot } = snapshot;
+  const {
+    applyCategoryViewMode,
+    applyCommonViewMode,
+    applyUncategorizedViewMode,
+    refresh: refreshSnapshot,
+  } = snapshot;
   const viewModeReady = snapshot.data !== null && !browse.invalidCategory;
 
   const changeViewDensity = useCallback(
@@ -285,11 +300,15 @@ function NavigationSurface() {
       const applyOptimistic =
         viewScope.kind === 'category'
           ? (mode: ViewDensity) => applyCategoryViewMode(viewScope.category.id, mode)
-          : (mode: ViewDensity) => applyUncategorizedViewMode(mode);
+          : viewScope.kind === 'common'
+            ? (mode: ViewDensity) => applyCommonViewMode(mode)
+            : (mode: ViewDensity) => applyUncategorizedViewMode(mode);
       const persist =
         viewScope.kind === 'category'
           ? () => api.updateCategory(viewScope.category.id, { viewMode: nextMode })
-          : () => api.updateSettings({ uncategorizedViewMode: nextMode });
+          : viewScope.kind === 'common'
+            ? () => api.updateSettings({ commonViewMode: nextMode })
+            : () => api.updateSettings({ uncategorizedViewMode: nextMode });
 
       runViewTransition(() => applyOptimistic(nextMode), { kind: 'fade', focusFallback });
       void persist()
@@ -331,6 +350,7 @@ function NavigationSurface() {
     [
       activeDensity,
       applyCategoryViewMode,
+      applyCommonViewMode,
       applyUncategorizedViewMode,
       auth.authed,
       refreshSnapshot,
@@ -348,22 +368,23 @@ function NavigationSurface() {
   const isAllPrivateGuestEmpty =
     !auth.authed &&
     snapshot.data !== null &&
-    snapshot.categories.length === 0 &&
+    visibleCategories.length === 0 &&
     snapshot.bookmarks.length === 0 &&
     !searching;
 
   const effectiveResolvedTheme = resolvedTheme ?? (theme === 'dark' ? 'dark' : 'light');
   const currentScopeLabel = isAllPrivateGuestEmpty
     ? siteTitle
-    : (browse.root?.name ??
-      (search.category === 'uncategorized' || fallbackUncategorized ? '未分类' : siteTitle));
+    : isCommonView
+      ? '常用'
+      : (browse.root?.name ?? (isUncategorizedView ? '未分类' : siteTitle));
 
   useEffect(() => {
     document.title = isAllPrivateGuestEmpty
       ? siteTitle
       : searching
         ? `站内搜索 · ${siteTitle}`
-        : !search.category && browse.root
+        : !search.category && (isCommonView || browse.root)
           ? siteTitle
           : currentScopeLabel !== siteTitle
             ? `${currentScopeLabel} · ${siteTitle}`
@@ -372,6 +393,7 @@ function NavigationSurface() {
     isAllPrivateGuestEmpty,
     searching,
     search.category,
+    isCommonView,
     browse.root,
     currentScopeLabel,
     siteTitle,
@@ -445,7 +467,7 @@ function NavigationSurface() {
         setPendingDelete(null);
         pushToast('书签已删除', 'success');
       } else if (change.kind === 'addedToCommon') {
-        pushToast(change.alreadyExisted ? '该网站已在常用中' : '已添加到常用', 'success');
+        pushToast('已添加到常用', 'success');
       } else if (change.kind === 'removedFromCommon') {
         pushToast('已从常用移除', 'success');
       }
@@ -501,9 +523,9 @@ function NavigationSurface() {
   const pendingCategoryDeleteMeta = useMemo(() => {
     if (!pendingCategoryDelete) return null;
     const latest =
-      snapshot.categories.find((item) => item.id === pendingCategoryDelete.id) ??
+      visibleCategories.find((item) => item.id === pendingCategoryDelete.id) ??
       pendingCategoryDelete;
-    const childCount = snapshot.categories.filter(
+    const childCount = visibleCategories.filter(
       (item) => item.parentId === pendingCategoryDelete.id,
     ).length;
     const bookmarkCount = latest.bookmarkCount;
@@ -512,29 +534,33 @@ function NavigationSurface() {
     if (childCount > 0) parts.push(`${childCount} 个子分类`);
     if (bookmarkCount > 0) parts.push(`${bookmarkCount} 个书签`);
     return { childCount, bookmarkCount, blocked, parts };
-  }, [pendingCategoryDelete, snapshot.categories]);
+  }, [pendingCategoryDelete, visibleCategories]);
 
   const currentDefaultCategoryId = useMemo(() => {
-    if (search.category === 'uncategorized' || fallbackUncategorized) return null;
+    if (isCommonView || isUncategorizedView) return null;
     if (search.category) {
-      const matched = snapshot.categories.find((item) => item.slug === search.category);
+      const matched = visibleCategories.find((item) => item.slug === search.category);
       if (matched) return matched.id;
     }
     return browse.root?.id ?? null;
-  }, [search.category, fallbackUncategorized, snapshot.categories, browse.root]);
+  }, [isCommonView, isUncategorizedView, search.category, visibleCategories, browse.root]);
 
   const preloadEditor = useCallback(() => {
     void loadBookmarkForm();
   }, []);
-  const openCreateBookmark = useCallback((categoryId: number | null) => {
-    setEditor({ kind: 'new', categoryId });
-  }, []);
+  const openCreateBookmark = useCallback(
+    (categoryId: number | null, options?: { pinned?: boolean }) => {
+      setEditor({ kind: 'new', categoryId, pinned: options?.pinned });
+    },
+    [],
+  );
   const notifyMessage = useCallback((message: string) => {
     pushToast(message, message.includes('失败') || message.includes('异常') ? 'error' : 'info');
   }, []);
 
   async function saveBookmark(value: BookmarkInput) {
-    await mutations.save(value, editor?.kind === 'edit' ? editor.bookmark.id : undefined);
+    const payload = editor?.kind === 'new' && editor.pinned ? { ...value, pinned: true } : value;
+    await mutations.save(payload, editor?.kind === 'edit' ? editor.bookmark.id : undefined);
   }
   async function confirmDeleteBookmark() {
     if (!pendingDelete) return;
@@ -553,19 +579,11 @@ function NavigationSurface() {
     },
     [mutations.toggleVisibility],
   );
-  const commonCategoryId = commonCategory?.id ?? null;
-  const handleToggleCommon = useMemo(
-    () =>
-      commonCategoryId !== null
-        ? (bookmark: Bookmark, existingCommon?: Bookmark) => {
-            if (existingCommon) {
-              void mutations.removeFromCommon(bookmark.id, existingCommon.id);
-            } else {
-              void mutations.addToCommon(bookmark, commonCategoryId);
-            }
-          }
-        : undefined,
-    [commonCategoryId, mutations.addToCommon, mutations.removeFromCommon],
+  const handleToggleCommon = useCallback(
+    (bookmark: Bookmark) => {
+      void mutations.setPinned(bookmark, !bookmark.pinned);
+    },
+    [mutations.setPinned],
   );
 
   const actions: BookmarkActions = useMemo(
@@ -573,11 +591,8 @@ function NavigationSurface() {
       authed: auth.authed,
       density: activeDensity,
       pendingIds: mutations.pendingIds,
-      commonCategoryId,
-      commonBookmarksByUrl,
       categoryPathById,
       domainById: bookmarkIndex.domainById,
-      normalizedUrlById: bookmarkIndex.normalizedUrlById,
       onCreate: openCreateBookmark,
       onPreloadEditor: preloadEditor,
       onEdit: handleEditBookmark,
@@ -594,11 +609,8 @@ function NavigationSurface() {
       auth.authed,
       activeDensity,
       mutations.pendingIds,
-      commonCategoryId,
-      commonBookmarksByUrl,
       categoryPathById,
       bookmarkIndex.domainById,
-      bookmarkIndex.normalizedUrlById,
       openCreateBookmark,
       preloadEditor,
       handleEditBookmark,
@@ -758,7 +770,12 @@ function NavigationSurface() {
               tone="subtle"
               onPointerEnter={preloadEditor}
               onFocus={preloadEditor}
-              onClick={() => openCreateBookmark(currentDefaultCategoryId)}
+              onClick={() =>
+                openCreateBookmark(
+                  isCommonView ? null : currentDefaultCategoryId,
+                  isCommonView ? { pinned: true } : undefined,
+                )
+              }
               className="size-10 min-h-10 p-0 text-primary sm:w-auto sm:px-3"
             >
               <Plus className="size-4" />
@@ -861,8 +878,12 @@ function NavigationSurface() {
             <CategoryNavTree
               roots={roots}
               totals={totals}
+              showCommon={commonVisible}
+              commonCount={pinnedBookmarks.length}
+              commonActive={isCommonView}
+              uncategorizedActive={isUncategorizedView}
               activeRoot={browse.activeRoot}
-              defaultRootSlug={browse.defaultRoot?.slug}
+              defaultLandingSlug={defaultLandingSlug}
               selectedCategory={search.category}
               collapsed={!sidebarOpen}
               authed={auth.authed}
@@ -1003,7 +1024,7 @@ function NavigationSurface() {
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <div
                 role="group"
-                aria-label="书签视图模式"
+                aria-label="视图模式"
                 className="inline-flex rounded-xl border border-border/75 bg-background/50 p-0.5"
               >
                 <FrontButton
@@ -1044,7 +1065,12 @@ function NavigationSurface() {
                   tone="primary"
                   onPointerEnter={preloadEditor}
                   onFocus={preloadEditor}
-                  onClick={() => openCreateBookmark(currentDefaultCategoryId)}
+                  onClick={() =>
+                    openCreateBookmark(
+                      isCommonView ? null : currentDefaultCategoryId,
+                      isCommonView ? { pinned: true } : undefined,
+                    )
+                  }
                   className="hidden min-h-10 px-4 lg:inline-flex"
                 >
                   <Plus aria-hidden="true" className="size-4" />
@@ -1184,7 +1210,7 @@ function NavigationSurface() {
           ) : null}
 
           {snapshot.data && !browse.invalidCategory ? (
-            browse.root && !searching && !isCommonRoot ? (
+            browse.root && !searching && !isCommonView ? (
               <CategoryGroups
                 root={browse.root}
                 bookmarks={snapshot.bookmarks}
@@ -1210,31 +1236,22 @@ function NavigationSurface() {
                   </div>
                 ) : null}
                 <BookmarkSection
-                  key={
-                    searching
-                      ? 'search'
-                      : isCommonRoot
-                        ? `common:${browse.root?.id ?? ''}`
-                        : 'uncategorized'
-                  }
+                  key={searching ? 'search' : isCommonView ? COMMON_SLUG : UNCATEGORIZED_SLUG}
+                  common={isCommonView}
                   root={searching ? undefined : browse.root}
                   selectedSlug={
                     searching
                       ? undefined
-                      : fallbackUncategorized
-                        ? 'uncategorized'
-                        : search.category
+                      : isCommonView
+                        ? COMMON_SLUG
+                        : fallbackUncategorized
+                          ? UNCATEGORIZED_SLUG
+                          : search.category
                   }
                   items={filteredBookmarks}
                   searching={searching}
-                  reorderable={
-                    (isCommonRoot ||
-                      search.category === 'uncategorized' ||
-                      fallbackUncategorized) &&
-                    !searching
-                  }
+                  reorderable={isUncategorizedView}
                   actions={actions}
-                  categoryActions={auth.authed && isCommonRoot ? categoryActions : undefined}
                   highlighted={highlighted}
                   activeQuery={deferredQuery}
                   onRemoveQuery={clearSearch}
@@ -1258,8 +1275,12 @@ function NavigationSurface() {
             siteTitle={siteTitle}
             roots={roots}
             totals={totals}
+            showCommon={commonVisible}
+            commonCount={pinnedBookmarks.length}
+            commonActive={isCommonView}
+            uncategorizedActive={isUncategorizedView}
             activeRoot={browse.activeRoot}
-            defaultRootSlug={browse.defaultRoot?.slug}
+            defaultLandingSlug={defaultLandingSlug}
             selectedCategory={search.category}
             onSelectCategory={selectCategory}
             theme={theme}
@@ -1292,7 +1313,7 @@ function NavigationSurface() {
             defaultCategoryId={editor.kind === 'new' ? editor.categoryId : null}
             onClose={() => setEditor(null)}
             onSubmit={saveBookmark}
-            availableCategories={snapshot.categories}
+            availableCategories={visibleCategories}
           />
         </Suspense>
       ) : null}
@@ -1312,7 +1333,7 @@ function NavigationSurface() {
             open
             category={categoryEditor.kind === 'edit' ? categoryEditor.category : undefined}
             defaultParentId={categoryEditor.kind === 'new' ? categoryEditor.parentId : null}
-            categories={snapshot.categories}
+            categories={visibleCategories}
             onClose={() => setCategoryEditor(null)}
             onSubmit={async (payload, id) => {
               await categoryMutations.save(payload, id);

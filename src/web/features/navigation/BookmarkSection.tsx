@@ -27,8 +27,8 @@ import { categoryIcon } from '@/features/categories/icons';
 import { bookmarkIconSrc, firstGlyph } from '@/lib/iconCache';
 import { useSortableList } from '@/lib/sortable';
 import { cn } from '@/lib/utils';
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 import { domainOf } from '@shared/bookmarks';
-import { normalizeUrl } from '@shared/url';
 
 import { BookmarkCardMenu } from './BookmarkCardMenu';
 import { categorySectionId } from './categoryBrowse';
@@ -42,15 +42,12 @@ export type BookmarkActions = {
   authed: boolean;
   density?: ViewDensity;
   pendingIds: ReadonlySet<number>;
-  commonCategoryId?: number | null;
-  commonBookmarksByUrl?: ReadonlyMap<string, Bookmark>;
   categoryPathById?: ReadonlyMap<number, string>;
   domainById?: ReadonlyMap<number, string>;
-  normalizedUrlById?: ReadonlyMap<number, string>;
-  onCreate?: (categoryId: number | null) => void;
+  onCreate?: (categoryId: number | null, options?: { pinned?: boolean }) => void;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
-  onToggleCommon?: (bookmark: Bookmark, existingCommon?: Bookmark) => void;
+  onToggleCommon?: (bookmark: Bookmark) => void;
   onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
   onSelectCategory?: (slug: string) => void;
@@ -120,9 +117,11 @@ const BookmarkCard = memo(function BookmarkCard({
   eagerIcon,
   secondaryText,
   categoryBadgeLabel,
+  categoryBadgeSlug,
+  isUncategorizedBadge,
   showCategoryBadge,
-  canToggleCommon,
-  commonCopy,
+  isCommonView,
+  showPinnedBadge,
   pending,
   authed,
   onPreloadEditor,
@@ -153,14 +152,16 @@ const BookmarkCard = memo(function BookmarkCard({
   eagerIcon: boolean;
   secondaryText: string;
   categoryBadgeLabel: string | null;
+  categoryBadgeSlug: string | null;
+  isUncategorizedBadge: boolean;
   showCategoryBadge: boolean;
-  canToggleCommon: boolean;
-  commonCopy: Bookmark | undefined;
+  isCommonView: boolean;
+  showPinnedBadge: boolean;
   pending: boolean;
   authed: boolean;
   onPreloadEditor?: () => void;
   onEdit: (bookmark: Bookmark) => void;
-  onToggleCommon?: (bookmark: Bookmark, existingCommon?: Bookmark) => void;
+  onToggleCommon?: (bookmark: Bookmark) => void;
   onToggleVisibility?: (bookmark: Bookmark) => void;
   onDelete?: (bookmark: Bookmark) => void;
   onSelectCategory?: (slug: string) => void;
@@ -174,14 +175,14 @@ const BookmarkCard = memo(function BookmarkCard({
   const isPrivate = bookmark.effectiveVisibility === 'private';
   const privateLabel = bookmark.visibility === 'private' ? '私有' : '继承私有';
   const hasMetaRow = isPrivate || Boolean(categoryBadgeLabel);
-  const inCommon = Boolean(commonCopy);
   const statusLabels: string[] = [];
-  if (inCommon) statusLabels.push('已加入常用');
+  if (showPinnedBadge) statusLabels.push('已加入常用');
   if (isPrivate) statusLabels.push(privateLabel);
   const linkAriaLabel =
     statusLabels.length > 0
       ? `打开 ${bookmark.title}（${statusLabels.join('，')}）`
       : `打开 ${bookmark.title}`;
+  const cardDeleteHandler = isCommonView ? undefined : onDelete;
 
   return (
     <li
@@ -237,7 +238,7 @@ const BookmarkCard = memo(function BookmarkCard({
               </span>
             </a>
           </TooltipHint>
-          {inCommon ? (
+          {showPinnedBadge ? (
             <span
               aria-hidden="true"
               className="pointer-events-none absolute bottom-1.5 left-1.5 grid size-4.5 place-items-center rounded-md border border-primary/25 bg-accent text-primary"
@@ -258,14 +259,12 @@ const BookmarkCard = memo(function BookmarkCard({
               bookmark={bookmark}
               disabled={pending}
               variant="icon"
-              inCommon={inCommon}
+              inCommon={bookmark.pinned}
               onPreloadEditor={onPreloadEditor}
               onEdit={onEdit}
-              onToggleCommon={
-                canToggleCommon ? (target) => onToggleCommon?.(target, commonCopy) : undefined
-              }
+              onToggleCommon={onToggleCommon}
               onToggleVisibility={onToggleVisibility}
-              onDelete={onDelete}
+              onDelete={cardDeleteHandler}
             />
           ) : null}
         </>
@@ -350,7 +349,7 @@ const BookmarkCard = memo(function BookmarkCard({
                   >
                     {bookmark.title}
                   </span>
-                  {inCommon ? (
+                  {showPinnedBadge ? (
                     <span
                       aria-hidden="true"
                       title="已加入常用"
@@ -373,14 +372,12 @@ const BookmarkCard = memo(function BookmarkCard({
                 bookmark={bookmark}
                 disabled={pending}
                 variant="card"
-                inCommon={inCommon}
+                inCommon={bookmark.pinned}
                 onPreloadEditor={onPreloadEditor}
                 onEdit={onEdit}
-                onToggleCommon={
-                  canToggleCommon ? (target) => onToggleCommon?.(target, commonCopy) : undefined
-                }
+                onToggleCommon={onToggleCommon}
                 onToggleVisibility={onToggleVisibility}
-                onDelete={onDelete}
+                onDelete={cardDeleteHandler}
               />
             ) : null}
           </div>
@@ -401,14 +398,18 @@ const BookmarkCard = memo(function BookmarkCard({
                 </span>
               ) : null}
               {categoryBadgeLabel ? (
-                showCategoryBadge && bookmark.categorySlug && onSelectCategory ? (
+                showCategoryBadge && categoryBadgeSlug && onSelectCategory ? (
                   <button
                     type="button"
-                    onClick={() => onSelectCategory(bookmark.categorySlug!)}
-                    title={`查看分类：${categoryBadgeLabel}`}
-                    className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground"
+                    onClick={() => onSelectCategory(categoryBadgeSlug)}
+                    title={isUncategorizedBadge ? '查看未分类' : `查看分类：${categoryBadgeLabel}`}
+                    className="inline-flex max-w-48 cursor-pointer items-center gap-1 rounded-md border border-border bg-secondary/80 px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/45 focus-visible:outline-none"
                   >
-                    <Folder aria-hidden="true" className="size-3 shrink-0" />
+                    {isUncategorizedBadge ? (
+                      <Inbox aria-hidden="true" className="size-3 shrink-0" />
+                    ) : (
+                      <Folder aria-hidden="true" className="size-3 shrink-0" />
+                    )}
                     <span className="truncate">{categoryBadgeLabel}</span>
                   </button>
                 ) : (
@@ -487,6 +488,7 @@ export function FeedContent({
   actions,
   highlighted = -1,
   showCategoryBadge = true,
+  isCommonView = false,
   eagerIcons = true,
   stagger = true,
   reorderable = false,
@@ -500,6 +502,7 @@ export function FeedContent({
   actions: BookmarkActions;
   highlighted?: number;
   showCategoryBadge?: boolean;
+  isCommonView?: boolean;
   eagerIcons?: boolean;
   stagger?: boolean;
   reorderable?: boolean;
@@ -622,24 +625,21 @@ export function FeedContent({
                 : bookmark.description ||
                   actions.domainById?.get(bookmark.id) ||
                   domainOf(bookmark.url);
+              const isUncategorizedBadge = Boolean(
+                showCategoryBadge && bookmark.categoryId === null,
+              );
               const categoryBadgeLabel = compact
                 ? null
                 : showCategoryBadge
                   ? ((bookmark.categoryId !== null
                       ? actions.categoryPathById?.get(bookmark.categoryId)
-                      : undefined) ?? bookmark.categoryName)
+                      : undefined) ??
+                    bookmark.categoryName ??
+                    '未分类')
                   : bookmark.categoryName;
-              const canToggleCommon = Boolean(
-                actions.authed &&
-                actions.commonCategoryId != null &&
-                bookmark.categoryId !== actions.commonCategoryId &&
-                actions.onToggleCommon,
-              );
-              const normalized = canToggleCommon
-                ? (actions.normalizedUrlById?.get(bookmark.id) ?? normalizeUrl(bookmark.url))
-                : null;
-              const commonCopy =
-                normalized !== null ? actions.commonBookmarksByUrl?.get(normalized) : undefined;
+              const categoryBadgeSlug =
+                bookmark.categoryId !== null ? bookmark.categorySlug : UNCATEGORIZED_SLUG;
+              const showPinnedBadge = Boolean(actions.authed && !isCommonView && bookmark.pinned);
               const itemProps = canReorder ? sortable.getItemProps(bookmark.id) : undefined;
               const handleProps = sortingActive
                 ? sortable.getHandleProps(bookmark, index)
@@ -663,9 +663,11 @@ export function FeedContent({
                   eagerIcon={eagerIcons && index < eagerLimit}
                   secondaryText={secondaryText}
                   categoryBadgeLabel={categoryBadgeLabel ?? null}
+                  categoryBadgeSlug={categoryBadgeSlug}
+                  isUncategorizedBadge={isUncategorizedBadge}
                   showCategoryBadge={showCategoryBadge}
-                  canToggleCommon={canToggleCommon}
-                  commonCopy={commonCopy}
+                  isCommonView={isCommonView}
+                  showPinnedBadge={showPinnedBadge}
                   pending={actions.pendingIds.has(bookmark.id)}
                   authed={actions.authed}
                   onPreloadEditor={actions.onPreloadEditor}
@@ -711,6 +713,7 @@ export function FeedContent({
 }
 
 export function BookmarkSection({
+  common = false,
   root,
   selectedSlug,
   items,
@@ -724,6 +727,7 @@ export function BookmarkSection({
   onRemoveCategory,
   onClear,
 }: {
+  common?: boolean;
   root?: CategoryNode;
   selectedSlug?: string;
   items: Bookmark[];
@@ -739,18 +743,21 @@ export function BookmarkSection({
 }) {
   const [sortMode, setSortMode] = useState(false);
   const canReorder = reorderable && actions.authed && items.length > 1;
+  const isUncategorized = !common && !root && selectedSlug === UNCATEGORIZED_SLUG;
   const title = searching
     ? '站内搜索结果'
-    : (root?.name ?? (selectedSlug === 'uncategorized' ? '未分类' : '全部书签'));
-  const Icon = root ? categoryIcon(root.icon) : Inbox;
-  const hasCategoryFilter = Boolean(root || selectedSlug === 'uncategorized');
+    : common
+      ? '常用'
+      : (root?.name ?? (isUncategorized ? '未分类' : '全部书签'));
+  const Icon = common ? Star : root ? categoryIcon(root.icon) : Inbox;
+  const hasCategoryFilter = Boolean(root || isUncategorized);
   const showActiveChips =
     searching && Boolean((hasCategoryFilter && onRemoveCategory) || (activeQuery && onRemoveQuery));
 
   return (
     <section
       id={categorySectionId(
-        root?.slug ?? (selectedSlug === 'uncategorized' ? selectedSlug : undefined),
+        common ? COMMON_SLUG : (root?.slug ?? (isUncategorized ? UNCATEGORIZED_SLUG : undefined)),
       )}
       aria-label={searching ? '站内搜索结果' : title}
       className="glass-panel rounded-3xl border p-4 sm:p-6"
@@ -764,7 +771,7 @@ export function BookmarkSection({
           >
             {title}
           </h2>
-          {root?.effectiveVisibility === 'private' ? (
+          {!common && root?.effectiveVisibility === 'private' ? (
             <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-primary/25 bg-accent px-2 py-0.5 text-xs font-medium text-primary">
               <LockKeyhole aria-hidden="true" className="size-3" />
               私有
@@ -783,14 +790,20 @@ export function BookmarkSection({
           {!searching &&
           actions.authed &&
           actions.onCreate &&
-          (root || selectedSlug === 'uncategorized') ? (
+          (common || root || isUncategorized) ? (
             <CategoryAddButton
-              label={root ? `添加书签到「${root.name}」` : '添加书签到未分类'}
+              label={
+                common ? '添加常用书签' : root ? `添加书签到「${root.name}」` : '添加书签到未分类'
+              }
               onPreload={actions.onPreloadEditor}
-              onClick={() => actions.onCreate?.(root ? root.id : null)}
+              onClick={() =>
+                common
+                  ? actions.onCreate?.(null, { pinned: true })
+                  : actions.onCreate?.(root ? root.id : null)
+              }
             />
           ) : null}
-          {!searching && root && actions.authed && categoryActions ? (
+          {!searching && !common && root && actions.authed && categoryActions ? (
             <CategoryCardMenu
               category={root}
               ariaLabel={`管理分类：${root.name}`}
@@ -836,29 +849,38 @@ export function BookmarkSection({
         scopeKey={
           searching
             ? `search:${activeQuery ?? ''}`
-            : root
-              ? `cat:${root.id}`
-              : `cat:${selectedSlug ?? 'all'}`
+            : common
+              ? COMMON_SLUG
+              : root
+                ? `cat:${root.id}`
+                : `cat:${selectedSlug ?? 'all'}`
         }
-        categoryId={selectedSlug === 'uncategorized' ? null : (root?.id ?? null)}
+        categoryId={isUncategorized || common ? null : (root?.id ?? null)}
         actions={actions}
         highlighted={highlighted}
-        showCategoryBadge={searching || selectedSlug === 'uncategorized'}
+        showCategoryBadge={searching || common}
+        isCommonView={!searching && common}
         stagger={!searching}
         reorderable={reorderable}
         sortMode={sortMode && canReorder}
         emptyMessage={
-          searching ? '没有找到匹配的书签' : root ? '这个分类还没有网站。' : '这里还没有网站'
+          searching
+            ? '没有找到匹配的书签'
+            : common
+              ? '还没有常用书签，可在任意分类卡片菜单中选择「添加到常用」，或点击下方直接添加。'
+              : root
+                ? '这个分类还没有网站。'
+                : '这里还没有网站'
         }
         emptyAction={
-          !searching &&
-          actions.authed &&
-          actions.onCreate &&
-          (root || selectedSlug === 'uncategorized')
+          !searching && actions.authed && actions.onCreate && (common || root || isUncategorized)
             ? {
-                label: root ? `添加到「${root.name}」` : '添加到未分类',
+                label: common ? '添加常用书签' : root ? `添加到「${root.name}」` : '添加到未分类',
                 onPreload: actions.onPreloadEditor,
-                onClick: () => actions.onCreate?.(root ? root.id : null),
+                onClick: () =>
+                  common
+                    ? actions.onCreate?.(null, { pinned: true })
+                    : actions.onCreate?.(root ? root.id : null),
               }
             : undefined
         }

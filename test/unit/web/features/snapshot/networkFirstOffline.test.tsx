@@ -19,9 +19,10 @@ const baseCategories: Category[] = [
     name: '常用',
     slug: 'common',
     parentId: null,
-    icon: 'Star',
+    icon: 'star',
     sortOrder: 0,
-    bookmarkCount: 1,
+    systemKey: 'common',
+    bookmarkCount: 0,
     visibility: 'public',
     effectiveVisibility: 'public',
   },
@@ -32,7 +33,7 @@ const baseCategories: Category[] = [
     parentId: null,
     icon: 'Code',
     sortOrder: 1,
-    bookmarkCount: 0,
+    bookmarkCount: 1,
     visibility: 'public',
     effectiveVisibility: 'public',
   },
@@ -66,6 +67,8 @@ function makeBookmark(
   url: string,
   category: Category,
   visibility: 'public' | 'private' = 'public',
+  pinned = false,
+  pinnedOrder: number | null = null,
 ): Bookmark {
   return {
     id,
@@ -79,6 +82,8 @@ function makeBookmark(
     visibility,
     effectiveVisibility: category.effectiveVisibility === 'private' ? 'private' : visibility,
     sortOrder: id,
+    pinned,
+    pinnedOrder,
     createdAt: '2026-01-01 00:00:00',
     updatedAt: '2026-01-01 00:00:00',
   };
@@ -91,7 +96,15 @@ function createFakeServer() {
     sessionPersistent: false,
     sessionRevoked: false,
     bookmarks: [
-      makeBookmark(10, 'Cloudflare', 'https://www.cloudflare.com', baseCategories[0], 'public'),
+      makeBookmark(
+        10,
+        'Cloudflare',
+        'https://www.cloudflare.com',
+        baseCategories[1],
+        'public',
+        true,
+        0,
+      ),
       makeBookmark(20, 'MDN Docs', 'https://developer.mozilla.org', baseCategories[2], 'public'),
       makeBookmark(30, '内部控制台', 'https://admin.internal', baseCategories[3], 'private'),
     ],
@@ -255,7 +268,15 @@ it('有网时每次聚焦均直连拉取最新整站快照，无 60 秒内存陈
   ).length;
 
   state.bookmarks = [
-    makeBookmark(10, 'Cloudflare V2', 'https://www.cloudflare.com', baseCategories[0], 'public'),
+    makeBookmark(
+      10,
+      'Cloudflare V2',
+      'https://www.cloudflare.com',
+      baseCategories[1],
+      'public',
+      true,
+      0,
+    ),
   ];
 
   await act(async () => {
@@ -301,7 +322,15 @@ it('访客断网重开后可浏览未访问分类、本地搜索并显示离线�
   state.online = true;
   state.bookmarks = [
     ...state.bookmarks,
-    makeBookmark(40, 'Workers New', 'https://workers.cloudflare.com', baseCategories[0], 'public'),
+    makeBookmark(
+      40,
+      'Workers New',
+      'https://workers.cloudflare.com',
+      baseCategories[1],
+      'public',
+      true,
+      1,
+    ),
   ];
   await fill(searchInput, '');
   await act(async () => {

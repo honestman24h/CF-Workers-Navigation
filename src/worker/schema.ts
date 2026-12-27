@@ -65,6 +65,8 @@ export const bookmarks = sqliteTable(
       .notNull()
       .default('private'),
     sortOrder: integer('sort_order').notNull().default(0),
+    pinned: integer('pinned', { mode: 'boolean' }).notNull().default(false),
+    pinnedOrder: integer('pinned_order'),
     createdAt: text('created_at')
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
@@ -76,6 +78,9 @@ export const bookmarks = sqliteTable(
     index('bookmarks_category_sort_idx').on(table.categoryId, table.sortOrder, table.id),
     index('bookmarks_visibility_category_idx').on(table.visibility, table.categoryId),
     index('bookmarks_url_normalized_idx').on(table.urlNormalized),
+    index('bookmarks_pinned_order_idx')
+      .on(table.pinnedOrder, table.id)
+      .where(sql`${table.pinned} = 1`),
     uniqueIndex('bookmarks_category_url_normalized_idx')
       .on(table.categoryId, table.urlNormalized)
       .where(sql`${table.categoryId} IS NOT NULL`),

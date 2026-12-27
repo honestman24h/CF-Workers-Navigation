@@ -121,6 +121,7 @@ export async function createBookmark(
     iconUrl?: string | null;
     categoryId?: number | null;
     visibility?: 'public' | 'private';
+    pinned?: boolean;
   },
   headers: HeadersInit = adminHeaders,
 ) {

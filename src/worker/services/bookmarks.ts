@@ -33,6 +33,8 @@ type BookmarkRow = {
   description: string | null;
   icon_url: string | null;
   sort_order: number;
+  pinned: number;
+  pinned_order: number | null;
   category_id: number | null;
   category_name: string | null;
   category_slug: string | null;
@@ -47,11 +49,13 @@ export type BookmarkWrite = {
   description?: string | null;
   iconUrl?: string | null;
   categoryId?: number | null;
+  pinned?: boolean;
 };
 
 export { normalizeUrl };
 
 function toDto(row: BookmarkRow): BookmarkDto {
+  const pinned = Boolean(row.pinned);
   return {
     id: row.id,
     visibility: row.visibility,
@@ -61,6 +65,8 @@ function toDto(row: BookmarkRow): BookmarkDto {
     description: row.description,
     iconUrl: row.icon_url,
     sortOrder: row.sort_order,
+    pinned,
+    pinnedOrder: pinned ? row.pinned_order : null,
     categoryId: row.category_id,
     categorySlug: row.category_slug,
     categoryName: row.category_name,
@@ -78,6 +84,8 @@ const bookmarkColumns = sql`
   b.description,
   b.icon_url,
   b.sort_order,
+  b.pinned,
+  b.pinned_order,
   b.category_id,
   c.name AS category_name,
   c.slug AS category_slug,
@@ -203,6 +211,15 @@ async function nextBookmarkSortOrder(db: Db, categoryId: number | null): Promise
   return Number(orderRow?.next_order ?? 0);
 }
 
+async function nextBookmarkPinnedOrder(db: Db): Promise<number> {
+  const [orderRow] = await db.all<{ next_order: number }>(sql`
+    SELECT COALESCE(MAX(pinned_order), -1) + 1 AS next_order
+    FROM bookmarks
+    WHERE pinned = 1
+  `);
+  return Number(orderRow?.next_order ?? 0);
+}
+
 export async function createBookmark(
   db: Db,
   input: BookmarkWrite,
@@ -210,10 +227,12 @@ export async function createBookmark(
 ): Promise<BookmarkDto> {
   const categoryId = input.categoryId ?? null;
   const normalized = normalizeUrl(input.url);
-  const [, , sortOrder, createSettings] = await Promise.all([
+  const pinned = input.pinned === true;
+  const [, , sortOrder, pinnedOrder, createSettings] = await Promise.all([
     categoryId !== null ? assertCategoryExists(db, categoryId) : Promise.resolve(),
     assertNotDuplicate(db, input.url, categoryId),
     nextBookmarkSortOrder(db, categoryId),
+    pinned ? nextBookmarkPinnedOrder(db) : Promise.resolve(null),
     getBookmarkCreateSettings(db),
   ]);
   const visibility = input.visibility ?? createSettings.defaultBookmarkVisibility;
@@ -228,6 +247,8 @@ export async function createBookmark(
       iconUrl,
       categoryId,
       sortOrder,
+      pinned,
+      pinnedOrder,
       visibility,
       urlNormalized: normalized,
     })
@@ -247,8 +268,10 @@ export async function updateBookmark(
     category_id: number | null;
     visibility: Visibility;
     effective_visibility: Visibility;
+    pinned: number;
+    pinned_order: number | null;
   }>(sql`
-    SELECT b.id, b.url, b.category_id, b.visibility,
+    SELECT b.id, b.url, b.category_id, b.visibility, b.pinned, b.pinned_order,
       ${joinedBookmarkEffectiveVisibility({ bookmark: 'b', category: 'c', parent: 'cp' })} AS effective_visibility
     FROM bookmarks b
     LEFT JOIN categories c ON c.id = b.category_id
@@ -258,10 +281,13 @@ export async function updateBookmark(
   `);
   if (!current) throw new ServiceError(404, 'not_found', 'Bookmark not found');
 
+  const currentlyPinned = Boolean(current.pinned);
+  const needsNewPinnedOrder =
+    input.pinned === true && (!currentlyPinned || current.pinned_order === null);
   const targetCategoryId = input.categoryId !== undefined ? input.categoryId : current.category_id;
   const targetUrl = input.url ?? current.url;
   const categoryChanged = targetCategoryId !== current.category_id;
-  const [targetCategoryVisibility, , nextSortOrder] = await Promise.all([
+  const [targetCategoryVisibility, , nextSortOrder, nextPinnedOrder] = await Promise.all([
     categoryChanged && targetCategoryId !== null
       ? getCategoryEffectiveVisibility(db, targetCategoryId)
       : input.categoryId !== undefined && input.categoryId !== null
@@ -273,6 +299,7 @@ export async function updateBookmark(
     categoryChanged
       ? nextBookmarkSortOrder(db, targetCategoryId ?? null)
       : Promise.resolve(undefined),
+    needsNewPinnedOrder ? nextBookmarkPinnedOrder(db) : Promise.resolve(undefined),
   ]);
 
   const nextVisibility =
@@ -286,6 +313,15 @@ export async function updateBookmark(
           })
         : undefined;
 
+  const pinnedPatch =
+    input.pinned === undefined
+      ? {}
+      : input.pinned
+        ? needsNewPinnedOrder
+          ? { pinned: true, pinnedOrder: nextPinnedOrder ?? 0 }
+          : {}
+        : { pinned: false, pinnedOrder: null };
+
   const [bookmark] = await db
     .update(bookmarks)
     .set({
@@ -298,6 +334,7 @@ export async function updateBookmark(
       ...(nextVisibility !== undefined ? { visibility: nextVisibility } : {}),
       ...(input.categoryId !== undefined ? { categoryId: input.categoryId } : {}),
       ...(nextSortOrder !== undefined ? { sortOrder: nextSortOrder } : {}),
+      ...pinnedPatch,
       updatedAt: sql`CURRENT_TIMESTAMP`,
     })
     .where(eq(bookmarks.id, id))

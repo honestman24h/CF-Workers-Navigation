@@ -191,3 +191,15 @@ export function filterSnapshotBookmarks(
   }
   return otherMatches.length === 0 ? titleMatches : [...titleMatches, ...otherMatches];
 }
+
+/** 提取全部已置顶书签，按常用排序序号（pinnedOrder ASC, id ASC）稳定排序。 */
+export function listPinnedBookmarks(bookmarks: readonly Bookmark[]): Bookmark[] {
+  return bookmarks
+    .filter((item) => item.pinned)
+    .sort((a, b) => {
+      const orderA = a.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
+      const orderB = b.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
+      if (orderA !== orderB) return orderA - orderB;
+      return a.id - b.id;
+    });
+}

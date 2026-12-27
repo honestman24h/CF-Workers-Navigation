@@ -61,6 +61,8 @@ function privateBookmark(title: string): Bookmark {
     description: null,
     iconUrl: null,
     sortOrder: 0,
+    pinned: false,
+    pinnedOrder: null,
     categoryId: null,
     categoryName: null,
     categorySlug: null,
