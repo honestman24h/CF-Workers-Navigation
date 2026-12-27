@@ -15,24 +15,12 @@ import { buttonWithText, cleanupAll, click, fill, mount } from '../../render';
 
 const baseCategories: Category[] = [
   {
-    id: 1,
-    name: '常用',
-    slug: 'common',
-    parentId: null,
-    icon: 'star',
-    sortOrder: 0,
-    systemKey: 'common',
-    bookmarkCount: 0,
-    visibility: 'public',
-    effectiveVisibility: 'public',
-  },
-  {
     id: 2,
     name: '开发',
     slug: 'dev',
     parentId: null,
     icon: 'Code',
-    sortOrder: 1,
+    sortOrder: 0,
     bookmarkCount: 1,
     visibility: 'public',
     effectiveVisibility: 'public',
@@ -100,13 +88,13 @@ function createFakeServer() {
         10,
         'Cloudflare',
         'https://www.cloudflare.com',
-        baseCategories[1],
+        baseCategories[0],
         'public',
         true,
         0,
       ),
-      makeBookmark(20, 'MDN Docs', 'https://developer.mozilla.org', baseCategories[2], 'public'),
-      makeBookmark(30, '内部控制台', 'https://admin.internal', baseCategories[3], 'private'),
+      makeBookmark(20, 'MDN Docs', 'https://developer.mozilla.org', baseCategories[1], 'public'),
+      makeBookmark(30, '内部控制台', 'https://admin.internal', baseCategories[2], 'private'),
     ],
   };
 

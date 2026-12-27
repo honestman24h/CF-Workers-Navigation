@@ -38,24 +38,12 @@ vi.mock('@/api/client', async () => {
 
 const categories: Category[] = [
   {
-    id: 1,
-    name: '常用',
-    slug: 'common',
-    parentId: null,
-    icon: 'star',
-    sortOrder: 0,
-    systemKey: 'common',
-    bookmarkCount: 0,
-    visibility: 'public',
-    effectiveVisibility: 'public',
-  },
-  {
     id: 2,
     name: '开发',
     slug: 'dev',
     parentId: null,
     icon: 'Code',
-    sortOrder: 1,
+    sortOrder: 0,
     bookmarkCount: 1,
     visibility: 'public',
     effectiveVisibility: 'public',

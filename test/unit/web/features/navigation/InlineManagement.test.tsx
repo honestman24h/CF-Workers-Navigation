@@ -51,21 +51,7 @@ function createFakeServer() {
     lastCategoryUpdateBody: null as Record<string, unknown> | null,
     lastBookmarksReorderIds: null as number[] | null,
     lastCategoriesReorderIds: null as number[] | null,
-    // 过渡期后端快照仍包含旧 systemKey='common' 分类，验证前端自动过滤避免重复入口
     categories: [
-      {
-        id: 1,
-        name: '常用',
-        slug: 'common',
-        parentId: null,
-        icon: 'star',
-        viewMode: 'comfortable' as const,
-        sortOrder: 0,
-        systemKey: 'common' as const,
-        bookmarkCount: 0,
-        visibility: 'public' as Visibility,
-        effectiveVisibility: 'public' as Visibility,
-      },
       {
         id: 2,
         name: '私密',
@@ -73,7 +59,7 @@ function createFakeServer() {
         parentId: null,
         icon: 'folder',
         viewMode: 'comfortable' as const,
-        sortOrder: 1,
+        sortOrder: 0,
         bookmarkCount: 1,
         visibility: 'private' as Visibility,
         effectiveVisibility: 'private' as Visibility,
@@ -85,7 +71,7 @@ function createFakeServer() {
         parentId: null,
         icon: 'briefcase',
         viewMode: 'comfortable' as const,
-        sortOrder: 2,
+        sortOrder: 1,
         bookmarkCount: 1,
         visibility: 'public' as Visibility,
         effectiveVisibility: 'public' as Visibility,
@@ -384,12 +370,6 @@ function createFakeServer() {
       const id = Number(catMatch[1]);
       const target = state.categories.find((c) => c.id === id);
       if (!target) return jsonResponse({ error: { code: 'not_found', message: '404' } }, 404);
-      if (target.systemKey === 'common') {
-        return jsonResponse(
-          { error: { code: 'validation_error', message: '「常用」为系统保留分类，不支持删除' } },
-          400,
-        );
-      }
       const hasChildren = state.categories.some((c) => c.parentId === id);
       const hasBookmarks = state.bookmarks.some((b) => b.categoryId === id);
       if (hasChildren || hasBookmarks) {
@@ -539,12 +519,12 @@ it('管理员可在常用视图原地添加书签（默认未分类并一步自�
   expect(state.bookmarks.find((b) => b.id === 10)?.visibility).toBe('private');
 });
 
-it('管理员可在首页原地新建一级/二级分类、编辑重命名换图标、切换父分类权限并二次确认删除分类，且过滤旧系统常用分类', async () => {
+it('管理员可在首页原地新建一级/二级分类、编辑重命名换图标、切换父分类权限并二次确认删除分类，且「常用」固定展示无分类操作菜单', async () => {
   const { state, fetchMock } = createFakeServer();
   vi.stubGlobal('fetch', fetchMock);
   const { container } = await mountHome();
 
-  // 过渡期前端自动过滤旧 systemKey='common' 分类：侧栏仅有一个「常用」固定入口，不渲染分类操作菜单
+  // 侧栏仅有一个「常用」固定入口，不渲染分类操作菜单
   const sidebar = container.querySelector('#front-sidebar')!;
   const commonNavButtons = [...sidebar.querySelectorAll<HTMLButtonElement>('button')].filter(
     (btn) => btn.textContent?.trim() === '常用',

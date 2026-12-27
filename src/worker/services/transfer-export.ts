@@ -1,4 +1,4 @@
-import type { CategorySystemKey, Settings, Visibility } from '../../shared/api/types';
+import type { Settings, Visibility } from '../../shared/api/types';
 import type { ViewDensity } from '../../shared/theme';
 import type { TransferLog } from '../observability';
 import type { ExportFormat, TransferBookmark, TransferCategory } from '../transfer/types';
@@ -26,7 +26,6 @@ type ExportCategory = {
   viewMode: ViewDensity;
   visibility: Visibility;
   sortOrder: number;
-  systemKey: CategorySystemKey | null;
 };
 
 type ExportBookmarkRow = {
@@ -38,13 +37,15 @@ type ExportBookmarkRow = {
   description: string | null;
   icon_url: string | null;
   sort_order: number;
+  pinned: number | boolean;
+  pinned_order: number | null;
   category_id: number | null;
   category_slug: string | null;
 };
 
 function readExportCategories(db: Db): Promise<ExportCategory[]> {
   return db.all<ExportCategory>(sql`
-    SELECT id, parent_id AS parentId, name, slug, icon, view_mode AS viewMode, visibility, sort_order AS sortOrder, system_key AS systemKey
+    SELECT id, parent_id AS parentId, name, slug, icon, view_mode AS viewMode, visibility, sort_order AS sortOrder
     FROM categories
     ORDER BY sort_order, name COLLATE NOCASE, id
   `);
@@ -64,6 +65,13 @@ export async function prepareTransferExport(db: Db, log?: TransferLog): Promise<
 }
 
 function toTransferBookmark(row: ExportBookmarkRow): TransferBookmark {
+  const isPinned = Boolean(row.pinned);
+  const pinnedOrder =
+    typeof row.pinned_order === 'number' &&
+    Number.isInteger(row.pinned_order) &&
+    row.pinned_order >= 0
+      ? row.pinned_order
+      : 0;
   return {
     title: row.title,
     visibility: row.visibility,
@@ -73,6 +81,7 @@ function toTransferBookmark(row: ExportBookmarkRow): TransferBookmark {
     sortOrder: row.sort_order,
     categorySlug: row.category_slug,
     addedAt: row.created_at,
+    ...(isPinned ? { pinned: true, pinnedOrder } : {}),
   };
 }
 
@@ -87,7 +96,7 @@ async function readExportPage(
 }> {
   const rows = await db.all<ExportBookmarkRow>(sql`
     SELECT b.id, b.created_at, b.title, b.visibility, b.url, b.description,
-      b.icon_url, b.sort_order, b.category_id, c.slug AS category_slug
+      b.icon_url, b.sort_order, b.pinned, b.pinned_order, b.category_id, c.slug AS category_slug
     FROM bookmarks b
     LEFT JOIN categories c ON c.id = b.category_id
     WHERE b.id > ${lastId}
@@ -149,9 +158,8 @@ async function* jsonExport(
     viewMode: normalizeViewDensity(category.viewMode),
     parentSlug: category.parentId !== null ? (idToSlug.get(category.parentId) ?? null) : null,
     sortOrder: category.sortOrder,
-    ...(category.systemKey ? { systemKey: category.systemKey } : {}),
   }));
-  yield `{"version":2,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(siteSettings)},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
+  yield `{"version":3,"exportedAt":${JSON.stringify(new Date().toISOString())},"settings":${JSON.stringify(siteSettings)},"categories":${JSON.stringify(exportedCategories)},"bookmarks":[`;
   let lastId: number | null = 0;
   let first = true;
   while (lastId !== null) {

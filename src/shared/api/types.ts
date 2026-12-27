@@ -8,10 +8,6 @@ export const UNCATEGORIZED_SLUG = 'uncategorized';
 /** 保留的「常用」系统视图筛选值：任何分类 slug 不得与之相同。 */
 export const COMMON_SLUG = 'common';
 
-/** 系统锚定分类标识（过渡期保留，供迁移与既有兼容通道使用）。 */
-export const COMMON_SYSTEM_KEY = 'common' as const;
-export type CategorySystemKey = typeof COMMON_SYSTEM_KEY;
-
 export type Visibility = 'public' | 'private';
 
 export type Bookmark = {
@@ -57,8 +53,6 @@ export type Category = {
   /** 分类书签展示视图模式（卡片 / 图标），跨设备同步并对访客生效。 */
   viewMode?: ViewDensity;
   sortOrder: number;
-  /** 系统锚点标记（如 'common' 表示系统保留的「常用」分类，不可删除或降级）。 */
-  systemKey?: CategorySystemKey | null;
   /** 该分类下直属书签数。 */
   bookmarkCount: number;
 };

@@ -30,13 +30,25 @@ describe('categories api', () => {
     });
     expect(third.status).toBe(400);
 
-    // Reject reserved slug 'uncategorized'
-    const reserved = await apiFetch('/categories', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: 'uncategorized' }),
-    });
-    expect(reserved.status).toBe(400);
+    // Reject reserved slugs 'uncategorized' and 'common' on create
+    for (const reservedName of ['uncategorized', 'UNCATEGORIZED', 'common', 'Common']) {
+      const reserved = await apiFetch('/categories', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ name: reservedName }),
+      });
+      expect(reserved.status).toBe(400);
+    }
+
+    // Reject reserved slugs 'uncategorized' and 'common' on update
+    for (const reservedName of ['uncategorized', 'common', 'Common']) {
+      const reservedUpdate = await apiFetch(`/categories/${sibling.id}`, {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ name: reservedName }),
+      });
+      expect(reservedUpdate.status).toBe(400);
+    }
 
     // Reject duplicate sibling at root level
     const dup = await apiFetch('/categories', {
@@ -55,19 +67,16 @@ describe('categories api', () => {
     expect(deepMove.status).toBe(400);
 
     // Reorder root categories and confirm persistence in snapshot
-    const common = (await getSnapshot(adminHeaders)).categories.find(
-      (c) => c.systemKey === 'common',
-    )!;
     const reorder = await apiFetch('/categories/reorder', {
       method: 'POST',
       headers: adminHeaders,
-      body: JSON.stringify({ ids: [sibling.id, root.id, common.id] }),
+      body: JSON.stringify({ ids: [sibling.id, root.id] }),
     });
     expect(reorder.status).toBe(204);
     const rootOrder = (await getSnapshot(adminHeaders)).categories
       .filter((c) => c.parentId === null)
       .map((c) => c.id);
-    expect(rootOrder).toEqual([sibling.id, root.id, common.id]);
+    expect(rootOrder).toEqual([sibling.id, root.id]);
 
     // Reorder second-level child categories under same parent and reject cross-parent reorder
     const childB = await createCategory({ name: '教程', parentId: root.id });
@@ -197,72 +206,40 @@ describe('categories api', () => {
     expect(moved.name).toBe('工具');
   });
 
-  it('protects the system 常用 category from deletion, downgrade and child categories while persisting per-category viewMode', async () => {
-    const initial = await getSnapshot(adminHeaders);
-    const common = initial.categories.find((c) => c.systemKey === 'common')!;
-    expect(common).toMatchObject({
-      name: '常用',
-      systemKey: 'common',
+  it('persists per-category viewMode independently without exposing legacy systemKey', async () => {
+    const firstRoot = await createCategory({ name: '效率', visibility: 'public' });
+    const otherRoot = await createCategory({ name: '研发', visibility: 'public' });
+
+    expect(firstRoot).toMatchObject({
+      name: '效率',
       parentId: null,
       viewMode: 'comfortable',
     });
+    expect('systemKey' in firstRoot).toBe(false);
 
-    const otherRoot = await createCategory({ name: '研发', visibility: 'public' });
-
-    // Cannot delete 常用
-    const del = await apiFetch(`/categories/${common.id}`, {
-      method: 'DELETE',
-      headers: adminHeaders,
-    });
-    expect(del.status).toBe(400);
-
-    // Cannot move 常用 under another category
-    const downgrade = await apiFetch(`/categories/${common.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ parentId: otherRoot.id }),
-    });
-    expect(downgrade.status).toBe(400);
-
-    // Cannot create or move child categories under 常用
-    const createUnderCommon = await apiFetch('/categories', {
-      method: 'POST',
-      headers: adminHeaders,
-      body: JSON.stringify({ name: 'AI 工具', parentId: common.id }),
-    });
-    expect(createUnderCommon.status).toBe(400);
-
-    const moveUnderCommon = await apiFetch(`/categories/${otherRoot.id}`, {
-      method: 'PUT',
-      headers: adminHeaders,
-      body: JSON.stringify({ parentId: common.id }),
-    });
-    expect(moveUnderCommon.status).toBe(400);
-
-    // Can freely rename, change icon, toggle visibility and persist per-category viewMode
-    const updated = await apiJson<Category>(`/categories/${common.id}`, {
+    const updated = await apiJson<Category>(`/categories/${firstRoot.id}`, {
       method: 'PUT',
       headers: adminHeaders,
       body: JSON.stringify({
-        name: '快捷常用',
+        name: '快捷工具',
         icon: 'sparkles',
         visibility: 'public',
         viewMode: 'compact',
       }),
     });
     expect(updated).toMatchObject({
-      id: common.id,
-      name: '快捷常用',
+      id: firstRoot.id,
+      name: '快捷工具',
       icon: 'sparkles',
       visibility: 'public',
       viewMode: 'compact',
-      systemKey: 'common',
       parentId: null,
     });
+    expect('systemKey' in updated).toBe(false);
 
     // Synced viewMode is visible to both admin and guests independently per category
     const guestSnap = await getSnapshot();
-    expect(guestSnap.categories.find((c) => c.id === common.id)?.viewMode).toBe('compact');
+    expect(guestSnap.categories.find((c) => c.id === firstRoot.id)?.viewMode).toBe('compact');
     expect(guestSnap.categories.find((c) => c.id === otherRoot.id)?.viewMode).toBe('comfortable');
   });
 });

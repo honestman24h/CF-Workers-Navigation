@@ -40,12 +40,12 @@ describe('mixed visibility & auth matrix', () => {
     await bookmark('inherited', { categoryId: child.id, visibility: 'public' });
 
     const guest = await getSnapshot();
-    expect(guest.categories.map((c) => c.slug)).toEqual(['common', 'open']);
+    expect(guest.categories.map((c) => c.slug)).toEqual(['open']);
     expect(guest.categories.find((c) => c.id === open.id)?.bookmarkCount).toBe(1);
     expect(guest.bookmarks.map((b) => b.id).sort()).toEqual([visible.id, loose.id].sort());
 
     const admin = await getSnapshot(adminHeaders);
-    expect(admin.categories).toHaveLength(4);
+    expect(admin.categories).toHaveLength(3);
     expect(admin.bookmarks).toHaveLength(4);
   });
 
@@ -236,14 +236,14 @@ describe('mixed visibility & auth matrix', () => {
     });
   });
 
-  it('exports and restores v2 explicit permissions and keeps legacy/HTML imports private', async () => {
+  it('exports and restores v3 explicit permissions and keeps legacy/HTML imports private', async () => {
     const hidden = await createCategory({ name: 'Secret', visibility: 'private' });
     await bookmark('private-child', { categoryId: hidden.id });
     await bookmark('public');
     const exported = await apiJson<TransferData>('/transfer/export?format=json', {
       headers: adminHeaders,
     });
-    expect(exported.version).toBe(2);
+    expect(exported.version).toBe(3);
     expect(exported.categories?.find((item) => item.slug === 'secret')?.visibility).toBe('private');
     expect(
       exported.bookmarks.find((item) => item.title === 'Matrix private-child')?.visibility,

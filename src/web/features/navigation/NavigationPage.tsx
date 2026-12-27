@@ -51,7 +51,7 @@ import { useAppearance, useEffectiveSiteAppearance, useTheme } from '@/hooks/use
 import { canFocusSearch, isComposingKey, isSidebarToggleShortcut } from '@/lib/keyboard';
 import { cn } from '@/lib/utils';
 import { canUseViewTransition, runViewTransition } from '@/lib/viewTransition';
-import { COMMON_SLUG, COMMON_SYSTEM_KEY, UNCATEGORIZED_SLUG } from '@shared/api/types';
+import { COMMON_SLUG, UNCATEGORIZED_SLUG } from '@shared/api/types';
 import {
   createBookmarkSearchIndex,
   filterIndexedBookmarks,
@@ -168,10 +168,7 @@ function NavigationSurface() {
     allowPrivateFallback: Boolean(auth.offline),
     onUnauthorized: unauthorized,
   });
-  const visibleCategories = useMemo(
-    () => snapshot.categories.filter((item) => item.systemKey !== COMMON_SYSTEM_KEY),
-    [snapshot.categories],
-  );
+  const visibleCategories = snapshot.categories;
   const roots = useMemo(() => buildCategoryTree(visibleCategories), [visibleCategories]);
   const totals = useMemo(() => descendantTotals(visibleCategories), [visibleCategories]);
   const bookmarkIndex = useMemo(

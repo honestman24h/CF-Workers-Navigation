@@ -65,7 +65,7 @@ it.each(['json', 'html'] as const)(
         operation: 'export',
         format,
         outcome: 'success',
-        counts: { categoriesRead: 1, bookmarksRead: 1 },
+        counts: { categoriesRead: 0, bookmarksRead: 1 },
       }),
     ]);
     expect(JSON.stringify(terminal)).not.toMatch(/private title|private\.example|dev-password/);
