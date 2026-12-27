@@ -22,7 +22,7 @@ import {
 } from '../visibility';
 import { assertCategoryExists, getCategoryEffectiveVisibility } from './categories';
 import { ServiceError } from './errors';
-import { batchUpdateSortOrders } from './reorder';
+import { batchUpdatePinnedOrders, batchUpdateSortOrders } from './reorder';
 
 type BookmarkRow = {
   id: number;
@@ -420,5 +420,83 @@ export async function reorderBookmarks(db: Db, ids: number[]): Promise<void> {
 
   if (updates.length > 0) {
     await batchUpdateSortOrders(db, bookmarks, bookmarks.id, updates, scopeGuard);
+  }
+}
+
+export async function reorderPinnedBookmarks(db: Db, ids: number[]): Promise<void> {
+  if (ids.length === 0) throw new ServiceError(400, 'validation_error', '至少需要一个常用书签');
+  if (ids.length > 500) {
+    throw new ServiceError(400, 'validation_error', '一次最多排序 500 个常用书签');
+  }
+  const unique = [...new Set(ids)];
+  if (unique.length !== ids.length) {
+    throw new ServiceError(400, 'validation_error', '书签 ID 不能重复');
+  }
+
+  const rows: Array<{
+    id: number;
+    pinned: boolean;
+    pinnedOrder: number | null;
+  }> = [];
+  for (let index = 0; index < unique.length; index += 90) {
+    rows.push(
+      ...(await db
+        .select({
+          id: bookmarks.id,
+          pinned: bookmarks.pinned,
+          pinnedOrder: bookmarks.pinnedOrder,
+        })
+        .from(bookmarks)
+        .where(inArray(bookmarks.id, unique.slice(index, index + 90)))),
+    );
+  }
+  if (rows.length !== unique.length) {
+    throw new ServiceError(404, 'not_found', '某些书签不存在');
+  }
+  if (rows.some((row) => !row.pinned)) {
+    throw new ServiceError(400, 'validation_error', '只能对已加入常用的书签排序');
+  }
+
+  const existingSorted = [...rows].sort((a, b) => {
+    const orderA = a.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
+    const orderB = b.pinnedOrder ?? Number.MAX_SAFE_INTEGER;
+    return orderA - orderB || a.id - b.id;
+  });
+  const slots = existingSorted.map((row) => row.pinnedOrder);
+  const strictlyIncreasing = slots.every(
+    (value, index): value is number =>
+      value !== null && value >= 0 && (index === 0 || value > (slots[index - 1] ?? -1)),
+  );
+
+  const updates: Array<{ id: number; pinnedOrder: number }> = [];
+  if (strictlyIncreasing) {
+    const currentById = new Map(rows.map((row) => [row.id, row.pinnedOrder]));
+    for (let index = 0; index < unique.length; index += 1) {
+      const id = unique[index];
+      const nextOrder = slots[index]!;
+      if (currentById.get(id) !== nextOrder) {
+        updates.push({ id, pinnedOrder: nextOrder });
+      }
+    }
+  } else {
+    const allPinned = await db
+      .select({ id: bookmarks.id, pinnedOrder: bookmarks.pinnedOrder })
+      .from(bookmarks)
+      .where(eq(bookmarks.pinned, true))
+      .orderBy(sql`${bookmarks.pinnedOrder} IS NULL ASC`, bookmarks.pinnedOrder, bookmarks.id);
+
+    const targetSet = new Set(unique);
+    const currentById = new Map(allPinned.map((row) => [row.id, row.pinnedOrder]));
+    let cursor = 0;
+    for (let index = 0; index < allPinned.length; index += 1) {
+      const nextId = targetSet.has(allPinned[index].id) ? unique[cursor++] : allPinned[index].id;
+      if (currentById.get(nextId) !== index) {
+        updates.push({ id: nextId, pinnedOrder: index });
+      }
+    }
+  }
+
+  if (updates.length > 0) {
+    await batchUpdatePinnedOrders(db, updates);
   }
 }

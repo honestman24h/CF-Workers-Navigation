@@ -10,6 +10,7 @@ import {
   previewBookmarkFavicon,
   previewBookmarkMetadata,
   reorderBookmarks,
+  reorderPinnedBookmarks,
   updateBookmark,
 } from '../services/bookmarks';
 import { httpUrlSchema } from '../validation';
@@ -32,6 +33,10 @@ const metadataQuerySchema = httpUrlSchema(2048);
 
 const reorderSchema = z.object({
   ids: z.array(z.number().int().positive()).max(500),
+});
+
+const pinnedReorderSchema = z.object({
+  ids: z.array(z.number().int().positive()).min(1).max(500),
 });
 
 const bookmarksRoutes = new Hono<AppEnv>();
@@ -63,6 +68,18 @@ bookmarksRoutes.post('/reorder', async (c) => {
   try {
     const input = reorderSchema.parse(body.body);
     await reorderBookmarks(c.get('db'), input.ids);
+    return c.body(null, 204);
+  } catch (error) {
+    return handleServiceError(c, error);
+  }
+});
+
+bookmarksRoutes.post('/pinned/reorder', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) return body.response;
+  try {
+    const input = pinnedReorderSchema.parse(body.body);
+    await reorderPinnedBookmarks(c.get('db'), input.ids);
     return c.body(null, 204);
   } catch (error) {
     return handleServiceError(c, error);

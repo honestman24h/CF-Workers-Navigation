@@ -50,6 +50,8 @@ function createFakeServer() {
     lastCategoryCreateBody: null as Record<string, unknown> | null,
     lastCategoryUpdateBody: null as Record<string, unknown> | null,
     lastBookmarksReorderIds: null as number[] | null,
+    lastPinnedReorderIds: null as number[] | null,
+    pinnedReorderHandler: null as null | ((ids: number[]) => Promise<Response>),
     lastCategoriesReorderIds: null as number[] | null,
     // 过渡期后端快照仍包含旧 systemKey='common' 分类，验证前端自动过滤避免重复入口
     categories: [
@@ -308,6 +310,32 @@ function createFakeServer() {
       ids.forEach((id, idx) => {
         const bm = state.bookmarks.find((item) => item.id === id);
         if (bm) bm.sortOrder = idx;
+      });
+      return new Response(null, { status: 204, headers: { 'X-Nav-Authenticated': 'true' } });
+    }
+
+    if (url.pathname === '/api/v1/bookmarks/pinned/reorder' && method === 'POST') {
+      const body = parseBody();
+      const ids = (body.ids as number[]) ?? [];
+      state.lastPinnedReorderIds = ids;
+      if (state.pinnedReorderHandler) {
+        return state.pinnedReorderHandler(ids);
+      }
+      for (const id of ids) {
+        const bm = state.bookmarks.find((item) => item.id === id);
+        if (!bm) {
+          return jsonResponse({ error: { code: 'not_found', message: '某些书签不存在' } }, 404);
+        }
+        if (!bm.pinned) {
+          return jsonResponse(
+            { error: { code: 'validation_error', message: '只能对已加入常用的书签排序' } },
+            400,
+          );
+        }
+      }
+      ids.forEach((id, idx) => {
+        const bm = state.bookmarks.find((item) => item.id === id);
+        if (bm) bm.pinnedOrder = idx;
       });
       return new Response(null, { status: 204, headers: { 'X-Nav-Authenticated': 'true' } });
     }
@@ -1250,4 +1278,278 @@ it('支持同分类与未分类内书签重排，以及同层一级/二级分类
   await click(container.querySelector<HTMLButtonElement>('[aria-label="下移分类：文档"]')!);
   await waitFor(() => state.lastCategoriesReorderIds?.join(',') === '5,4');
   await waitFor(() => state.snapshotRequests > beforeChildSort);
+});
+
+it('常用视图支持卡片与图标视图独立排序、键盘无障碍与焦点管理、三种预设、乐观更新失败回滚及切页重置', async () => {
+  const { state, fetchMock } = createFakeServer();
+  // 准备跨分类与未分类的 3 条已置顶书签（不同标题与创建时间），以及原分类中另一条书签以验证顺序独立性
+  state.bookmarks = [
+    {
+      id: 10,
+      title: 'Beta 工具',
+      url: 'https://beta.example.com',
+      description: 'Second alphabetically',
+      iconUrl: null,
+      categoryId: 3,
+      categorySlug: 'work',
+      categoryName: '工作',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      pinned: true,
+      pinnedOrder: 0,
+      createdAt: '2026-01-03 00:00:00',
+      updatedAt: '2026-01-03 00:00:00',
+    },
+    {
+      id: 11,
+      title: '工作原始二号',
+      url: 'https://work-two.example.com',
+      description: 'Second in work category',
+      iconUrl: null,
+      categoryId: 3,
+      categorySlug: 'work',
+      categoryName: '工作',
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 1,
+      pinned: false,
+      pinnedOrder: null,
+      createdAt: '2026-01-04 00:00:00',
+      updatedAt: '2026-01-04 00:00:00',
+    },
+    {
+      id: 12,
+      title: 'Gamma 文档',
+      url: 'https://gamma.example.com',
+      description: 'Third alphabetically',
+      iconUrl: null,
+      categoryId: 2,
+      categorySlug: 'secret',
+      categoryName: '私密',
+      visibility: 'public',
+      effectiveVisibility: 'private',
+      sortOrder: 0,
+      pinned: true,
+      pinnedOrder: 1,
+      createdAt: '2026-01-01 00:00:00',
+      updatedAt: '2026-01-01 00:00:00',
+    },
+    {
+      id: 13,
+      title: 'Alpha 面板',
+      url: 'https://alpha.example.com',
+      description: 'First alphabetically',
+      iconUrl: null,
+      categoryId: null,
+      categorySlug: null,
+      categoryName: null,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+      sortOrder: 0,
+      pinned: true,
+      pinnedOrder: 2,
+      createdAt: '2026-01-02 00:00:00',
+      updatedAt: '2026-01-02 00:00:00',
+    },
+  ];
+  vi.stubGlobal('fetch', fetchMock);
+  const { container } = await mountHome('/', (c) => c.textContent?.includes('Beta 工具') ?? false);
+  const main = container.querySelector('main')!;
+
+  const listTitles = () =>
+    [...main.querySelectorAll<HTMLAnchorElement>('ol a[href^="https://"]')].map((a) =>
+      a.getAttribute('href'),
+    );
+
+  // 初始顺序：[10 Beta, 12 Gamma, 13 Alpha]
+  expect(listTitles()).toEqual([
+    'https://beta.example.com',
+    'https://gamma.example.com',
+    'https://alpha.example.com',
+  ]);
+
+  // 1. 进入常用视图「排序」模式：提供拖拽手柄、前后移动按钮与三种一键预设
+  const sortToggle = buttonWithText(main, '排序');
+  expect(sortToggle.getAttribute('aria-pressed')).toBe('false');
+  await click(sortToggle);
+  expect(buttonWithText(main, '完成排序').getAttribute('aria-pressed')).toBe('true');
+  expect(main.querySelector('[aria-label="调整顺序：Beta 工具"]')).not.toBeNull();
+  expect(main.querySelector('[aria-label="更多操作：Beta 工具"]')).toBeNull();
+
+  // 2. 点击「后移：Gamma 文档」移至末尾 -> 触发 POST /bookmarks/pinned/reorder、刷新快照，且边界禁用后焦点自动转至「前移：Gamma 文档」
+  const beforeMoveSnap = state.snapshotRequests;
+  await click(main.querySelector<HTMLButtonElement>('[aria-label="后移：Gamma 文档"]')!);
+  await waitFor(
+    () =>
+      state.lastPinnedReorderIds?.join(',') === '10,13,12' &&
+      state.snapshotRequests > beforeMoveSnap,
+  );
+  expect(listTitles()).toEqual([
+    'https://beta.example.com',
+    'https://alpha.example.com',
+    'https://gamma.example.com',
+  ]);
+  expect(document.activeElement).toBe(
+    main.querySelector<HTMLButtonElement>('[aria-label="前移：Gamma 文档"]'),
+  );
+
+  // 3. 键盘无障碍拖拽手柄：Space 抓取 -> ArrowLeft 预览 -> Escape 取消不发请求；再 Space -> ArrowLeft -> Space 放置提交并保留手柄焦点
+  const alphaHandle = main.querySelector<HTMLButtonElement>('[aria-label="调整顺序：Alpha 面板"]')!;
+  await act(async () => {
+    alphaHandle.focus();
+  });
+  state.lastPinnedReorderIds = null;
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+  });
+  expect(alphaHandle.getAttribute('aria-pressed')).toBe('true');
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  });
+  expect(listTitles()).toEqual([
+    'https://alpha.example.com',
+    'https://beta.example.com',
+    'https://gamma.example.com',
+  ]);
+  expect(state.lastPinnedReorderIds).toBeNull();
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  expect(alphaHandle.getAttribute('aria-pressed')).toBe('false');
+  expect(state.lastPinnedReorderIds).toBeNull();
+  expect(listTitles()).toEqual([
+    'https://beta.example.com',
+    'https://alpha.example.com',
+    'https://gamma.example.com',
+  ]);
+
+  const beforeDropSnap = state.snapshotRequests;
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+  });
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  });
+  await act(async () => {
+    alphaHandle.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+  });
+  await waitFor(
+    () =>
+      state.lastPinnedReorderIds?.join(',') === '13,10,12' &&
+      state.snapshotRequests > beforeDropSnap,
+  );
+  expect(document.activeElement).toBe(
+    main.querySelector<HTMLButtonElement>('[aria-label="调整顺序：Alpha 面板"]'),
+  );
+
+  // 4. 一键排序预设：三种预设分别产出互不相同的顺序，且焦点留在触发按钮上
+  const ascBtn = buttonWithText(main, '按添加顺序');
+  await act(async () => {
+    ascBtn.focus();
+  });
+  await click(ascBtn);
+  await waitFor(
+    () =>
+      state.lastPinnedReorderIds?.join(',') === '12,13,10' &&
+      ascBtn.getAttribute('aria-disabled') !== 'true',
+  );
+  expect(listTitles()).toEqual([
+    'https://gamma.example.com',
+    'https://alpha.example.com',
+    'https://beta.example.com',
+  ]);
+  expect(document.activeElement).toBe(ascBtn);
+
+  const descBtn = buttonWithText(main, '按最新添加');
+  await click(descBtn);
+  await waitFor(
+    () =>
+      state.lastPinnedReorderIds?.join(',') === '10,13,12' &&
+      descBtn.getAttribute('aria-disabled') !== 'true',
+  );
+  expect(listTitles()).toEqual([
+    'https://beta.example.com',
+    'https://alpha.example.com',
+    'https://gamma.example.com',
+  ]);
+
+  const nameBtn = buttonWithText(main, '按名称');
+  await click(nameBtn);
+  await waitFor(
+    () =>
+      state.lastPinnedReorderIds?.join(',') === '13,10,12' &&
+      nameBtn.getAttribute('aria-disabled') !== 'true',
+  );
+  expect(listTitles()).toEqual([
+    'https://alpha.example.com',
+    'https://beta.example.com',
+    'https://gamma.example.com',
+  ]);
+
+  // 5. 图标视图下同样支持排序手柄、移动按钮与一键预设
+  await click(container.querySelector<HTMLButtonElement>('[aria-label="图标视图"]')!);
+  await waitFor(() => state.settings.commonViewMode === 'compact');
+  expect(main.querySelector('[aria-label="调整顺序：Alpha 面板"]')).not.toBeNull();
+  await waitFor(() => {
+    const btn = main.querySelector<HTMLButtonElement>('[aria-label="后移：Alpha 面板"]');
+    return Boolean(btn && !btn.disabled && btn.getAttribute('aria-disabled') !== 'true');
+  });
+  await click(main.querySelector<HTMLButtonElement>('[aria-label="后移：Alpha 面板"]')!);
+  await waitFor(() => {
+    const btn = main.querySelector<HTMLButtonElement>('[aria-label="后移：Beta 工具"]');
+    return (
+      state.lastPinnedReorderIds?.join(',') === '10,13,12' &&
+      Boolean(btn && btn.getAttribute('aria-disabled') !== 'true')
+    );
+  });
+  expect(listTitles()).toEqual([
+    'https://beta.example.com',
+    'https://alpha.example.com',
+    'https://gamma.example.com',
+  ]);
+
+  // 6. 乐观更新 + 失败回滚与错误提示
+  let resolveFailedReorder!: (res: Response) => void;
+  state.pinnedReorderHandler = () =>
+    new Promise<Response>((resolve) => {
+      resolveFailedReorder = resolve;
+    });
+  await click(main.querySelector<HTMLButtonElement>('[aria-label="后移：Beta 工具"]')!);
+  // 乐观更新立即生效
+  expect(listTitles()).toEqual([
+    'https://alpha.example.com',
+    'https://beta.example.com',
+    'https://gamma.example.com',
+  ]);
+  // 服务端失败 -> 自动回滚至提交前顺序并弹出提示
+  await act(async () => {
+    resolveFailedReorder(
+      jsonResponse({ error: { code: 'internal_error', message: '常用排序保存失败' } }, 500),
+    );
+  });
+  await waitFor(
+    () =>
+      listTitles().join(',') ===
+      'https://beta.example.com,https://alpha.example.com,https://gamma.example.com',
+  );
+  await waitFor(() => document.body.textContent?.includes('常用排序保存失败') ?? false);
+  state.pinnedReorderHandler = null;
+
+  // 7. 调整常用顺序绝不改动原分类内的 sortOrder；且切出常用再返回自动重置排序模式瞬态状态
+  expect(state.bookmarks.find((b) => b.id === 10)?.sortOrder).toBe(0);
+  expect(state.bookmarks.find((b) => b.id === 11)?.sortOrder).toBe(1);
+  expect(state.bookmarks.find((b) => b.id === 13)?.sortOrder).toBe(0);
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '工作'));
+  await waitFor(() => main.textContent?.includes('工作原始二号') ?? false);
+  expect(
+    [...main.querySelectorAll<HTMLAnchorElement>('a[href^="https://"]')].map((a) =>
+      a.getAttribute('href'),
+    ),
+  ).toEqual(['https://beta.example.com', 'https://work-two.example.com']);
+
+  await click(buttonWithText(container.querySelector('#front-sidebar')!, '常用'));
+  await waitFor(() => main.querySelector('h2')?.textContent === '常用');
+  expect(buttonWithText(main, '排序').getAttribute('aria-pressed')).toBe('false');
 });

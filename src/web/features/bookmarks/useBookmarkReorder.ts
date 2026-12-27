@@ -9,6 +9,8 @@ export type BookmarkReorderOptions = {
   scopeKey: string;
   /** 同步应用乐观顺序或失败回滚到外部列表状态。 */
   applyOrder: (ids: number[]) => void;
+  /** 持久化新顺序的异步写入器（默认提交至分类/未分类书签重排接口）。 */
+  commitOrder?: (ids: number[]) => Promise<void>;
   /** 排序持久化成功回调（仅在仍挂载且作用域未切换时触发）。 */
   onSuccess?: () => void;
   /** 排序持久化失败回调（非 401 且作用域未切换时触发）。 */
@@ -27,6 +29,10 @@ function isUnauthorizedError(error: unknown): boolean {
       'status' in error &&
       (error as { status?: unknown }).status === 401)
   );
+}
+
+function isAbortError(error: unknown): boolean {
+  return (error instanceof DOMException || error instanceof Error) && error.name === 'AbortError';
 }
 
 /**
@@ -79,7 +85,8 @@ export function useBookmarkReorder(options: BookmarkReorderOptions) {
     current.applyOrder(nextIds);
 
     try {
-      await api.reorderBookmarks(nextIds);
+      const commit = current.commitOrder ?? api.reorderBookmarks;
+      await commit(nextIds);
       if (
         !aliveRef.current ||
         activeTokenRef.current !== token ||
@@ -90,6 +97,9 @@ export function useBookmarkReorder(options: BookmarkReorderOptions) {
       optionsRef.current.onSuccess?.();
       return true;
     } catch (error: unknown) {
+      if (isAbortError(error)) {
+        return false;
+      }
       if (isUnauthorizedError(error)) {
         optionsRef.current.onUnauthorized?.();
         return false;

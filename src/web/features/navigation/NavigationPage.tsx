@@ -554,8 +554,11 @@ function NavigationSurface() {
     },
     [],
   );
-  const notifyMessage = useCallback((message: string) => {
-    pushToast(message, message.includes('失败') || message.includes('异常') ? 'error' : 'info');
+  const notifyMessage = useCallback((message: string, kind?: 'success' | 'error' | 'info') => {
+    pushToast(
+      message,
+      kind ?? (message.includes('失败') || message.includes('异常') ? 'error' : 'info'),
+    );
   }, []);
 
   async function saveBookmark(value: BookmarkInput) {
@@ -601,6 +604,7 @@ function NavigationSurface() {
       onDelete: handleDeleteBookmark,
       onSelectCategory: selectCategory,
       onReorder: snapshot.applyBookmarksOrder,
+      onReorderPinned: snapshot.applyPinnedBookmarksOrder,
       onReorderCommitted: snapshot.refresh,
       onNotice: notifyMessage,
       onUnauthorized: unauthorized,
@@ -619,6 +623,7 @@ function NavigationSurface() {
       handleDeleteBookmark,
       selectCategory,
       snapshot.applyBookmarksOrder,
+      snapshot.applyPinnedBookmarksOrder,
       snapshot.refresh,
       notifyMessage,
       unauthorized,
@@ -1250,7 +1255,7 @@ function NavigationSurface() {
                   }
                   items={filteredBookmarks}
                   searching={searching}
-                  reorderable={isUncategorizedView}
+                  reorderable={isCommonView || isUncategorizedView}
                   actions={actions}
                   highlighted={highlighted}
                   activeQuery={deferredQuery}

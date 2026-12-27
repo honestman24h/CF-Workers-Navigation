@@ -268,6 +268,20 @@ export function applySnapshotBookmarksOrder(categoryId: number | null, orderedId
   setState({ data: { ...current, bookmarks: nextBookmarks } });
 }
 
+/** 原地乐观更新整站快照内「常用」置顶书签顺序（绝不改动原分类内的 sortOrder）。 */
+export function applySnapshotPinnedBookmarksOrder(orderedIds: number[]) {
+  const current = state.data;
+  if (!current) return;
+  cancelStaleRefresh();
+  const orderRank = new Map(orderedIds.map((id, index) => [id, index]));
+  const nextBookmarks = current.bookmarks.map((item) => {
+    if (!item.pinned) return item;
+    const rank = orderRank.get(item.id);
+    return rank === undefined ? item : { ...item, pinnedOrder: rank };
+  });
+  setState({ refreshing: false, data: { ...current, bookmarks: nextBookmarks } });
+}
+
 /** 原地乐观更新整站快照内同层分类的顺序。 */
 export function applySnapshotCategoriesOrder(parentId: number | null, orderedIds: number[]) {
   const current = state.data;

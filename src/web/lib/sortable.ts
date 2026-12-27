@@ -770,11 +770,18 @@ export function useSortableList<T extends { id: number }>({
 
       previewIdsRef.current = null;
       if (draftIds && !sameIdOrder(currentIds, session.initialIds)) {
+        internalFocusRef.current = true;
         flushSync(() => {
           setGrabbedId(null);
           setPreviewIds(null);
           onCommitOrderRef.current(currentIds);
         });
+        if (reason === 'drop') {
+          const itemEl = itemRefs.current.get(session.itemId);
+          itemEl?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+          handleRefs.current.get(session.itemId)?.focus({ preventScroll: true });
+        }
+        internalFocusRef.current = false;
         const position = currentIds.indexOf(session.itemId) + 1;
         announce(
           `已放置「${label}」在第 ${position} / ${currentIds.length} 位`,
@@ -947,7 +954,7 @@ export function useSortableList<T extends { id: number }>({
         if (node) handleRefs.current.set(item.id, node);
         else handleRefs.current.delete(item.id);
       },
-      disabled: !enabled,
+      'aria-disabled': !enabled || undefined,
       'aria-label': `调整顺序：${getLabelRef.current(item)}`,
       'aria-pressed': grabbedId === item.id,
       onPointerDown: (event: ReactPointerEvent<HTMLButtonElement>) => {
