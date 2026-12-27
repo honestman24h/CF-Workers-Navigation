@@ -79,6 +79,7 @@ export interface ApiClient {
   createBookmark(input: BookmarkInput): Promise<Bookmark>;
   updateBookmark(id: number, input: Partial<BookmarkInput>): Promise<Bookmark>;
   reorderBookmarks(ids: number[]): Promise<void>;
+  reorderPinnedBookmarks(ids: number[]): Promise<void>;
   deleteBookmark(id: number): Promise<void>;
 }
 
@@ -182,6 +183,12 @@ export function createApiClient(options: ClientOptions): ApiClient {
     },
     reorderBookmarks(ids) {
       return request<void>(options, ENDPOINTS.bookmarksReorder, {
+        method: 'POST',
+        body: JSON.stringify({ ids }),
+      });
+    },
+    reorderPinnedBookmarks(ids) {
+      return request<void>(options, ENDPOINTS.bookmarksPinnedReorder, {
         method: 'POST',
         body: JSON.stringify({ ids }),
       });
