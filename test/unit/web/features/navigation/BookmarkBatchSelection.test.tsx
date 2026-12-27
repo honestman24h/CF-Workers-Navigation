@@ -340,6 +340,73 @@ function createFakeServer() {
         const affected = before - state.bookmarks.length;
         return jsonResponse({ affected, skippedMissing: uniqueIds.length - affected });
       }
+      if (payload.action === 'visibility') {
+        const cats = computeEffectiveCategories(state.categories);
+        const catById = new Map(cats.map((c) => [c.id, c]));
+        const bmById = new Map(state.bookmarks.map((b) => [b.id, b]));
+        let affected = 0;
+        let inheritedPrivateCount = 0;
+        let skippedMissing = 0;
+        for (const id of uniqueIds) {
+          const bm = bmById.get(id);
+          if (!bm) {
+            skippedMissing += 1;
+            continue;
+          }
+          bm.visibility = payload.visibility;
+          affected += 1;
+          const cat = bm.categoryId !== null ? catById.get(bm.categoryId) : undefined;
+          if (payload.visibility === 'public' && cat?.effectiveVisibility === 'private') {
+            inheritedPrivateCount += 1;
+          }
+        }
+        return jsonResponse({ affected, inheritedPrivateCount, skippedMissing });
+      }
+      if (payload.action === 'pin') {
+        const bmById = new Map(state.bookmarks.map((b) => [b.id, b]));
+        let nextPinnedOrder =
+          Math.max(-1, ...state.bookmarks.filter((b) => b.pinned).map((b) => b.pinnedOrder ?? -1)) +
+          1;
+        let affected = 0;
+        let skippedAlreadyPinned = 0;
+        let skippedMissing = 0;
+        for (const id of uniqueIds) {
+          const bm = bmById.get(id);
+          if (!bm) {
+            skippedMissing += 1;
+            continue;
+          }
+          if (bm.pinned) {
+            skippedAlreadyPinned += 1;
+            continue;
+          }
+          bm.pinned = true;
+          bm.pinnedOrder = nextPinnedOrder++;
+          affected += 1;
+        }
+        return jsonResponse({ affected, skippedAlreadyPinned, skippedMissing });
+      }
+      if (payload.action === 'unpin') {
+        const bmById = new Map(state.bookmarks.map((b) => [b.id, b]));
+        let affected = 0;
+        let skippedNotPinned = 0;
+        let skippedMissing = 0;
+        for (const id of uniqueIds) {
+          const bm = bmById.get(id);
+          if (!bm) {
+            skippedMissing += 1;
+            continue;
+          }
+          if (!bm.pinned) {
+            skippedNotPinned += 1;
+            continue;
+          }
+          bm.pinned = false;
+          bm.pinnedOrder = null;
+          affected += 1;
+        }
+        return jsonResponse({ affected, skippedNotPinned, skippedMissing });
+      }
       if (payload.action === 'move') {
         const cats = computeEffectiveCategories(state.categories);
         const targetCat =
@@ -695,9 +762,14 @@ it('warns and disables batch submission when more than 500 bookmarks are selecte
   expect(toolbar!.textContent).toContain('500');
 
   const moveBtn = buttonWithText(toolbar!, '移动分类');
+  const publicBtn = buttonWithText(toolbar!, '设为公开');
+  const privateBtn = buttonWithText(toolbar!, '设为私有');
+  const pinBtn = buttonWithText(toolbar!, '加入常用');
+  const unpinBtn = buttonWithText(toolbar!, '移出常用');
   const deleteBtn = buttonWithText(toolbar!, '删除');
-  expect(moveBtn.disabled || moveBtn.getAttribute('aria-disabled') === 'true').toBe(true);
-  expect(deleteBtn.disabled || deleteBtn.getAttribute('aria-disabled') === 'true').toBe(true);
+  for (const btn of [moveBtn, publicBtn, privateBtn, pinBtn, unpinBtn, deleteBtn]) {
+    expect(btn.disabled || btn.getAttribute('aria-disabled') === 'true').toBe(true);
+  }
   expect(server.state.batchRequests).toHaveLength(0);
 });
 
@@ -890,4 +962,143 @@ it('triggers unauthorized logout when batch request returns 401', async () => {
   expect(server.state.authed).toBe(false);
   expect(container.querySelector('button[aria-label="管理员登录"]')).not.toBeNull();
   expect(document.querySelector('[role="toolbar"][aria-label="书签批量操作"]')).toBeNull();
+});
+
+it('supports batch visibility public/private and reports inheritedPrivateCount when setting public under private category', async () => {
+  const server = createFakeServer();
+  // Make child category 前端 (id: 2) private and its bookmarks + GitHub private
+  server.state.categories.find((c) => c.id === 2)!.visibility = 'private';
+  server.state.bookmarks.find((b) => b.id === 101)!.visibility = 'private';
+  server.state.bookmarks.find((b) => b.id === 103)!.visibility = 'private';
+
+  const { container } = await mountNavApp(server, '/?category=dev');
+  const main = container.querySelector('main')!;
+
+  await click(buttonWithText(main, '选择'));
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!);
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="React Docs"]')!);
+
+  const toolbar = document.querySelector<HTMLElement>(
+    '[role="toolbar"][aria-label="书签批量操作"]',
+  )!;
+  const beforePublicRefresh = server.state.snapshotRequests;
+  await click(buttonWithText(toolbar, '设为公开'));
+  await waitFor(() => server.state.snapshotRequests > beforePublicRefresh);
+  await flush();
+
+  expect(server.state.batchRequests).toEqual([
+    { action: 'visibility', ids: [101, 103], visibility: 'public' },
+  ]);
+  expect(document.body.textContent).toContain('已将 2 条书签设为公开');
+  expect(document.body.textContent).toContain('1 条');
+  expect(document.body.textContent).toContain('私有');
+  expect(document.querySelector('[role="toolbar"][aria-label="书签批量操作"]')).toBeNull();
+
+  // Batch set private
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!);
+  const toolbar2 = document.querySelector<HTMLElement>(
+    '[role="toolbar"][aria-label="书签批量操作"]',
+  )!;
+  const beforePrivateRefresh = server.state.snapshotRequests;
+  await click(buttonWithText(toolbar2, '设为私有'));
+  await waitFor(() => server.state.snapshotRequests > beforePrivateRefresh);
+  await flush();
+
+  expect(server.state.batchRequests[1]).toEqual({
+    action: 'visibility',
+    ids: [101],
+    visibility: 'private',
+  });
+  expect(document.body.textContent).toContain('已将 1 条书签设为私有');
+});
+
+it('shows distinct 加入常用 and 移出常用 buttons in non-common view with state-aware disabling and mixed idempotent feedback', async () => {
+  const server = createFakeServer();
+  const { container } = await mountNavApp(server, '/?category=dev');
+  const main = container.querySelector('main')!;
+
+  await click(buttonWithText(main, '选择'));
+
+  // Select only pinned GitHub -> 加入常用 disabled, 移出常用 enabled
+  const githubBtn = main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!;
+  const reactBtn = main.querySelector<HTMLButtonElement>('button[aria-label*="React Docs"]')!;
+  const viteBtn = main.querySelector<HTMLButtonElement>('button[aria-label*="Vite Guide"]')!;
+
+  await click(githubBtn);
+  let toolbar = document.querySelector<HTMLElement>('[role="toolbar"][aria-label="书签批量操作"]')!;
+  expect(buttonWithText(toolbar, '加入常用').disabled).toBe(true);
+  expect(buttonWithText(toolbar, '移出常用').disabled).toBe(false);
+
+  // Switch to only unpinned React Docs -> 加入常用 enabled, 移出常用 disabled
+  await click(githubBtn);
+  await click(reactBtn);
+  toolbar = document.querySelector<HTMLElement>('[role="toolbar"][aria-label="书签批量操作"]')!;
+  expect(buttonWithText(toolbar, '加入常用').disabled).toBe(false);
+  expect(buttonWithText(toolbar, '移出常用').disabled).toBe(true);
+
+  // Add pinned GitHub for mixed selection -> both enabled
+  await click(githubBtn);
+  expect(buttonWithText(toolbar, '加入常用').disabled).toBe(false);
+  expect(buttonWithText(toolbar, '移出常用').disabled).toBe(false);
+
+  // Batch pin mixed selection [101 (pinned), 103 (unpinned)]
+  const beforePinRefresh = server.state.snapshotRequests;
+  await click(buttonWithText(toolbar, '加入常用'));
+  await waitFor(() => server.state.snapshotRequests > beforePinRefresh);
+  await flush();
+
+  expect(server.state.batchRequests[0]).toEqual({ action: 'pin', ids: [101, 103] });
+  expect(document.body.textContent).toContain('已将 1 条书签加入常用');
+  expect(document.body.textContent).toContain('跳过 1 条已在常用中');
+
+  // Batch unpin mixed selection [101 (pinned), 104 (unpinned)]
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!);
+  await click(viteBtn);
+  toolbar = document.querySelector<HTMLElement>('[role="toolbar"][aria-label="书签批量操作"]')!;
+  const beforeUnpinRefresh = server.state.snapshotRequests;
+  await click(buttonWithText(toolbar, '移出常用'));
+  await waitFor(() => server.state.snapshotRequests > beforeUnpinRefresh);
+  await flush();
+
+  expect(server.state.batchRequests[1]).toEqual({ action: 'unpin', ids: [101, 104] });
+  expect(document.body.textContent).toContain('已将 1 条书签移出常用');
+  expect(document.body.textContent).toContain('跳过 1 条未在常用中');
+  // Original GitHub bookmark still exists in 开发 view
+  expect(main.textContent).toContain('GitHub');
+});
+
+it('shows only 移出常用 (no 加入常用 and no 删除) in 常用 view and unpins without deleting original bookmark', async () => {
+  const server = createFakeServer();
+  const { container } = await mountNavApp(server, '/');
+  const main = container.querySelector('main')!;
+  const sidebar = container.querySelector<HTMLElement>('#front-sidebar')!;
+
+  await click(buttonWithText(main, '选择'));
+  await click(main.querySelector<HTMLButtonElement>('button[aria-label*="GitHub"]')!);
+
+  const toolbar = document.querySelector<HTMLElement>(
+    '[role="toolbar"][aria-label="书签批量操作"]',
+  )!;
+  const labels = [...toolbar.querySelectorAll('button')].map((b) => b.textContent?.trim());
+  expect(labels).toContain('移出常用');
+  expect(labels).toContain('移动分类');
+  expect(labels).toContain('设为公开');
+  expect(labels).toContain('设为私有');
+  expect(labels).not.toContain('加入常用');
+  expect(labels).not.toContain('删除');
+
+  const beforeRefresh = server.state.snapshotRequests;
+  await click(buttonWithText(toolbar, '移出常用'));
+  await waitFor(() => server.state.snapshotRequests > beforeRefresh);
+  await flush();
+
+  expect(server.state.batchRequests).toEqual([{ action: 'unpin', ids: [101] }]);
+  expect(document.body.textContent).toContain('已将 1 条书签移出常用');
+  expect(main.textContent).not.toContain('GitHub');
+  expect(main.textContent).toContain('Cloudflare');
+
+  // Switch to 开发 category to verify original GitHub bookmark was NOT deleted
+  await click(buttonWithText(sidebar, '开发'));
+  await flush();
+  expect(main.textContent).toContain('GitHub');
 });

@@ -51,16 +51,55 @@ export type BookmarkBatchMoveRequest = {
   categoryId: number | null;
 };
 
+export type BookmarkBatchVisibilityRequest = {
+  action: 'visibility';
+  ids: number[];
+  visibility: Visibility;
+};
+
+export type BookmarkBatchPinRequest = {
+  action: 'pin';
+  ids: number[];
+};
+
+export type BookmarkBatchUnpinRequest = {
+  action: 'unpin';
+  ids: number[];
+};
+
 export type BookmarkBatchDeleteRequest = {
   action: 'delete';
   ids: number[];
 };
 
-export type BookmarkBatchRequest = BookmarkBatchMoveRequest | BookmarkBatchDeleteRequest;
+export type BookmarkBatchRequest =
+  | BookmarkBatchMoveRequest
+  | BookmarkBatchVisibilityRequest
+  | BookmarkBatchPinRequest
+  | BookmarkBatchUnpinRequest
+  | BookmarkBatchDeleteRequest;
 
 export type BookmarkBatchMoveResponse = {
   affected: number;
   skippedConflicts: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchVisibilityResponse = {
+  affected: number;
+  inheritedPrivateCount: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchPinResponse = {
+  affected: number;
+  skippedAlreadyPinned: number;
+  skippedMissing: number;
+};
+
+export type BookmarkBatchUnpinResponse = {
+  affected: number;
+  skippedNotPinned: number;
   skippedMissing: number;
 };
 
@@ -71,6 +110,9 @@ export type BookmarkBatchDeleteResponse = {
 
 export type BookmarkBatchResponseMap = {
   move: BookmarkBatchMoveResponse;
+  visibility: BookmarkBatchVisibilityResponse;
+  pin: BookmarkBatchPinResponse;
+  unpin: BookmarkBatchUnpinResponse;
   delete: BookmarkBatchDeleteResponse;
 };
 

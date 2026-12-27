@@ -304,6 +304,30 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
           body: JSON.stringify({ action: 'delete', ids: [bm.id] }),
         },
       ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'visibility', ids: [bm.id], visibility: 'public' }),
+        },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'pin', ids: [bm.id] }),
+        },
+      ],
+      [
+        '/bookmarks/batch',
+        {
+          method: 'POST',
+          headers: tokenWithCookie,
+          body: JSON.stringify({ action: 'unpin', ids: [bm.id] }),
+        },
+      ],
       ['/bookmarks/metadata?url=https://example.com', { method: 'GET', headers: tokenWithCookie }],
       ['/bookmarks/favicon?url=https://example.com', { method: 'GET', headers: tokenWithCookie }],
       ['/transfer/export', { method: 'GET', headers: tokenWithCookie }],

@@ -1,6 +1,9 @@
 import type {
   BookmarkBatchDeleteResponse,
   BookmarkBatchMoveResponse,
+  BookmarkBatchPinResponse,
+  BookmarkBatchUnpinResponse,
+  BookmarkBatchVisibilityResponse,
 } from '../../src/shared/api/types';
 
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -350,5 +353,282 @@ describe('POST /api/v1/bookmarks/batch move action', () => {
       .sort((a, b) => a.sortOrder - b.sortOrder);
     expect(moved.map((b) => b.id)).toEqual(ids);
     expect(moved.map((b) => b.sortOrder)).toEqual(Array.from({ length: 45 }, (_, i) => i));
+  });
+});
+
+describe('POST /api/v1/bookmarks/batch visibility action', () => {
+  it('validates visibility enum value', async () => {
+    const bm = await createBookmark({ title: 'V', url: 'https://v.example.com' });
+    const res = await apiFetch('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'visibility', ids: [bm.id], visibility: 'internal' }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it('updates explicit visibility to public, counts inheritedPrivateCount across direct and ancestor private categories, deduplicates, and skips missing ids', async () => {
+    const publicCat = await createCategory({ name: 'Public Cat', visibility: 'public' });
+    const privateRoot = await createCategory({ name: 'Private Root', visibility: 'private' });
+    const publicChildUnderPrivate = await createCategory({
+      name: 'Child Under Private',
+      parentId: privateRoot.id,
+      visibility: 'public',
+    });
+
+    const bmPublicCat = await createBookmark({
+      title: 'In Public Cat',
+      url: 'https://vis-pub.example.com',
+      categoryId: publicCat.id,
+      visibility: 'private',
+    });
+    const bmUncat = await createBookmark({
+      title: 'In Uncat',
+      url: 'https://vis-uncat.example.com',
+      categoryId: null,
+      visibility: 'private',
+    });
+    const bmPrivateRoot = await createBookmark({
+      title: 'In Private Root',
+      url: 'https://vis-priv-root.example.com',
+      categoryId: privateRoot.id,
+      visibility: 'private',
+    });
+    const bmPrivateAncestor = await createBookmark({
+      title: 'In Child Of Private',
+      url: 'https://vis-priv-anc.example.com',
+      categoryId: publicChildUnderPrivate.id,
+      visibility: 'private',
+    });
+
+    const resPublic = await apiJson<BookmarkBatchVisibilityResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        action: 'visibility',
+        visibility: 'public',
+        ids: [
+          bmPublicCat.id,
+          bmUncat.id,
+          bmPrivateRoot.id,
+          bmPrivateAncestor.id,
+          bmPublicCat.id,
+          999999,
+        ],
+      }),
+    });
+
+    expect(resPublic).toEqual({
+      affected: 4,
+      inheritedPrivateCount: 2,
+      skippedMissing: 1,
+    });
+
+    const adminSnap = await getSnapshot(adminHeaders);
+    const byId = new Map(adminSnap.bookmarks.map((b) => [b.id, b]));
+    expect(byId.get(bmPublicCat.id)?.visibility).toBe('public');
+    expect(byId.get(bmPublicCat.id)?.effectiveVisibility).toBe('public');
+    expect(byId.get(bmUncat.id)?.visibility).toBe('public');
+    expect(byId.get(bmUncat.id)?.effectiveVisibility).toBe('public');
+    expect(byId.get(bmPrivateRoot.id)?.visibility).toBe('public');
+    expect(byId.get(bmPrivateRoot.id)?.effectiveVisibility).toBe('private');
+    expect(byId.get(bmPrivateAncestor.id)?.visibility).toBe('public');
+    expect(byId.get(bmPrivateAncestor.id)?.effectiveVisibility).toBe('private');
+
+    // Guest snapshot sees only effectively public bookmarks
+    const guestSnap = await getSnapshot();
+    expect(guestSnap.bookmarks.map((b) => b.id).sort((a, b) => a - b)).toEqual(
+      [bmPublicCat.id, bmUncat.id].sort((a, b) => a - b),
+    );
+
+    // Setting back to private reports inheritedPrivateCount = 0
+    const resPrivate = await apiJson<BookmarkBatchVisibilityResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        action: 'visibility',
+        visibility: 'private',
+        ids: [bmPublicCat.id, bmPrivateRoot.id, 888888],
+      }),
+    });
+    expect(resPrivate).toEqual({
+      affected: 2,
+      inheritedPrivateCount: 0,
+      skippedMissing: 1,
+    });
+
+    const guestAfterPrivate = await getSnapshot();
+    expect(guestAfterPrivate.bookmarks.map((b) => b.id)).toEqual([bmUncat.id]);
+  });
+
+  it('chunks large batch visibility updates within D1 100 bind-parameter budget', async () => {
+    const ids: number[] = [];
+    for (let i = 1; i <= 105; i += 1) {
+      const bm = await createBookmark({
+        title: `Bulk Vis ${i}`,
+        url: `https://bulk-vis-${i}.example.com`,
+        visibility: 'private',
+      });
+      ids.push(bm.id);
+    }
+
+    const res = await apiJson<BookmarkBatchVisibilityResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'visibility', visibility: 'public', ids: [...ids, 777777] }),
+    });
+    expect(res).toEqual({ affected: 105, inheritedPrivateCount: 0, skippedMissing: 1 });
+
+    const guestSnap = await getSnapshot();
+    expect(guestSnap.bookmarks).toHaveLength(105);
+  });
+});
+
+describe('POST /api/v1/bookmarks/batch pin and unpin actions', () => {
+  it('pins unpinned bookmarks in request order after MAX(pinned_order), skips already pinned and missing ids', async () => {
+    const existingPin1 = await createBookmark({
+      title: 'Existing Pin 1',
+      url: 'https://pin-existing-1.example.com',
+      pinned: true,
+    });
+    const existingPin2 = await createBookmark({
+      title: 'Existing Pin 2',
+      url: 'https://pin-existing-2.example.com',
+      pinned: true,
+    });
+    const unpinnedA = await createBookmark({
+      title: 'Unpinned A',
+      url: 'https://pin-a.example.com',
+    });
+    const unpinnedB = await createBookmark({
+      title: 'Unpinned B',
+      url: 'https://pin-b.example.com',
+    });
+    const unpinnedC = await createBookmark({
+      title: 'Unpinned C',
+      url: 'https://pin-c.example.com',
+    });
+
+    // Request order intentionally C -> A -> B with already pinned & duplicates & missing
+    const res = await apiJson<BookmarkBatchPinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        action: 'pin',
+        ids: [
+          existingPin1.id,
+          unpinnedC.id,
+          unpinnedA.id,
+          unpinnedC.id, // duplicate id
+          unpinnedB.id,
+          999999,
+        ],
+      }),
+    });
+
+    expect(res).toEqual({
+      affected: 3,
+      skippedAlreadyPinned: 1,
+      skippedMissing: 1,
+    });
+
+    const snapshot = await getSnapshot(adminHeaders);
+    const byId = new Map(snapshot.bookmarks.map((b) => [b.id, b]));
+    expect(byId.get(existingPin1.id)?.pinned).toBe(true);
+    expect(byId.get(existingPin1.id)?.pinnedOrder).toBe(0);
+    expect(byId.get(existingPin2.id)?.pinned).toBe(true);
+    expect(byId.get(existingPin2.id)?.pinnedOrder).toBe(1);
+    expect(byId.get(unpinnedC.id)?.pinned).toBe(true);
+    expect(byId.get(unpinnedC.id)?.pinnedOrder).toBe(2);
+    expect(byId.get(unpinnedA.id)?.pinned).toBe(true);
+    expect(byId.get(unpinnedA.id)?.pinnedOrder).toBe(3);
+    expect(byId.get(unpinnedB.id)?.pinned).toBe(true);
+    expect(byId.get(unpinnedB.id)?.pinnedOrder).toBe(4);
+  });
+
+  it('unpins pinned bookmarks, preserves originals, and skips not-pinned and missing ids', async () => {
+    const pin1 = await createBookmark({
+      title: 'Pin 1',
+      url: 'https://unpin-1.example.com',
+      pinned: true,
+    });
+    const pin2 = await createBookmark({
+      title: 'Pin 2',
+      url: 'https://unpin-2.example.com',
+      pinned: true,
+    });
+    const keepPinned = await createBookmark({
+      title: 'Keep Pinned',
+      url: 'https://unpin-keep.example.com',
+      pinned: true,
+    });
+    const notPinned = await createBookmark({
+      title: 'Not Pinned',
+      url: 'https://unpin-none.example.com',
+    });
+
+    const res = await apiJson<BookmarkBatchUnpinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        action: 'unpin',
+        ids: [pin1.id, notPinned.id, pin2.id, pin1.id, 888888],
+      }),
+    });
+
+    expect(res).toEqual({
+      affected: 2,
+      skippedNotPinned: 1,
+      skippedMissing: 1,
+    });
+
+    const snapshot = await getSnapshot(adminHeaders);
+    const byId = new Map(snapshot.bookmarks.map((b) => [b.id, b]));
+    expect(snapshot.bookmarks).toHaveLength(4); // originals intact
+    expect(byId.get(pin1.id)?.pinned).toBe(false);
+    expect(byId.get(pin1.id)?.pinnedOrder).toBeNull();
+    expect(byId.get(pin2.id)?.pinned).toBe(false);
+    expect(byId.get(pin2.id)?.pinnedOrder).toBeNull();
+    expect(byId.get(keepPinned.id)?.pinned).toBe(true);
+    expect(byId.get(keepPinned.id)?.pinnedOrder).toBe(2);
+    expect(byId.get(notPinned.id)?.pinned).toBe(false);
+    expect(byId.get(notPinned.id)?.pinnedOrder).toBeNull();
+  });
+
+  it('chunks large batch pin and unpin operations within D1 100 bind-parameter budget', async () => {
+    const ids: number[] = [];
+    for (let i = 1; i <= 105; i += 1) {
+      const bm = await createBookmark({
+        title: `Bulk Pin ${i}`,
+        url: `https://bulk-pin-${i}.example.com`,
+      });
+      ids.push(bm.id);
+    }
+
+    const pinRes = await apiJson<BookmarkBatchPinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'pin', ids }),
+    });
+    expect(pinRes).toEqual({ affected: 105, skippedAlreadyPinned: 0, skippedMissing: 0 });
+
+    const afterPin = await getSnapshot(adminHeaders);
+    const pinnedOrdered = afterPin.bookmarks
+      .filter((b) => b.pinned)
+      .sort((a, b) => (a.pinnedOrder ?? 0) - (b.pinnedOrder ?? 0));
+    expect(pinnedOrdered.map((b) => b.id)).toEqual(ids);
+    expect(pinnedOrdered.map((b) => b.pinnedOrder)).toEqual(
+      Array.from({ length: 105 }, (_, i) => i),
+    );
+
+    const unpinRes = await apiJson<BookmarkBatchUnpinResponse>('/bookmarks/batch', {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({ action: 'unpin', ids }),
+    });
+    expect(unpinRes).toEqual({ affected: 105, skippedNotPinned: 0, skippedMissing: 0 });
+
+    const afterUnpin = await getSnapshot(adminHeaders);
+    expect(afterUnpin.bookmarks.every((b) => !b.pinned && b.pinnedOrder === null)).toBe(true);
   });
 });

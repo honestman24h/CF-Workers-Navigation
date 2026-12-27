@@ -50,6 +50,19 @@ const bookmarkBatchSchema = z.discriminatedUnion('action', [
     categoryId: z.number().int().positive().nullable(),
   }),
   z.object({
+    action: z.literal('visibility'),
+    ids: batchIdsSchema,
+    visibility: z.enum(['public', 'private']),
+  }),
+  z.object({
+    action: z.literal('pin'),
+    ids: batchIdsSchema,
+  }),
+  z.object({
+    action: z.literal('unpin'),
+    ids: batchIdsSchema,
+  }),
+  z.object({
     action: z.literal('delete'),
     ids: batchIdsSchema,
   }),

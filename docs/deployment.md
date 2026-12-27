@@ -2,7 +2,7 @@
 
 环境要求：Node.js `>=24`、pnpm `>=12`、Cloudflare `cf` CLI（全局安装后会自动委托至项目锁定版本）、Cloudflare Workers/D1 账户。
 
-> **重要升级提醒**：当前数据库采用 5 表精简结构（`migrations/0000_init.sql` 至 `migrations/0003_api_tokens.sql`）。从早期旧版重建升级时请先导出 JSON 备份再重建 D1；已有新版数据库升级至包含扩展令牌的版本时，须**先执行远端 D1 迁移（`0003_api_tokens.sql`），再发布新版本 Worker 与前端静态资源**。
+> **重要升级提醒**：当前数据库采用 5 表精简结构（`migrations/0000_init.sql` 至 `migrations/0005_contract_pinned_common.sql`）。从早期旧版重建升级时请先导出 JSON 备份再重建 D1；既有新版数据库升级至「常用」置顶引用与批量管理版本时，因 `0004_bookmark_pinned.sql` 与 `0005_contract_pinned_common.sql` 包含破坏性表结构演进（移除 `categories.system_key` 与旧触发器）及存量「常用」数据无损去重迁移，线上升级前**必须先记录 D1 Time Travel 恢复点并执行远端 D1 迁移，确认迁移成功后再发布新版本 Worker 与前端静态资源**。
 
 ## 前置配置与隔离
 
@@ -133,7 +133,7 @@ pnpm build:extension
 
 ## 备份、恢复与回滚
 
-- **离线备份**：优先在 `/settings`「备份与迁移」一键导出新版 JSON v2（包含全部分类、书签与 13 项站点设置；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件。当前 `cf v1.4.0` 暂未提供 `cf d1 export` 命令，如需导出原始 SQL 文件，可调用 Cloudflare D1 `/export` REST API，或按需临时执行 `npx wrangler d1 export <DATABASE_NAME> --remote --output=backup.sql`。
+- **离线备份**：优先在 `/settings`「备份与迁移」一键导出新版 JSON v3（包含全部分类、书签含置顶状态与顺序、以及 14 项站点设置，导入时向下兼容旧版 JSON v1 / v2；包含私有书签请妥善保管，不含管理员密码、Secrets 与登录会话）或标准 Netscape HTML 书签文件（仅按真实分类树与未分类导出，不重复输出「常用」文件夹）。当前 `cf v1.4.0` 暂未提供 `cf d1 export` 命令，如需导出原始 SQL 文件，可调用 Cloudflare D1 `/export` REST API，或按需临时执行 `npx wrangler d1 export <DATABASE_NAME> --remote --output=backup.sql`。
 - **代码回滚**（仅回退 Worker 版本，不回退 D1；先确认旧代码兼容当前 schema）：
 
 ```bash
