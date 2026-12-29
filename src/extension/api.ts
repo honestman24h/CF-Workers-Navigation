@@ -102,7 +102,7 @@ export async function verifyConnection(
 export async function submitBookmark(
   env: RequestEnv,
   config: ExtensionConfig,
-  input: Pick<BookmarkInput, 'title' | 'url' | 'description' | 'iconUrl'>,
+  input: Pick<BookmarkInput, 'title' | 'url' | 'description' | 'iconUrl' | 'visibility'>,
 ): Promise<ApiCallResult<Bookmark>> {
   const payload: Record<string, string> = {
     title: input.title,
@@ -113,6 +113,9 @@ export async function submitBookmark(
   }
   if (typeof input.iconUrl === 'string' && input.iconUrl.length > 0) {
     payload.iconUrl = input.iconUrl;
+  }
+  if (input.visibility === 'public' || input.visibility === 'private') {
+    payload.visibility = input.visibility;
   }
 
   let response: Response;

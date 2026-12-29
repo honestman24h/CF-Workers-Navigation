@@ -552,4 +552,77 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
     expect(dupRes.headers.get('Access-Control-Allow-Origin')).toBe(origin);
     expect(await dupRes.json()).toMatchObject({ error: { code: 'conflict' } });
   });
+
+  it('allows extension tokens to explicitly override visibility to private or public', async () => {
+    const token = await issueToken('Chrome Work');
+    const origin = 'chrome-extension://abcdefghijklmnopqrstuvwxyzabcdef';
+
+    // Site default is public, explicit private overrides it
+    await apiJson(
+      '/settings',
+      {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ defaultBookmarkVisibility: 'public' }),
+      },
+      200,
+    );
+
+    const privateRes = await apiFetch('/bookmarks', {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'Sec-Fetch-Site': 'cross-site',
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Internal Admin',
+        url: 'https://internal.example.com/',
+        visibility: 'private',
+      }),
+    });
+    expect(privateRes.status).toBe(201);
+    expect(privateRes.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(await privateRes.json<Bookmark>()).toMatchObject({
+      title: 'Internal Admin',
+      categoryId: null,
+      visibility: 'private',
+      effectiveVisibility: 'private',
+    });
+
+    // Site default is private, explicit public overrides it
+    await apiJson(
+      '/settings',
+      {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ defaultBookmarkVisibility: 'private' }),
+      },
+      200,
+    );
+
+    const publicRes = await apiFetch('/bookmarks', {
+      method: 'POST',
+      headers: {
+        Origin: origin,
+        'Sec-Fetch-Site': 'cross-site',
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        title: 'Public Guide',
+        url: 'https://guide.example.com/',
+        visibility: 'public',
+      }),
+    });
+    expect(publicRes.status).toBe(201);
+    expect(publicRes.headers.get('Access-Control-Allow-Origin')).toBe(origin);
+    expect(await publicRes.json<Bookmark>()).toMatchObject({
+      title: 'Public Guide',
+      categoryId: null,
+      visibility: 'public',
+      effectiveVisibility: 'public',
+    });
+  });
 });

@@ -140,6 +140,43 @@
             </div>
           </div>
 
+          <fieldset class="field visibility-fieldset" aria-describedby="add-caption">
+            <legend class="field-label">访问权限</legend>
+            <div class="segmented-control">
+              <div class="segmented-item">
+                <input
+                  id="visibility-default"
+                  name="visibility"
+                  type="radio"
+                  value="default"
+                  class="visually-hidden segmented-input"
+                  checked
+                />
+                <label for="visibility-default" class="segmented-option">站点默认</label>
+              </div>
+              <div class="segmented-item">
+                <input
+                  id="visibility-public"
+                  name="visibility"
+                  type="radio"
+                  value="public"
+                  class="visually-hidden segmented-input"
+                />
+                <label for="visibility-public" class="segmented-option">公开</label>
+              </div>
+              <div class="segmented-item">
+                <input
+                  id="visibility-private"
+                  name="visibility"
+                  type="radio"
+                  value="private"
+                  class="visually-hidden segmented-input"
+                />
+                <label for="visibility-private" class="segmented-option">私有</label>
+              </div>
+            </div>
+          </fieldset>
+
           <div data-role="add-feedback-box" class="feedback-box" hidden>
             <p data-role="add-feedback" class="feedback" role="alert"></p>
             <button type="button" data-action="open-config" class="btn btn-secondary btn-sm" hidden>
@@ -147,8 +184,8 @@
             </button>
           </div>
 
-          <p class="caption">
-            将默认添加到导航站「未分类」并沿用站点默认可见性；图标留空时沿用站点默认策略。
+          <p id="add-caption" class="caption">
+            将添加到导航站「未分类」；选「站点默认」沿用站点新建书签默认可见性，图标留空沿用默认策略。
           </p>
 
           <div class="actions">
@@ -166,7 +203,7 @@
         aria-live="polite"
         hidden
       >
-        <p class="success-title">已添加到未分类 ✓</p>
+        <p data-role="success-title" class="success-title">已添加到未分类 ✓</p>
         <p data-role="success-subtitle" class="success-subtitle"></p>
         <div class="success-actions">
           <a

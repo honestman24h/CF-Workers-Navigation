@@ -196,6 +196,87 @@ body {
   opacity: 0.75;
 }
 
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+.visibility-fieldset {
+  display: block;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.visibility-fieldset > .field-label {
+  padding: 0;
+  margin-block-end: 4px;
+}
+
+.segmented-control {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-strong);
+}
+
+.segmented-item {
+  position: relative;
+  display: flex;
+}
+
+.segmented-option {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  padding: 4px 6px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.segmented-option:hover {
+  color: var(--text);
+}
+
+.segmented-input:checked + .segmented-option {
+  background: var(--primary);
+  color: var(--primary-fg);
+  font-weight: 600;
+}
+
+.segmented-input:focus-visible + .segmented-option {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+.segmented-input:disabled + .segmented-option {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .hint-banner {
   margin: 0 0 10px;
   padding: 8px 10px;
@@ -332,9 +413,19 @@ body {
   outline-offset: 2px;
 }
 
+@media (pointer: coarse) {
+  .segmented-option {
+    min-height: 36px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .view-panel {
     animation: none;
+  }
+
+  .segmented-option {
+    transition: none;
   }
 }
 
@@ -348,14 +439,22 @@ body {
   .view-panel,
   .field-input,
   .icon-preview,
+  .segmented-control,
   .btn,
   .icon-btn {
     border: 1px solid ButtonText;
     backdrop-filter: none;
   }
 
-  .btn-primary {
+  .btn-primary,
+  .segmented-input:checked + .segmented-option {
     background: Highlight;
     color: HighlightText;
+    border-color: Highlight;
+  }
+
+  .segmented-input:focus-visible + .segmented-option {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
   }
 }

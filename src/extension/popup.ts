@@ -1,3 +1,5 @@
+import type { Bookmark, Visibility } from '@shared/api/types';
+
 import type { ExtensionConfig, ExtensionConfigDraft, ExtensionEnvironment } from './browser';
 
 import { parseExtensionConnectionBundle } from '@shared/extension-config';
@@ -8,6 +10,15 @@ import { submitBookmark, verifyConnection } from './api';
 const AUTO_CLOSE_DELAY_MS = 1200;
 const MAX_TITLE_LENGTH = 200;
 const MAX_DESCRIPTION_LENGTH = 2000;
+
+function formatSuccessTitle(
+  bookmark: Pick<Bookmark, 'effectiveVisibility' | 'visibility'>,
+): string {
+  const resolved = bookmark.effectiveVisibility ?? bookmark.visibility;
+  if (resolved === 'public') return '已添加到未分类 · 公开 ✓';
+  if (resolved === 'private') return '已添加到未分类 · 私有 ✓';
+  return '已添加到未分类 ✓';
+}
 
 function truncateTitle(value: string): string {
   const trimmed = value.trim();
@@ -49,10 +60,16 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
   const iconPreviewFallback = doc.querySelector<HTMLElement>(
     '[data-role="icon-preview-fallback"]',
   )!;
+  const visibilityInputs = [
+    ...addForm.querySelectorAll<HTMLInputElement>('input[name="visibility"]'),
+  ];
+  const defaultVisibilityInput =
+    visibilityInputs.find((input) => input.value === 'default') ?? visibilityInputs[0];
   const addFeedbackBox = doc.querySelector<HTMLElement>('[data-role="add-feedback-box"]')!;
   const addFeedback = doc.querySelector<HTMLElement>('[data-role="add-feedback"]')!;
   const addSubmitBtn = doc.querySelector<HTMLButtonElement>('[data-role="add-submit"]')!;
 
+  const successTitle = doc.querySelector<HTMLElement>('[data-role="success-title"]')!;
   const successSubtitle = doc.querySelector<HTMLElement>('[data-role="success-subtitle"]')!;
   const openSiteLink = doc.querySelector<HTMLAnchorElement>('[data-role="open-site-link"]')!;
 
@@ -125,6 +142,23 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     showConfigFeedback('已自动识别导航站地址与扩展令牌，点击「保存并验证」即可完成配置', 'info');
     configSubmitBtn.focus();
     return true;
+  }
+
+  function getSelectedVisibility(): Visibility | undefined {
+    const selected = visibilityInputs.find((input) => input.checked)?.value;
+    return selected === 'public' || selected === 'private' ? selected : undefined;
+  }
+
+  function resetVisibilitySelection() {
+    for (const input of visibilityInputs) {
+      input.checked = input === defaultVisibilityInput;
+    }
+  }
+
+  function setVisibilityControlsDisabled(disabled: boolean) {
+    for (const input of visibilityInputs) {
+      input.disabled = disabled;
+    }
   }
 
   function cancelAutoClose() {
@@ -277,6 +311,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       currentConfig = null;
       siteUrlInput.value = '';
       tokenInput.value = '';
+      resetVisibilitySelection();
       showAddFeedback(null);
       setView('config');
       showConfigFeedback('已清除本机配置', 'info');
@@ -360,8 +395,11 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
       return;
     }
 
+    const selectedVisibility = getSelectedVisibility();
+
     busy = true;
     addSubmitBtn.disabled = true;
+    setVisibilityControlsDisabled(true);
     addSubmitBtn.textContent = '添加中…';
     showAddFeedback(null);
     try {
@@ -370,12 +408,14 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
         url: trimmedUrl,
         ...(trimmedDescription ? { description: trimmedDescription } : {}),
         ...(trimmedIconUrl ? { iconUrl: trimmedIconUrl } : {}),
+        ...(selectedVisibility ? { visibility: selectedVisibility } : {}),
       });
       if (!result.ok) {
         showAddFeedback(result.message, { showReconfig: result.status === 401 });
         return;
       }
 
+      successTitle.textContent = formatSuccessTitle(result.data);
       successSubtitle.textContent = trimmedTitle;
       openSiteLink.href = currentConfig.siteUrl;
       setView('success');
@@ -387,6 +427,7 @@ export async function mountPopup(doc: Document, env: ExtensionEnvironment): Prom
     } finally {
       busy = false;
       addSubmitBtn.disabled = false;
+      setVisibilityControlsDisabled(false);
       addSubmitBtn.textContent = '添加到未分类';
     }
   };

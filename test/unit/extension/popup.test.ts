@@ -127,6 +127,12 @@ function getFieldByLabel<T extends HTMLInputElement | HTMLTextAreaElement = HTML
   return document.getElementById(label.htmlFor) as T;
 }
 
+function getRadioByLabel(labelText: string): HTMLInputElement {
+  const input = getFieldByLabel<HTMLInputElement>(labelText);
+  if (input.type !== 'radio') throw new Error(`Label "${labelText}" does not point to a radio`);
+  return input;
+}
+
 function getIconPreviewImage(): HTMLImageElement {
   const iconInput = getFieldByLabel('图标地址（可选）');
   const img = iconInput.parentElement?.querySelector<HTMLImageElement>('img');
@@ -297,6 +303,9 @@ describe('HonestMan Nav快速添加 Popup', () => {
     const iconInput = getFieldByLabel('图标地址（可选）');
     const iconPreviewImg = getIconPreviewImage();
 
+    expect(getRadioByLabel('站点默认').checked).toBe(true);
+    expect(getRadioByLabel('公开').checked).toBe(false);
+    expect(getRadioByLabel('私有').checked).toBe(false);
     expect(titleInput.value).toBe('Cloudflare Workers');
     expect(urlInput.value).toBe('https://workers.cloudflare.com/');
     expect(descriptionInput.value).toBe(
@@ -332,7 +341,7 @@ describe('HonestMan Nav快速添加 Popup', () => {
       (link) => link.textContent?.trim() === '打开导航站',
     )!;
     expect(isVisible(siteLink)).toBe(true);
-    expect(document.body.textContent).toContain('已添加到未分类 ✓');
+    expect(document.body.textContent).toContain('已添加到未分类 · 私有 ✓');
     expect(siteLink.href).toBe('https://nav.example.com/');
 
     vi.advanceTimersByTime(1100);
@@ -992,5 +1001,156 @@ describe('HonestMan Nav快速添加 Popup', () => {
     await noSessionEnv.saveConfigDraft({ siteUrl: 'https://nav.example.com', token: 'hmn_secret' });
     expect(Object.keys(crLocal)).toHaveLength(0);
     expect(await noSessionEnv.loadConfigDraft()).toBeNull();
+  });
+
+  it('支持三态访问权限提交（站点默认省略字段、公开/私有显式提交）、按服务端有效可见性回显且重开弹窗重置为站点默认', async () => {
+    const serverResponses: Array<Record<string, unknown>> = [
+      makeBookmark({ visibility: 'public', effectiveVisibility: 'public' }),
+      makeBookmark({ visibility: 'private', effectiveVisibility: 'private' }),
+      makeBookmark({ visibility: 'public', effectiveVisibility: 'public' }),
+      // 极端防御场景：服务端未返回可见性字段时回退基础成功提示
+      { ...makeBookmark(), visibility: undefined, effectiveVisibility: undefined },
+    ];
+    let responseIndex = 0;
+    const savedBodies: Array<Record<string, unknown>> = [];
+
+    const createEnv = () =>
+      createFakeEnv({
+        initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
+        activeTab: { title: 'Docs', url: 'https://docs.example.com/' },
+        fetchHandler: async (_input, init) => {
+          savedBodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+          return jsonResponse(serverResponses[responseIndex++], 201);
+        },
+      });
+
+    // 1. 选择「公开」显式提交
+    const first = createEnv();
+    const unmountFirst = await mountPopup(document, first.env);
+    const fieldset = getRadioByLabel('站点默认').closest('fieldset');
+    expect(fieldset?.querySelector('legend')?.textContent?.trim()).toBe('访问权限');
+    expect(getRadioByLabel('站点默认').name).toBe('visibility');
+    expect(getRadioByLabel('公开').name).toBe('visibility');
+    expect(getRadioByLabel('私有').name).toBe('visibility');
+
+    getRadioByLabel('公开').click();
+    expect(getRadioByLabel('公开').checked).toBe(true);
+    submitForm(getFieldByLabel('标题').form!);
+    await flushMicrotasks();
+
+    expect(savedBodies[0]).toEqual({
+      title: 'Docs',
+      url: 'https://docs.example.com/',
+      visibility: 'public',
+    });
+    expect(document.body.textContent).toContain('已添加到未分类 · 公开 ✓');
+    expect(first.env.saveConfig).not.toHaveBeenCalled();
+    unmountFirst();
+
+    // 2. 重开弹窗自动重置回「站点默认」，不跨次记忆，再切换「私有」提交
+    renderPopupDocument();
+    const second = createEnv();
+    const unmountSecond = await mountPopup(document, second.env);
+    expect(getRadioByLabel('站点默认').checked).toBe(true);
+    expect(getRadioByLabel('公开').checked).toBe(false);
+
+    getRadioByLabel('私有').click();
+    submitForm(getFieldByLabel('标题').form!);
+    await flushMicrotasks();
+
+    expect(savedBodies[1]).toEqual({
+      title: 'Docs',
+      url: 'https://docs.example.com/',
+      visibility: 'private',
+    });
+    expect(document.body.textContent).toContain('已添加到未分类 · 私有 ✓');
+    unmountSecond();
+
+    // 3. 保持「站点默认」提交时省略 visibility，但成功页按服务端返回公开状态准确回显
+    renderPopupDocument();
+    const third = createEnv();
+    const unmountThird = await mountPopup(document, third.env);
+    expect(getRadioByLabel('站点默认').checked).toBe(true);
+    submitForm(getFieldByLabel('标题').form!);
+    await flushMicrotasks();
+
+    expect(savedBodies[2]).toEqual({
+      title: 'Docs',
+      url: 'https://docs.example.com/',
+    });
+    expect(savedBodies[2]).not.toHaveProperty('visibility');
+    expect(document.body.textContent).toContain('已添加到未分类 · 公开 ✓');
+    unmountThird();
+
+    // 4. 服务端响应缺失可见性字段时安全回退基础成功提示
+    renderPopupDocument();
+    const fourth = createEnv();
+    const unmountFourth = await mountPopup(document, fourth.env);
+    submitForm(getFieldByLabel('标题').form!);
+    await flushMicrotasks();
+    expect(document.body.textContent).toContain('已添加到未分类 ✓');
+    unmountFourth();
+  });
+
+  it('往返扩展设置与提交失败时保留已选访问权限，清除配置后重置为站点默认', async () => {
+    let mode: '409' | 'network' | 'auth' = '409';
+    const { env } = createFakeEnv({
+      initialConfig: { siteUrl: 'https://nav.example.com', token: 'hmn_live_token' },
+      activeTab: { title: 'Internal Wiki', url: 'https://wiki.example.com/' },
+      fetchHandler: async (input) => {
+        if (String(input).endsWith('/auth/me')) {
+          return jsonResponse({ ok: true }, 200);
+        }
+        if (mode === '409') {
+          return jsonResponse(
+            { error: { code: 'conflict', message: '未分类中已存在相同网址' } },
+            409,
+          );
+        }
+        if (mode === 'network') {
+          throw new TypeError('Failed to fetch');
+        }
+        return jsonResponse({ ok: true }, 200);
+      },
+    });
+
+    await mountPopup(document, env);
+
+    getRadioByLabel('私有').click();
+    expect(getRadioByLabel('私有').checked).toBe(true);
+
+    // 切去扩展设置再返回，保留已选访问权限
+    getButton('扩展设置').click();
+    getButton('返回添加视图').click();
+    await flushMicrotasks();
+    expect(getRadioByLabel('私有').checked).toBe(true);
+
+    // 409 冲突与网络异常后仍保留已选访问权限
+    const addForm = getFieldByLabel('标题').form!;
+    submitForm(addForm);
+    await flushMicrotasks();
+    expect(document.body.textContent).toContain('未分类中已存在相同网址');
+    expect(getRadioByLabel('私有').checked).toBe(true);
+
+    mode = 'network';
+    submitForm(addForm);
+    await flushMicrotasks();
+    expect(document.body.textContent).toContain('网络异常');
+    expect(getRadioByLabel('私有').checked).toBe(true);
+
+    // 清除配置后重置回「站点默认」，重新配对后进入添加视图仍为「站点默认」
+    getButton('扩展设置').click();
+    getButton('清除配置').click();
+    await flushMicrotasks();
+    expect(getRadioByLabel('站点默认').checked).toBe(true);
+    expect(getRadioByLabel('私有').checked).toBe(false);
+
+    mode = 'auth';
+    setFieldValue(getFieldByLabel('导航站地址'), 'https://nav.example.com');
+    setFieldValue(getFieldByLabel('扩展令牌'), 'hmn_new_token');
+    submitForm(getFieldByLabel('导航站地址').form!);
+    await flushMicrotasks();
+    expect(isVisible(getFieldByLabel('标题'))).toBe(true);
+    expect(getRadioByLabel('站点默认').checked).toBe(true);
   });
 });
