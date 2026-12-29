@@ -1,6 +1,11 @@
 import type { Context } from 'hono';
 
-import type { ApiToken, AuthSession, CreateApiTokenResponse } from '../shared/api/types';
+import type {
+  ApiToken,
+  AuthSession,
+  CreateApiTokenResponse,
+  RotateApiTokenResponse,
+} from '../shared/api/types';
 
 import type { AppEnv } from './types';
 
@@ -277,17 +282,26 @@ export async function listSessions(
   }));
 }
 
+async function generateApiTokenSecret(): Promise<{
+  token: string;
+  tokenPrefix: string;
+  tokenHash: string;
+}> {
+  const randomBytes = new Uint8Array(32);
+  crypto.getRandomValues(randomBytes);
+  const token = `${API_TOKEN_PREFIX}${toBase64Url(randomBytes)}`;
+  const tokenPrefix = `${token.slice(0, 12)}...`;
+  const tokenHash = await sha256Hex(token);
+  return { token, tokenPrefix, tokenHash };
+}
+
 export async function createApiToken(
   env: AppEnv['Bindings'],
   name: string,
 ): Promise<CreateApiTokenResponse> {
   const now = Math.floor(Date.now() / 1000);
   const id = crypto.randomUUID();
-  const randomBytes = new Uint8Array(32);
-  crypto.getRandomValues(randomBytes);
-  const token = `${API_TOKEN_PREFIX}${toBase64Url(randomBytes)}`;
-  const tokenPrefix = `${token.slice(0, 12)}...`;
-  const tokenHash = await sha256Hex(token);
+  const { token, tokenPrefix, tokenHash } = await generateApiTokenSecret();
   await getDb(env).insert(apiTokens).values({
     id,
     name,
@@ -308,15 +322,49 @@ export async function createApiToken(
   };
 }
 
+const API_TOKEN_PUBLIC_COLUMNS = {
+  id: apiTokens.id,
+  name: apiTokens.name,
+  tokenPrefix: apiTokens.tokenPrefix,
+  createdAt: apiTokens.createdAt,
+  lastUsedAt: apiTokens.lastUsedAt,
+};
+
+export async function renameApiToken(
+  env: AppEnv['Bindings'],
+  id: string,
+  name: string,
+): Promise<ApiToken | null> {
+  const updated = await getDb(env)
+    .update(apiTokens)
+    .set({ name })
+    .where(eq(apiTokens.id, id))
+    .returning(API_TOKEN_PUBLIC_COLUMNS);
+  return updated[0] ?? null;
+}
+
+export async function rotateApiToken(
+  env: AppEnv['Bindings'],
+  id: string,
+): Promise<RotateApiTokenResponse | null> {
+  const { token, tokenPrefix, tokenHash } = await generateApiTokenSecret();
+  const updated = await getDb(env)
+    .update(apiTokens)
+    .set({
+      tokenPrefix,
+      tokenHash,
+      lastUsedAt: 0,
+    })
+    .where(eq(apiTokens.id, id))
+    .returning(API_TOKEN_PUBLIC_COLUMNS);
+  const item = updated[0];
+  if (!item) return null;
+  return { token, item };
+}
+
 export async function listApiTokens(env: AppEnv['Bindings']): Promise<ApiToken[]> {
   return getDb(env)
-    .select({
-      id: apiTokens.id,
-      name: apiTokens.name,
-      tokenPrefix: apiTokens.tokenPrefix,
-      createdAt: apiTokens.createdAt,
-      lastUsedAt: apiTokens.lastUsedAt,
-    })
+    .select(API_TOKEN_PUBLIC_COLUMNS)
     .from(apiTokens)
     .orderBy(desc(apiTokens.createdAt), desc(apiTokens.id));
 }
@@ -329,17 +377,24 @@ export async function revokeApiToken(env: AppEnv['Bindings'], id: string): Promi
   return deleted.length > 0;
 }
 
-async function touchApiTokenLastUsed(env: AppEnv['Bindings'], id: string, now: number) {
+async function touchApiTokenLastUsed(
+  env: AppEnv['Bindings'],
+  id: string,
+  tokenHash: string,
+  now: number,
+) {
   await getDb(env)
     .update(apiTokens)
     .set({ lastUsedAt: now })
-    .where(and(eq(apiTokens.id, id), lt(apiTokens.lastUsedAt, now)));
+    .where(
+      and(eq(apiTokens.id, id), eq(apiTokens.tokenHash, tokenHash), lt(apiTokens.lastUsedAt, now)),
+    );
 }
 
 async function verifyApiToken(
   env: AppEnv['Bindings'],
   rawToken: string,
-): Promise<{ id: string; lastUsedAt: number } | null> {
+): Promise<{ id: string; tokenHash: string; lastUsedAt: number } | null> {
   if (!getAdminPassword(env)) return null;
   if (!rawToken.startsWith(API_TOKEN_PREFIX)) return null;
   const tokenHash = await sha256Hex(rawToken);
@@ -351,7 +406,8 @@ async function verifyApiToken(
     .from(apiTokens)
     .where(eq(apiTokens.tokenHash, tokenHash))
     .limit(1);
-  return rows[0] ?? null;
+  const row = rows[0];
+  return row ? { ...row, tokenHash } : null;
 }
 
 function parseBearerHeader(header: string | undefined): { isBearer: boolean; token: string } {
@@ -416,7 +472,10 @@ export const authContext = createMiddleware<AppEnv>(async (c, next) => {
           apiToken.lastUsedAt === 0 ||
           now - apiToken.lastUsedAt >= API_TOKEN_TOUCH_INTERVAL_SECONDS
         ) {
-          await scheduleBackground(c, touchApiTokenLastUsed(c.env, apiToken.id, now));
+          await scheduleBackground(
+            c,
+            touchApiTokenLastUsed(c.env, apiToken.id, apiToken.tokenHash, now),
+          );
         }
       }
     }

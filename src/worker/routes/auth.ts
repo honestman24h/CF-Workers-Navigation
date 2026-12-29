@@ -13,9 +13,11 @@ import {
   limitAuthAttempts,
   listApiTokens,
   listSessions,
+  renameApiToken,
   revokeApiToken,
   revokeOtherSessions,
   revokeSession,
+  rotateApiToken,
   sessionCookie,
   timingSafeEqual,
 } from '../auth';
@@ -27,7 +29,7 @@ const loginSchema = z.object({
   persistent: z.boolean().optional(),
 });
 
-const createTokenSchema = z.object({
+const tokenNameSchema = z.object({
   name: z.string().trim().min(1, '令牌名称不能为空').max(60, '令牌名称最多 60 个字符'),
 });
 
@@ -99,9 +101,30 @@ authRoutes.post('/tokens', async (c) => {
   if (!body.ok) {
     return body.response;
   }
-  const input = createTokenSchema.parse(body.body);
+  const input = tokenNameSchema.parse(body.body);
   const created = await createApiToken(c.env, input.name);
   return c.json(created, 201);
+});
+
+authRoutes.put('/tokens/:id', async (c) => {
+  const body = await parseJson(c);
+  if (!body.ok) {
+    return body.response;
+  }
+  const input = tokenNameSchema.parse(body.body);
+  const updated = await renameApiToken(c.env, c.req.param('id'), input.name);
+  if (!updated) {
+    return jsonError(c, 404, 'not_found', 'Token not found');
+  }
+  return c.json(updated);
+});
+
+authRoutes.post('/tokens/:id/rotate', async (c) => {
+  const rotated = await rotateApiToken(c.env, c.req.param('id'));
+  if (!rotated) {
+    return jsonError(c, 404, 'not_found', 'Token not found');
+  }
+  return c.json(rotated);
 });
 
 authRoutes.delete('/tokens/:id', async (c) => {

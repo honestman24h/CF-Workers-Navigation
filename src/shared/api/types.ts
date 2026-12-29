@@ -258,3 +258,5 @@ export type CreateApiTokenResponse = {
   token: string;
   item: ApiToken;
 };
+
+export type RotateApiTokenResponse = CreateApiTokenResponse;

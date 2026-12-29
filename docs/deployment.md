@@ -104,7 +104,7 @@ pnpm build:extension
 
 ### 本地安装与配置步骤
 
-1. **签发扩展令牌**：登录自部署导航站后进入 `/settings` →「登录设备与安全」→「扩展令牌」，按浏览器设备命名（如“家用 Firefox”“公司 Chrome”）创建令牌，点击 **「复制扩展配置」**（含当前站点地址与一次性明文令牌，亦可单独复制令牌）。
+1. **签发扩展令牌**：登录自部署导航站后进入 `/settings` →「登录设备与安全」→「扩展令牌」，按浏览器设备命名（如“家用 Firefox”“公司 Chrome”）创建令牌，点击 **「复制扩展配置」**（含当前站点地址与一次性明文令牌，亦可单独复制令牌）。后续若需更改设备名或插件丢失本地状态，可直接原地「重命名」或「重置密钥」（旧密钥 0 秒失效并重新生成一次性扩展配置），无需新建后删除旧记录。
 2. **Chromium 系浏览器（Chrome / Edge / Brave 等）**：打开 `chrome://extensions`（或 `edge://extensions`），开启「开发者模式」，点击「加载已解压的扩展程序」并选择 `dist/extension/chromium`。
 3. **Firefox 桌面版**：
    - **临时调试**：打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件…」，选择 `dist/extension/firefox/manifest.json`（注意：正式版 Firefox 重启后会移除未签名的临时扩展）。

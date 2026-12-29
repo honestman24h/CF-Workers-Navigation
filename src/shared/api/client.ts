@@ -12,6 +12,7 @@ import type {
   CreateApiTokenResponse,
   FaviconPreview,
   MetadataPreview,
+  RotateApiTokenResponse,
   Settings,
   SnapshotPayload,
 } from './types';
@@ -68,6 +69,8 @@ export interface ApiClient {
   revokeOtherAuthSessions(): Promise<void>;
   getApiTokens(signal?: AbortSignal): Promise<ApiToken[]>;
   createApiToken(name: string): Promise<CreateApiTokenResponse>;
+  renameApiToken(id: string, name: string): Promise<ApiToken>;
+  rotateApiToken(id: string): Promise<RotateApiTokenResponse>;
   revokeApiToken(id: string): Promise<void>;
   getSnapshot(signal?: AbortSignal): Promise<SnapshotPayload>;
   createCategory(input: CategoryInput): Promise<Category>;
@@ -119,6 +122,21 @@ export function createApiClient(options: ClientOptions): ApiClient {
         method: 'POST',
         body: JSON.stringify({ name }),
       });
+    },
+    renameApiToken(id, name) {
+      return request<ApiToken>(options, `${ENDPOINTS.authTokens}/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify({ name }),
+      });
+    },
+    rotateApiToken(id) {
+      return request<RotateApiTokenResponse>(
+        options,
+        `${ENDPOINTS.authTokens}/${encodeURIComponent(id)}/rotate`,
+        {
+          method: 'POST',
+        },
+      );
     },
     revokeApiToken(id) {
       return request<void>(options, `${ENDPOINTS.authTokens}/${encodeURIComponent(id)}`, {

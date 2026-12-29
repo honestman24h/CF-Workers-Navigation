@@ -3,6 +3,7 @@ import type {
   AuthSession,
   CreateApiTokenResponse,
   ImportSummary,
+  RotateApiTokenResponse,
   Settings,
   SnapshotPayload,
 } from '@shared/api/types';
@@ -114,6 +115,8 @@ function createFakeServer(initialAuthed: boolean) {
     ] as ApiToken[],
     nextTokenSeq: 1,
     tokenCreateHandler: null as null | ((name: string) => Response | Promise<Response>),
+    tokenRenameHandler: null as null | ((id: string, name: string) => Response | Promise<Response>),
+    tokenRotateHandler: null as null | ((id: string) => Response | Promise<Response>),
     settings: { ...DEFAULT_SETTINGS } as Settings,
     categories: [
       {
@@ -136,6 +139,13 @@ function createFakeServer(initialAuthed: boolean) {
     logoutErrorOnce: false,
     importHandler: null as null | ((body: string, url: URL) => Response | Promise<Response>),
   };
+
+  function validateTokenName(raw: string | undefined): string | null {
+    const trimmed = (raw ?? '').trim();
+    if (!trimmed) return '令牌名称不能为空';
+    if (trimmed.length > 60) return '令牌名称最多 60 个字符';
+    return null;
+  }
 
   const fetchMock = vi.fn<typeof globalThis.fetch>(async (input, init) => {
     const url = new URL(String(input), 'https://nav.example.com');
@@ -285,12 +295,9 @@ function createFakeServer(initialAuthed: boolean) {
       if (state.tokenCreateHandler) {
         return state.tokenCreateHandler(trimmed);
       }
-      if (!trimmed || trimmed.length > 60) {
-        return jsonResponse(
-          { error: { code: 'validation_error', message: '令牌名称不能为空' } },
-          400,
-          true,
-        );
+      const nameError = validateTokenName(body.name);
+      if (nameError) {
+        return jsonResponse({ error: { code: 'validation_error', message: nameError } }, 400, true);
       }
       const seq = state.nextTokenSeq++;
       const token = `hmn_secret_token_value_${seq}_abcdef1234567890`;
@@ -305,7 +312,70 @@ function createFakeServer(initialAuthed: boolean) {
       return jsonResponse({ token, item } satisfies CreateApiTokenResponse, 201, true);
     }
 
+    const tokenRotateMatch = url.pathname.match(/^\/api\/v1\/auth\/tokens\/([^/]+)\/rotate$/);
+    if (tokenRotateMatch && method === 'POST') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const id = decodeURIComponent(tokenRotateMatch[1]);
+      if (state.tokenRotateHandler) {
+        return state.tokenRotateHandler(id);
+      }
+      const existing = state.tokens.find((item) => item.id === id);
+      if (!existing) {
+        return jsonResponse(
+          { error: { code: 'not_found', message: 'Token not found' } },
+          404,
+          true,
+        );
+      }
+      const seq = state.nextTokenSeq++;
+      const token = `hmn_rotated_token_value_${seq}_zyxwvu9876543210`;
+      const updated: ApiToken = {
+        ...existing,
+        tokenPrefix: `${token.slice(0, 12)}...`,
+        lastUsedAt: 0,
+      };
+      state.tokens = state.tokens.map((item) => (item.id === id ? updated : item));
+      return jsonResponse({ token, item: updated } satisfies RotateApiTokenResponse, 200, true);
+    }
+
     const tokenMatch = url.pathname.match(/^\/api\/v1\/auth\/tokens\/([^/]+)$/);
+    if (tokenMatch && method === 'PUT') {
+      if (!state.authed) {
+        return jsonResponse(
+          { error: { code: 'unauthorized', message: 'unauthorized' } },
+          401,
+          false,
+        );
+      }
+      const id = decodeURIComponent(tokenMatch[1]);
+      const body = JSON.parse(String(init?.body ?? '{}')) as { name?: string };
+      const trimmed = (body.name ?? '').trim();
+      if (state.tokenRenameHandler) {
+        return state.tokenRenameHandler(id, trimmed);
+      }
+      const nameError = validateTokenName(body.name);
+      if (nameError) {
+        return jsonResponse({ error: { code: 'validation_error', message: nameError } }, 400, true);
+      }
+      const existing = state.tokens.find((item) => item.id === id);
+      if (!existing) {
+        return jsonResponse(
+          { error: { code: 'not_found', message: 'Token not found' } },
+          404,
+          true,
+        );
+      }
+      const updated: ApiToken = { ...existing, name: trimmed };
+      state.tokens = state.tokens.map((item) => (item.id === id ? updated : item));
+      return jsonResponse(updated, 200, true);
+    }
+
     if (tokenMatch && method === 'DELETE') {
       if (!state.authed) {
         return jsonResponse(
@@ -973,5 +1043,266 @@ it('扩展令牌创建遇 401 触发未授权登出，且卸载后静默忽略�
   await waitFor(() => Boolean(app2.container.querySelector('#api-token-name')));
   await fill(app2.container.querySelector<HTMLInputElement>('#api-token-name')!, '失效会话');
   await click(buttonWithText(app2.container, '创建令牌'));
+  await waitFor(() => router.state.location.pathname === '/' && !state.authed);
+});
+
+it('支持原地重命名扩展令牌（含 Esc 取消与未改动短路）并通过二次确认原地重置密钥后复制新配置', async () => {
+  const { fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText },
+  });
+
+  const { container } = await mountApp('/settings');
+  await waitFor(() => container.textContent?.includes('家用 Firefox') ?? false);
+
+  // 点击重命名后自动聚焦输入框，按 Escape 退出编辑并恢复焦点，且不发起请求
+  const renameBtn = container.querySelector<HTMLButtonElement>(
+    'button[aria-label="重命名「家用 Firefox」"]',
+  )!;
+  expect(renameBtn).not.toBeNull();
+  await click(renameBtn);
+  const renameInput = container.querySelector<HTMLInputElement>('input[name="renameTokenName"]')!;
+  expect(renameInput).not.toBeNull();
+  expect(renameInput.value).toBe('家用 Firefox');
+  expect(document.activeElement).toBe(renameInput);
+
+  await pressKey(renameInput, 'Escape');
+  expect(container.querySelector('input[name="renameTokenName"]')).toBeNull();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url) === '/api/v1/auth/tokens/tok-existing' &&
+        (init?.method ?? 'GET').toUpperCase() === 'PUT',
+    ),
+  ).toBe(false);
+  expect(document.activeElement).toBe(
+    container.querySelector<HTMLButtonElement>('button[aria-label="重命名「家用 Firefox」"]'),
+  );
+
+  // 未修改名称直接保存不会发起请求
+  await click(
+    container.querySelector<HTMLButtonElement>('button[aria-label="重命名「家用 Firefox」"]')!,
+  );
+  await click(buttonWithText(container, '保存'));
+  expect(container.querySelector('input[name="renameTokenName"]')).toBeNull();
+  expect(
+    fetchMock.mock.calls.some(
+      ([url, init]) =>
+        String(url) === '/api/v1/auth/tokens/tok-existing' &&
+        (init?.method ?? 'GET').toUpperCase() === 'PUT',
+    ),
+  ).toBe(false);
+
+  // 修改名称并保存：更新名称且保留原脱敏前缀与活跃时间
+  await click(
+    container.querySelector<HTMLButtonElement>('button[aria-label="重命名「家用 Firefox」"]')!,
+  );
+  await fill(
+    container.querySelector<HTMLInputElement>('input[name="renameTokenName"]')!,
+    '客厅 Mac Firefox',
+  );
+  await click(buttonWithText(container, '保存'));
+  await waitFor(() => container.textContent?.includes('客厅 Mac Firefox') ?? false);
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/auth/tokens/tok-existing',
+    expect.objectContaining({
+      method: 'PUT',
+      body: JSON.stringify({ name: '客厅 Mac Firefox' }),
+    }),
+  );
+  expect(container.textContent).toContain('hmn_12345678...');
+  expect(container.textContent).toContain(
+    `最近活跃 ${new Date((baseTime + 300) * 1000).toLocaleString()}`,
+  );
+
+  // 点击重置密钥弹出二次确认，取消时不发起请求
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重置密钥「客厅 Mac Firefox」"]',
+    )!,
+  );
+  expect(document.body.textContent).toContain('重置「客厅 Mac Firefox」的密钥？');
+  expect(document.body.textContent).toContain('0 秒立即失效');
+  await click(buttonWithText(document.body, '取消'));
+  await flushAsync();
+  expect(
+    fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/auth/tokens/tok-existing/rotate'),
+  ).toBe(false);
+
+  // 确认重置密钥：原地更新前缀与活跃状态，并展示一次性新密钥横幅供复制配置
+  await click(
+    container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重置密钥「客厅 Mac Firefox」"]',
+    )!,
+  );
+  await click(buttonWithText(document.body, '确认重置'));
+  await waitFor(
+    () => container.textContent?.includes('hmn_rotated_token_value_1_zyxwvu9876543210') ?? false,
+  );
+
+  expect(fetchMock).toHaveBeenCalledWith(
+    '/api/v1/auth/tokens/tok-existing/rotate',
+    expect.objectContaining({ method: 'POST' }),
+  );
+  expect(container.textContent).toContain('已重置令牌「客厅 Mac Firefox」的密钥 — 明文仅展示一次');
+  expect(container.textContent).toContain('hmn_rotated_...');
+  expect(container.textContent).toContain('尚未使用');
+  expect(container.textContent).not.toContain('hmn_12345678...');
+
+  await click(buttonWithText(container, '复制扩展配置'));
+  await flushAsync();
+  expect(parseExtensionConnectionBundle(String(writeText.mock.calls[0]?.[0] ?? ''))).toEqual({
+    siteUrl: window.location.origin,
+    token: 'hmn_rotated_token_value_1_zyxwvu9876543210',
+  });
+  expect(container.textContent).toContain('已复制配置');
+
+  // 横幅打开期间重命名同一令牌，横幅标题同步更新
+  await click(
+    container.querySelector<HTMLButtonElement>('button[aria-label="重命名「客厅 Mac Firefox」"]')!,
+  );
+  await fill(
+    container.querySelector<HTMLInputElement>('input[name="renameTokenName"]')!,
+    '书房 Mac Firefox',
+  );
+  await click(buttonWithText(container, '保存'));
+  await waitFor(
+    () =>
+      container.textContent?.includes('已重置令牌「书房 Mac Firefox」的密钥 — 明文仅展示一次') ??
+      false,
+  );
+});
+
+it('扩展令牌重命名与重置密钥遇 404 自动刷新列表，遇 401 触发未授权登出且卸载后静默忽略挂起响应', async () => {
+  const { state, fetchMock } = createFakeServer(true);
+  vi.stubGlobal('fetch', fetchMock);
+
+  // 404 场景：令牌已在其他设备被撤销时，保留明确错误提示并自动刷新移除过期条目
+  state.tokenRotateHandler = () => {
+    state.tokens = [];
+    return jsonResponse({ error: { code: 'not_found', message: 'Token not found' } }, 404, true);
+  };
+  const app1 = await mountApp('/settings');
+  await waitFor(() => app1.container.textContent?.includes('家用 Firefox') ?? false);
+  await click(
+    app1.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重置密钥「家用 Firefox」"]',
+    )!,
+  );
+  await click(buttonWithText(document.body, '确认重置'));
+  await waitFor(() => !(app1.container.textContent?.includes('家用 Firefox') ?? true));
+  expect(app1.container.textContent).toContain('该扩展令牌已不存在，已刷新列表');
+  expect(app1.container.textContent).toContain('还没有扩展令牌');
+  await app1.cleanup();
+
+  // 手动刷新列表时，一次性明文横幅自动对账：同前缀改名同步标题，前缀变更（异端重置）立即失效移除
+  state.tokenRotateHandler = null;
+  state.tokens = [
+    {
+      id: 'tok-existing',
+      name: '家用 Firefox',
+      tokenPrefix: 'hmn_12345678...',
+      createdAt: baseTime - 1800,
+      lastUsedAt: 0,
+    },
+  ];
+  const appSync = await mountApp('/settings');
+  await waitFor(() => appSync.container.textContent?.includes('家用 Firefox') ?? false);
+  await click(
+    appSync.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重置密钥「家用 Firefox」"]',
+    )!,
+  );
+  await click(buttonWithText(document.body, '确认重置'));
+  await waitFor(
+    () =>
+      appSync.container.textContent?.includes('hmn_rotated_token_value_1_zyxwvu9876543210') ??
+      false,
+  );
+
+  // 异端重命名后点击刷新列表：横幅同步为新名称且保留当前明文
+  state.tokens = [{ ...state.tokens[0], name: '异端改名 Firefox' }];
+  await click(buttonWithText(appSync.container, '刷新列表'));
+  await waitFor(
+    () =>
+      appSync.container.textContent?.includes(
+        '已重置令牌「异端改名 Firefox」的密钥 — 明文仅展示一次',
+      ) ?? false,
+  );
+  expect(appSync.container.textContent).toContain('hmn_rotated_token_value_1_zyxwvu9876543210');
+
+  // 异端再次重置（tokenPrefix 变更）后点击刷新列表：横幅中已失效的旧明文立即移除
+  state.tokens = [{ ...state.tokens[0], tokenPrefix: 'hmn_remote99...' }];
+  await click(buttonWithText(appSync.container, '刷新列表'));
+  await waitFor(
+    () =>
+      !(
+        appSync.container.textContent?.includes('hmn_rotated_token_value_1_zyxwvu9876543210') ??
+        true
+      ),
+  );
+  expect(appSync.container.textContent).toContain('hmn_remote99...');
+  await appSync.cleanup();
+
+  // 卸载期间挂起的重命名响应被静默忽略
+  state.tokens = [
+    {
+      id: 'tok-existing',
+      name: '家用 Firefox',
+      tokenPrefix: 'hmn_12345678...',
+      createdAt: baseTime - 1800,
+      lastUsedAt: 0,
+    },
+  ];
+  let resolvePendingRename!: (response: Response) => void;
+  state.tokenRenameHandler = () =>
+    new Promise<Response>((resolve) => {
+      resolvePendingRename = resolve;
+    });
+  const app2 = await mountApp('/settings');
+  await waitFor(() => app2.container.textContent?.includes('家用 Firefox') ?? false);
+  await click(
+    app2.container.querySelector<HTMLButtonElement>('button[aria-label="重命名「家用 Firefox」"]')!,
+  );
+  await fill(
+    app2.container.querySelector<HTMLInputElement>('input[name="renameTokenName"]')!,
+    '新名字',
+  );
+  await click(buttonWithText(app2.container, '保存'));
+  await app2.cleanup();
+  await act(async () => {
+    resolvePendingRename(
+      jsonResponse(
+        {
+          id: 'tok-existing',
+          name: '新名字',
+          tokenPrefix: 'hmn_12345678...',
+          createdAt: baseTime - 1800,
+          lastUsedAt: 0,
+        },
+        200,
+        true,
+      ),
+    );
+  });
+
+  // 401 场景：重置密钥遇 401 触发未授权登出
+  state.tokenRenameHandler = null;
+  state.tokenRotateHandler = () => {
+    state.authed = false;
+    return jsonResponse({ error: { code: 'unauthorized', message: 'expired' } }, 401, false);
+  };
+  const app3 = await mountApp('/settings');
+  await waitFor(() => app3.container.textContent?.includes('家用 Firefox') ?? false);
+  await click(
+    app3.container.querySelector<HTMLButtonElement>(
+      'button[aria-label="重置密钥「家用 Firefox」"]',
+    )!,
+  );
+  await click(buttonWithText(document.body, '确认重置'));
   await waitFor(() => router.state.location.pathname === '/' && !state.authed);
 });

@@ -5,7 +5,7 @@
 - **前缀与探针**：业务路由统一在 `/api/v1` 下，未知 API 路径返回 JSON 404；`GET /health` 返回 `{ "ok": true }`。
 - **单一管理员 Cookie 认证与独立扩展令牌**：除 `GET /snapshot`、`GET /icons/proxy`（仅公开签名）、`POST /auth/login` 与 `POST /auth/logout` 外，所有端点均需认证。
   - **Web 会话 Cookie**：接受 `HttpOnly; Path=/; SameSite=Lax` 会话 Cookie（HTTPS 下为 `__Host-nav_session; Secure`，本地 HTTP 为 `nav_session`）。**已彻底禁止 `Authorization: Bearer <ADMIN_PASSWORD>` 裸密码与 JWT Bearer 通道。**
-  - **独立扩展令牌（最小权限 Bearer）**：管理员可在登录后的 Cookie 会话中通过 `/api/v1/auth/tokens` 按设备签发独立扩展令牌（`hmn_` 前缀高熵随机值，明文仅返回一次，服务端仅存 SHA-256 哈希与脱敏前缀，长期有效直至手动 0 秒撤销）。
+  - **独立扩展令牌（最小权限 Bearer）**：管理员可在登录后的 Cookie 会话中通过 `/api/v1/auth/tokens` 按设备签发、原地重命名、重置密钥与撤销独立扩展令牌（`hmn_` 前缀高熵随机值，明文仅创建或重置时返回一次，服务端仅存 SHA-256 哈希与脱敏前缀，重置或撤销后旧密钥 0 秒即时失效）。
     - 当请求携带 `Authorization: Bearer` 头时强制走扩展令牌通道，绝不回退至 Cookie（校验失败返回 `401 unauthorized` 且不清除会话 Cookie）。
     - 扩展令牌严格限制为最小权限，仅放行 `GET /api/v1/auth/me` 与 `POST /api/v1/bookmarks`；访问其他所有端点（含 `/snapshot`、`/settings`、`/auth/sessions`、`/auth/tokens`、分类与书签编辑/删除/同分类排序、常用置顶排序 `/bookmarks/pinned/reorder`、书签批量操作 `/bookmarks/batch`、元数据/图标抓取、导入导出）均返回 `403 forbidden`。
     - 校验通过后按 5 分钟节流异步更新 `last_used_at`。
@@ -25,20 +25,20 @@
 
 以下路径均带 `/api/v1` 前缀：
 
-| 资源 | 路由                                                                            | 权限   | 用途                                                                          |
-| ---- | ------------------------------------------------------------------------------- | ------ | ----------------------------------------------------------------------------- |
-| 快照 | `GET /snapshot`                                                                 | 公开   | 返回当前身份可见的完整分类、书签（含 `pinned`/`pinnedOrder`）与公开设置       |
-| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                | 认证   | 新增（支持扩展令牌，默认归入未分类且不置顶）、编辑（支持置顶切换）与硬删除    |
-| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`  | Cookie | 同分类排序、网页元数据抓取与图标解析                                          |
-| 书签 | `POST /bookmarks/pinned/reorder`、`POST /bookmarks/batch`                       | Cookie | 「常用」置顶顺序独立重排与书签批量管理（移动/可见性/加入常用/移出常用/删除）  |
-| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`             | Cookie | 新增、编辑与删除空分类（最多两层，同父级唯一，保留 `common`/`uncategorized`） |
-| 分类 | `POST /categories/reorder`                                                      | Cookie | 同层分类排序                                                                  |
-| 图标 | `GET /icons/proxy`                                                              | 签名   | 同源签名图标代理（私有图标另需管理员认证）                                    |
-| 设置 | `GET /settings`、`PUT /settings`                                                | Cookie | 读写全部 14 项站点设置与默认策略                                              |
-| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                         | —      | 登录、登出与连通性/会话检查（`/auth/me` 支持 Cookie 或扩展令牌）              |
-| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`      | Cookie | 查看设备审计清单、单台踢出与一键撤销其他设备                                  |
-| 令牌 | `GET /auth/tokens`、`POST /auth/tokens`、`DELETE /auth/tokens/:id`              | Cookie | 扩展令牌列表查询、按名称签发（一次性明文）与 0 秒撤销（不存在返回 404）       |
-| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import` | Cookie | 导出预检、流式导出与自动识别格式导入                                          |
+| 资源 | 路由                                                                                                                       | 权限   | 用途                                                                                                                      |
+| ---- | -------------------------------------------------------------------------------------------------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------- |
+| 快照 | `GET /snapshot`                                                                                                            | 公开   | 返回当前身份可见的完整分类、书签（含 `pinned`/`pinnedOrder`）与公开设置                                                   |
+| 书签 | `POST /bookmarks`、`PUT /bookmarks/:id`、`DELETE /bookmarks/:id`                                                           | 认证   | 新增（支持扩展令牌，默认归入未分类且不置顶）、编辑（支持置顶切换）与硬删除                                                |
+| 书签 | `POST /bookmarks/reorder`、`GET /bookmarks/metadata`、`GET /bookmarks/favicon`                                             | Cookie | 同分类排序、网页元数据抓取与图标解析                                                                                      |
+| 书签 | `POST /bookmarks/pinned/reorder`、`POST /bookmarks/batch`                                                                  | Cookie | 「常用」置顶顺序独立重排与书签批量管理（移动/可见性/加入常用/移出常用/删除）                                              |
+| 分类 | `POST /categories`、`PUT /categories/:id`、`DELETE /categories/:id`                                                        | Cookie | 新增、编辑与删除空分类（最多两层，同父级唯一，保留 `common`/`uncategorized`）                                             |
+| 分类 | `POST /categories/reorder`                                                                                                 | Cookie | 同层分类排序                                                                                                              |
+| 图标 | `GET /icons/proxy`                                                                                                         | 签名   | 同源签名图标代理（私有图标另需管理员认证）                                                                                |
+| 设置 | `GET /settings`、`PUT /settings`                                                                                           | Cookie | 读写全部 14 项站点设置与默认策略                                                                                          |
+| 认证 | `POST /auth/login`、`POST /auth/logout`、`GET /auth/me`                                                                    | —      | 登录、登出与连通性/会话检查（`/auth/me` 支持 Cookie 或扩展令牌）                                                          |
+| 会话 | `GET /auth/sessions`、`DELETE /auth/sessions/:id`、`DELETE /auth/sessions`                                                 | Cookie | 查看设备审计清单、单台踢出与一键撤销其他设备                                                                              |
+| 令牌 | `GET /auth/tokens`、`POST /auth/tokens`、`PUT /auth/tokens/:id`、`POST /auth/tokens/:id/rotate`、`DELETE /auth/tokens/:id` | Cookie | 扩展令牌查询、签发（一次性明文）、重命名、原地重置密钥（旧密钥 0 秒失效并清空 `lastUsedAt`）与 0 秒撤销（不存在返回 404） |
+| 传输 | `GET /transfer/export/prepare`、`GET /transfer/export`、`POST /transfer/import`                                            | Cookie | 导出预检、流式导出与自动识别格式导入                                                                                      |
 
 ## 整站快照与设置契约
 

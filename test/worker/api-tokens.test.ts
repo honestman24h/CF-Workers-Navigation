@@ -1,4 +1,9 @@
-import type { ApiToken, Bookmark, CreateApiTokenResponse } from '../../src/shared/api/types';
+import type {
+  ApiToken,
+  Bookmark,
+  CreateApiTokenResponse,
+  RotateApiTokenResponse,
+} from '../../src/shared/api/types';
 
 import { env as workerEnv } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -110,11 +115,204 @@ describe('extension api tokens management', () => {
     expect(
       (
         await apiFetch('/auth/tokens/any-id', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Origin: 'https://example.com' },
+          body: JSON.stringify({ name: 'Anon Rename' }),
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await apiFetch('/auth/tokens/any-id/rotate', {
+          method: 'POST',
+          headers: { Origin: 'https://example.com' },
+        })
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await apiFetch('/auth/tokens/any-id', {
           method: 'DELETE',
           headers: { Origin: 'https://example.com' },
         })
       ).status,
     ).toBe(401);
+  });
+
+  it('renames tokens without invalidating secrets and rotates secrets in place with 0s old-secret revocation', async () => {
+    const baseMs = Date.now() + 120_000;
+    const baseSec = Math.floor(baseMs / 1000);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(baseMs);
+    const { ctx, pending } = createExecutionCtx();
+
+    const createdRes = await app.fetch(
+      new Request('https://example.com/api/v1/auth/tokens', {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ name: '家用 Firefox' }),
+      }),
+      workerEnv,
+      ctx,
+    );
+    expect(createdRes.status).toBe(201);
+    const created = await createdRes.json<CreateApiTokenResponse>();
+
+    // Use token once so lastUsedAt becomes non-zero
+    clock.mockReturnValue(baseMs + 30_000);
+    const firstUse = await app.fetch(
+      new Request('https://example.com/api/v1/auth/me', {
+        headers: { Authorization: `Bearer ${created.token}` },
+      }),
+      workerEnv,
+      ctx,
+    );
+    expect(firstUse.status).toBe(200);
+    await Promise.all(pending.splice(0));
+
+    // Rejects invalid names and non-JSON content-type on rename
+    for (const badName of ['', '   ', 'a'.repeat(61)]) {
+      const badRes = await apiFetch(`/auth/tokens/${created.item.id}`, {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ name: badName }),
+      });
+      expect(badRes.status).toBe(400);
+    }
+    const nonJsonRename = await apiFetch(`/auth/tokens/${created.item.id}`, {
+      method: 'PUT',
+      headers: authOnlyHeaders,
+      body: 'name=foo',
+    });
+    expect(nonJsonRename.status).toBe(415);
+
+    // Non-existent token returns 404 on rename and rotate
+    const missingRename = await apiFetch('/auth/tokens/does-not-exist', {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({ name: '新名称' }),
+    });
+    expect(missingRename.status).toBe(404);
+    expect(await missingRename.json()).toMatchObject({ error: { code: 'not_found' } });
+
+    const missingRotate = await apiFetch('/auth/tokens/does-not-exist/rotate', {
+      method: 'POST',
+      headers: authOnlyHeaders,
+    });
+    expect(missingRotate.status).toBe(404);
+    expect(await missingRotate.json()).toMatchObject({ error: { code: 'not_found' } });
+
+    // Cross-origin CSRF blocked on rename and rotate
+    const csrfRename = await apiFetch(`/auth/tokens/${created.item.id}`, {
+      method: 'PUT',
+      headers: {
+        ...adminHeaders,
+        Origin: 'https://evil.example.com',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+      body: JSON.stringify({ name: 'Evil' }),
+    });
+    expect(csrfRename.status).toBe(403);
+
+    const csrfRotate = await apiFetch(`/auth/tokens/${created.item.id}/rotate`, {
+      method: 'POST',
+      headers: {
+        ...authOnlyHeaders,
+        Origin: 'https://evil.example.com',
+        'Sec-Fetch-Site': 'cross-site',
+      },
+    });
+    expect(csrfRotate.status).toBe(403);
+
+    // Rename trims whitespace, keeps secret/prefix/createdAt/lastUsedAt intact
+    const renamed = await apiJson<ApiToken>(
+      `/auth/tokens/${created.item.id}`,
+      {
+        method: 'PUT',
+        headers: adminHeaders,
+        body: JSON.stringify({ name: '  书房 Firefox  ' }),
+      },
+      200,
+    );
+    expect(renamed).toEqual({
+      id: created.item.id,
+      name: '书房 Firefox',
+      tokenPrefix: created.item.tokenPrefix,
+      createdAt: baseSec,
+      lastUsedAt: baseSec + 30,
+    });
+    expect(renamed).not.toHaveProperty('token');
+    expect(renamed).not.toHaveProperty('tokenHash');
+
+    // Original secret still works after rename
+    const meAfterRename = await apiFetch('/auth/me', {
+      headers: { Authorization: `Bearer ${created.token}` },
+    });
+    expect(meAfterRename.status).toBe(200);
+
+    // Rotate generates a fresh secret, preserves id/name/createdAt, and resets lastUsedAt to 0
+    clock.mockReturnValue(baseMs + 45_000);
+    const rotateRes = await app.fetch(
+      new Request(`https://example.com/api/v1/auth/tokens/${created.item.id}/rotate`, {
+        method: 'POST',
+        headers: authOnlyHeaders,
+      }),
+      workerEnv,
+      ctx,
+    );
+    expect(rotateRes.status).toBe(200);
+    const rotated = await rotateRes.json<RotateApiTokenResponse>();
+    expect(rotated.token).toMatch(/^hmn_[A-Za-z0-9_-]{32,}$/);
+    expect(rotated.token).not.toBe(created.token);
+    expect(rotated.item).toEqual({
+      id: created.item.id,
+      name: '书房 Firefox',
+      tokenPrefix: `${rotated.token.slice(0, 12)}...`,
+      createdAt: baseSec,
+      lastUsedAt: 0,
+    });
+    expect(rotated.item).not.toHaveProperty('tokenHash');
+
+    // List exposes updated metadata only without plaintext or hash
+    const listAfterRotate = await apiJson<ApiToken[]>('/auth/tokens', { headers: authOnlyHeaders });
+    expect(listAfterRotate).toEqual([rotated.item]);
+    expect(listAfterRotate[0]).not.toHaveProperty('token');
+    expect(listAfterRotate[0]).not.toHaveProperty('tokenHash');
+
+    // Old secret fails in 0 seconds without clearing admin Cookie
+    const oldSecretRes = await apiFetch('/auth/me', {
+      headers: { Authorization: `Bearer ${created.token}` },
+    });
+    expect(oldSecretRes.status).toBe(401);
+    expect(oldSecretRes.headers.get('Set-Cookie')).toBeNull();
+    expect((await apiFetch('/auth/me', { headers: authOnlyHeaders })).status).toBe(200);
+
+    // New secret works immediately and records lastUsedAt on first use (no 5m throttle carry-over)
+    clock.mockReturnValue(baseMs + 50_000);
+    const newSecretUse = await app.fetch(
+      new Request('https://example.com/api/v1/auth/me', {
+        headers: { Authorization: `Bearer ${rotated.token}` },
+      }),
+      workerEnv,
+      ctx,
+    );
+    expect(newSecretUse.status).toBe(200);
+    await Promise.all(pending.splice(0));
+
+    const listAfterNewUse = await apiJson<ApiToken[]>('/auth/tokens', { headers: authOnlyHeaders });
+    expect(listAfterNewUse[0].lastUsedAt).toBe(baseSec + 50);
+
+    // New secret can create bookmarks normally
+    const createdBm = await apiFetch('/bookmarks', {
+      method: 'POST',
+      headers: {
+        Origin: 'moz-extension://12345678-1234-4123-8123-123456789abc',
+        'Sec-Fetch-Site': 'cross-site',
+        Authorization: `Bearer ${rotated.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ title: 'Rotated Add', url: 'https://rotated.example.com/' }),
+    });
+    expect(createdBm.status).toBe(201);
   });
 
   it('never falls back to Cookie when Authorization Bearer is present and throttles lastUsedAt by 5 minutes', async () => {
@@ -270,6 +468,11 @@ describe('extension token minimal scope, CORS, CSRF and bookmark creation', () =
         '/auth/tokens',
         { method: 'POST', headers: tokenWithCookie, body: JSON.stringify({ name: 'Escalated' }) },
       ],
+      [
+        '/auth/tokens/any-id',
+        { method: 'PUT', headers: tokenWithCookie, body: JSON.stringify({ name: 'Renamed' }) },
+      ],
+      ['/auth/tokens/any-id/rotate', { method: 'POST', headers: tokenWithCookie }],
       ['/auth/tokens/any-id', { method: 'DELETE', headers: tokenWithCookie }],
       ['/auth/sessions', { method: 'GET', headers: tokenWithCookie }],
       ['/auth/sessions', { method: 'DELETE', headers: tokenWithCookie }],
