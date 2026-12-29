@@ -53,11 +53,11 @@ describe('extension build artifacts and MV3 manifest contract', () => {
       ) as Record<string, unknown>;
       expect(chromiumManifest).toMatchObject({
         manifest_version: 3,
-        name: 'HonestMan Nav快速添加',
+        name: 'HM Nav',
         version: pkg.version,
         permissions: ['activeTab', 'storage', 'scripting'],
         action: {
-          default_title: 'HonestMan Nav快速添加',
+          default_title: 'HM Nav',
           default_popup: 'popup.html',
         },
         commands: {
@@ -76,11 +76,11 @@ describe('extension build artifacts and MV3 manifest contract', () => {
       ) as Record<string, unknown>;
       expect(firefoxManifest).toMatchObject({
         manifest_version: 3,
-        name: 'HonestMan Nav快速添加',
+        name: 'HM Nav',
         version: pkg.version,
         permissions: ['activeTab', 'storage', 'scripting'],
         action: {
-          default_title: 'HonestMan Nav快速添加',
+          default_title: 'HM Nav',
           default_popup: 'popup.html',
         },
         commands: {

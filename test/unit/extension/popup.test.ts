@@ -172,7 +172,7 @@ function runSerializedInjection(func: () => unknown): unknown {
   return (new Function(`return (${func.toString()})();`) as () => unknown)();
 }
 
-describe('HonestMan Nav快速添加 Popup', () => {
+describe('HM Nav Popup', () => {
   beforeEach(() => {
     renderPopupDocument();
   });

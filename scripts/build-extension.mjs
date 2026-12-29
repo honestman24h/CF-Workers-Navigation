@@ -10,7 +10,7 @@ const extensionRoot = path.join(projectRoot, 'src/extension');
 const sharedRoot = path.join(projectRoot, 'src/shared');
 
 const ICON_SIZES = [16, 32, 48, 128];
-const EXTENSION_NAME = 'HonestMan Nav快速添加';
+const EXTENSION_NAME = 'HM Nav';
 const EXTENSION_DESCRIPTION = '一键将当前网页快速添加到自部署导航站的「未分类」。';
 const DEFAULT_FIREFOX_GECKO_ID = 'cf-workers-nav@honestman.net';
 const FIREFOX_MIN_VERSION = '140.0';
@@ -135,7 +135,7 @@ function createManifest(target, version, firefoxGeckoId) {
         suggested_key: {
           default: 'Alt+Shift+D',
         },
-        description: '打开 HonestMan Nav快速添加 弹窗',
+        description: '打开 HM Nav 弹窗',
       },
     },
   };
